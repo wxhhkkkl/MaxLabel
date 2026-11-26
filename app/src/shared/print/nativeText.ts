@@ -315,11 +315,21 @@ export function computeNativeTextDraw(input: {
   const layoutWidth = input.layout?.widthPx ?? widthPx
   const offsetX = align === 'center' ? layoutWidth / 2 : align === 'right' ? layoutWidth : 0
   const offsetY = vAlign === 'middle' ? heightPx / 2 : vAlign === 'bottom' ? heightPx : 0
+  const angle = ((object.rotation ?? 0) % 360 + 360) % 360
+  // 对象旋转是绕模型框中心：GDI 位图只在后面按 angle 旋转，锚点也必须先绕同一个中心
+  // 转到旋转后的位置，否则 180° 输出的文字会落到框外（现场二维码模板的小字 H 消失）。
+  const radians = (angle * Math.PI) / 180
+  const centerXMm = object.x + object.w / 2
+  const centerYMm = object.y + object.h / 2
+  const localXMm = anchorXMm - centerXMm
+  const localYMm = anchorYMm - centerYMm
+  const rotatedXMm = centerXMm + localXMm * Math.cos(radians) - localYMm * Math.sin(radians)
+  const rotatedYMm = centerYMm + localXMm * Math.sin(radians) + localYMm * Math.cos(radians)
   return {
-    anchorXPx: Math.round(anchorXMm * dpm),
-    anchorYPx: Math.round(anchorYMm * dpm),
+    anchorXPx: Math.round(rotatedXMm * dpm),
+    anchorYPx: Math.round(rotatedYMm * dpm),
     offsetXPx: Math.round(offsetX) + (input.layout?.leftOverhangPx ?? 0),
     offsetYPx: Math.round(offsetY),
-    angle: ((object.rotation ?? 0) % 360 + 360) % 360
+    angle
   }
 }

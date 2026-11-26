@@ -158,6 +158,15 @@ describe('GDI 文本落点', () => {
   it('旋转按对象 rotation 原样传出', () => {
     expect(computeNativeTextDraw({ object: text({ rotation: 90 }), dpi: 203, widthPx: 10, heightPx: 10 }).angle).toBe(90)
   })
+
+  it('180° 时锚点绕对象中心旋转到对角，文字不会跑到框外', () => {
+    const plan = computeNativeTextDraw({ object: text({ rotation: 180 }), dpi: 203, widthPx: 40, heightPx: 20 })
+    const dpm = 203 / 25.4
+    // 对象 x=10,y=5,w=40,h=4；中心 (30,7)；左上锚点绕中心转 180° → (50,9)。
+    expect(plan.anchorXPx).toBe(Math.round(50 * dpm))
+    expect(plan.anchorYPx).toBe(Math.round(9 * dpm))
+    expect(plan.angle).toBe(180)
+  })
 })
 
 describe('IPC 载荷校验', () => {
