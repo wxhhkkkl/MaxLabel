@@ -31,6 +31,7 @@ import { validateImageDataUrl } from '../print/imageValidation'
 import { matchLsdxPrinterFont } from './lsdxPrinterFonts'
 import type { RectShape } from '../../../shared/domain/shapes'
 import { parseCloudImageReference } from '../../../shared/domain/cloudImages'
+import { DEFAULT_PRINT_ADVANCED } from '../../../shared/domain/printSettings'
 import { dataUrlImageSize, imagePixelSize } from '../../../shared/print/imageBytes'
 
 export interface LsdxImportResult {
@@ -301,17 +302,17 @@ function b64ToUtf8(b64: string): string {
 }
 
 /**
- * 解析 objvarlink：以 ":" 分段，每段 "对象id,变量id"（变量可省）。
- * 例：":2,1" → 对象2←变量1；":1:4,3:5" → 对象4←变量3；":2,1:4,3:6,5:8,7:9:16:17" → 2←1、4←3、6←5、8←7、9/16/17 无变量
+ * 解析 objvarlink：以 ":" 分段，每段 "对象id,变量id[,变量id...]"（变量可省）。
+ * 例：":2,1" → 对象2←变量1；":1:4,3:5" → 对象4←变量3；
+ * ":2,13,14:4,3:6,5:8,7:9:16:17" → 2←[13,14]（主数据源 + 子串）、4←[3]、6←[5]、8←[7]，
+ * 9/16/17 无变量。多个变量对应原版「子串列表」，必须全部保留。
  */
-function parseObjVarLink(link: string | null | undefined): Map<string, string> {
-  const m = new Map<string, string>()
+function parseObjVarLink(link: string | null | undefined): Map<string, string[]> {
+  const m = new Map<string, string[]>()
   if (!link) return m
   for (const seg of link.split(':').filter(Boolean)) {
-    const parts = seg.split(',')
-    const objId = parts[0]
-    if (!objId) continue
-    if (parts.length > 1 && parts[1]) m.set(objId, parts[1])
+    const [objId, ...varIds] = seg.split(',').map((part) => part.trim()).filter(Boolean)
+    if (objId && varIds.length) m.set(objId, varIds)
   }
   return m
 }
@@ -588,7 +589,7 @@ export async function importLsdx(xml: string, suggestedName?: string, options: L
   })
 
   // 变量表
-  const variables = new Map<string, { type: string; source: DataSource; sample?: string; limit?: LengthLimit }>()
+  const variables = new Map<string, LsdxVariable>()
   labelForm?.querySelectorAll('variable').forEach((v) => {
     const id = v.getAttribute('id')
     if (!id) return
@@ -716,6 +717,10 @@ export async function importLsdx(xml: string, suggestedName?: string, options: L
     : undefined
   const globalScript = b64ToUtf8(printerEl?.getAttribute('script') || '')
   const orientation = rotToDeg(labelEl?.getAttribute('rotation') ?? null) as 0 | 90 | 180 | 270
+  // 现场 .lsdx 对比：LabelShop 打印 180° 输出的 D:\二维码模板.lsdx 的 printer set
+  // 是 1073741841（含 0x10），其他模板 1073741824/1073741825 不含。原版把打印对话框的
+  // 「旋转180度输出」随模板保存；导入到 printAdvanced，编辑器仍正向显示、打印默认旋转。
+  const printRotate180 = (Math.round(num(printerEl, 'set', 0)) & 0x10) !== 0
 
   const doc: LabelDoc = {
     version: 1,
@@ -726,6 +731,7 @@ export async function importLsdx(xml: string, suggestedName?: string, options: L
     layout,
     ...(orientation !== 0 ? { orientation } : {}),
     ...(printer ? { printer } : {}),
+    ...(printRotate180 ? { printAdvanced: { ...DEFAULT_PRINT_ADVANCED, rotate180: true } } : {}),
     ...(globalScript.trim() ? { globalScript } : {})
   }
 
@@ -745,10 +751,17 @@ interface LsdxImportState {
   cloudImages: Map<string, CloudImageFetchOutcome>
 }
 
+interface LsdxVariable {
+  type: string
+  source: DataSource
+  sample?: string
+  limit?: LengthLimit
+}
+
 async function convertDrawObj(
   drawEl: Element,
-  objVarLink: Map<string, string>,
-  variables: Map<string, { type: string; source: DataSource; sample?: string; limit?: LengthLimit }>,
+  objVarLink: Map<string, string[]>,
+  variables: Map<string, LsdxVariable>,
   warnings: string[],
   sourceDir: string,
   depth: number,
@@ -791,10 +804,17 @@ async function convertDrawObj(
   }
 
   // 数据源：优先对象-变量关联，其次对象内联文本
-  const varId = objVarLink.get(id)
-  const varEntry = varId ? variables.get(varId) : undefined
+  const varIds = objVarLink.get(id) ?? []
+  const varEntries = varIds.flatMap((varId) => {
+    const entry = variables.get(varId)
+    return entry ? [entry] : []
+  })
+  const varEntry = varEntries[0]
   const varSource = varEntry?.source
   const varLimit = varEntry?.limit
+  /** 原版「子串列表」的后续项；与主数据源按顺序拼接。 */
+  const subSources = varEntries.slice(1).map((entry) => entry.source)
+  const varSample = varEntries.map((entry) => entry.sample ?? '').join('')
 
   const fontEl = drawEl.querySelector('font')
   const colorEl = drawEl.querySelector('color')
@@ -825,7 +845,9 @@ async function convertDrawObj(
           warnings.push('条码对象 ' + id + ' 的内容与码制 ' + symbology + ' 不匹配（' + fixed.message + '），已保留原码制')
         }
       }
-      const barcodeSample = barcodeSource.kind === 'constant' ? barcodeSource.value : (varEntry?.sample || barcodeText)
+      const barcodeSample = varSource
+        ? (varSample || barcodeText)
+        : (barcodeSource.kind === 'constant' ? barcodeSource.value : barcodeText)
       const barwidth = num(barcodeEl, 'barwidth', 0)
       // 条宽比有两种存法：
       //  - 现场模板：wide="200/250/300"（宽窄比 ×100）；
@@ -878,6 +900,7 @@ async function convertDrawObj(
         ...(barcodeCharExtra > 0 ? { charSpacing: round2(barcodeCharExtra / MM) } : {}),
         ...(reduction > 0 ? { reductionMm: round2(reduction / MM) } : {}),
         source: barcodeSource,
+        ...(subSources.length ? { subSources } : {}),
         ...(varLimit ? { lengthLimit: varLimit } : {}),
         barcodeOptions: {
           // lsdx 的 barwidth 是「1/100 密耳」：833 → 8.33 mil、1000 → 10.00 mil（真机 X 尺寸的默认档）、
@@ -942,16 +965,18 @@ async function convertDrawObj(
       const underline = num(fontEl, 'underline', 0)
       const strike = num(fontEl, 'steikeout', 0)
       // 只有文字对象按 LabelShop 的换行口径归一化；条码正文等其它用途保持原值。
+      const normalizeTextSource = (src: DataSource): DataSource =>
+        src.kind === 'constant'
+          ? { ...src, value: normalizeTextLineBreaks(src.value) }
+          : src.kind === 'database' && src.sampleValue !== undefined
+            ? { ...src, sampleValue: normalizeTextLineBreaks(src.sampleValue) }
+            : src
       const rawSource = varSource ?? { kind: 'constant', value }
-      const source: DataSource =
-        rawSource.kind === 'constant'
-          ? { ...rawSource, value: normalizeTextLineBreaks(rawSource.value) }
-          : rawSource.kind === 'database' && rawSource.sampleValue !== undefined
-            ? { ...rawSource, sampleValue: normalizeTextLineBreaks(rawSource.sampleValue) }
-            : rawSource
+      const source = normalizeTextSource(rawSource)
+      const normalizedSubSources = subSources.map(normalizeTextSource)
       // 数据库变量现在保留绑定、不带内容；字体回退仍按文件里保存的样本值判断（中文要挂宋体），
-      // 否则「拉丁字体 + 中文」的字体链接会在导入后丢掉。
-      const displayText = source.kind === 'constant' ? source.value : normalizeTextLineBreaks(varEntry?.sample || value)
+      // 否则「拉丁字体 + 中文」的字体链接会在导入后丢掉。多子串用全部样本拼接。
+      const displayText = normalizeTextLineBreaks(varSample || (source.kind === 'constant' ? source.value : value))
       const face = fontEl?.getAttribute('facename') ?? ''
       const printerFont = resolveLsdxPrinterFont(face, warnings)
       // style 的 bit0 是粗体，对所有字体生效（宋体没有真粗体会由浏览器合成）；
@@ -1045,6 +1070,7 @@ async function convertDrawObj(
         ...(textType === 'multi' && lineWidthRaw > 0 ? { lineWidth: round2(lineWidthRaw / MM) } : {}),
         ...(autoLineWidth !== undefined ? { lineWidth: autoLineWidth } : {}),
         ...(varLimit ? { lengthLimit: varLimit } : {}),
+        ...(normalizedSubSources.length ? { subSources: normalizedSubSources } : {}),
         source
       }
       return obj
@@ -1267,6 +1293,7 @@ async function convertDrawObj(
         type: 'rfid',
         bank,
         source: varSource ?? { kind: 'constant', value: '' },
+        ...(subSources.length ? { subSources } : {}),
         lock: num(rfidEl, 'lock', 0) !== 0,
         readerType: rfidEl?.getAttribute('readertype') || rfidEl?.getAttribute('reader') || undefined,
         startBlock: Math.max(0, Math.floor(num(rfidEl, 'startblock', 0))),

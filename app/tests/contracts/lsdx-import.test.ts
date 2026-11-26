@@ -4,8 +4,8 @@ import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { importLsdx } from '@/io/lsdxImport'
 import { xSizeMilOptionLabel } from '@/dialogs/barcodeSizeFields'
-import { normalizeDocument } from '@shared/domain'
-import { barcodeHumanTextBlockMm } from '@shared/domain/objects'
+import { normalizeDocument, resolveObjectText } from '@shared/domain'
+import { barcodeHumanTextBlockMm, type BarcodeObj } from '@shared/domain/objects'
 
 // jsdom does not decode Image data URLs; the embedded-image decode path is
 // exercised in the real Chromium E2E render harness.
@@ -67,6 +67,44 @@ describe('原版 .lsdx import', () => {
     // style 的 bit0 是粗体，对所有字体生效。
     expect((text as { bold?: boolean }).bold).toBe(true)
     expect(imported.warnings.some((warning) => warning.includes('保留字段绑定'))).toBe(true)
+  })
+
+  it('keeps multiple sub-string data sources (URL prefix + database field)', async () => {
+    const prefix = 'http://product.hanshansi.org:8091/business/mobile/detail?barcode='
+    const value = 'H0300001403'
+    const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64')
+    const fields = '<database><Connection name="Database9"><fields><field id="0" name="what"/></fields></Connection></database>'
+    const xml = `<labelshopdocument><labelform>
+      <label width="4000" height="3000" rows="1" cols="1" rowgap="0" colgap="0"/>
+      <variables>
+        <variable type="constant" id="13" data="${b64(prefix)}"/>
+        <variable type="database" id="14" data="${b64(value)}" databasefield="0|what|Database9|9|0|0"/>
+      </variables>
+      <labelobjects><drawobj type="drawbarcode" id="2" left="0" top="0" right="1390" bottom="1390">
+        <barcode btype="11" barwidth="1478" high="1389" readable="3" ralign="0"/>
+        <font facename="Arial" height="993"/>
+      </drawobj></labelobjects>
+      <objvarlink link=":2,13,14"/>
+    </labelform>${fields}</labelshopdocument>`
+    const imported = await importLsdx(xml, 'qr-substrings.lsdx')
+    const barcode = imported.doc.objects.find((object): object is BarcodeObj => object.type === 'barcode')
+    expect(barcode?.source).toEqual({ kind: 'constant', value: prefix })
+    expect(barcode?.subSources).toHaveLength(1)
+    expect(barcode?.subSources?.[0]).toMatchObject({ kind: 'database', dataset: 'Database9', field: 'what', sampleValue: value })
+    // 第一个数据源 + 子串按原版顺序拼接。
+    expect(barcode && resolveObjectText(barcode)).toBe(prefix + value)
+  })
+
+  it('imports the saved 180-degree print output flag from printer set bit 4', async () => {
+    const xml = (set: number) => `<labelshopdocument><labelform>
+      <label width="4000" height="3000" rows="1" cols="1" rowgap="0" colgap="0"/>
+      <printer name="ZDesigner GT800 (EPL)" dpix="203" dpiy="203" lang="11" set="${set}"/>
+      <labelobjects/>
+    </labelform></labelshopdocument>`
+    // 现场 D:\\二维码模板.lsdx：set=1073741841，LabelShop 打印时 180° 输出；
+    // 其他模板 1073741824/1073741825 不含 bit 4，正常方向。
+    expect((await importLsdx(xml(1073741841), 'rotated.lsdx')).doc.printAdvanced?.rotate180).toBe(true)
+    expect((await importLsdx(xml(1073741825), 'normal.lsdx')).doc.printAdvanced?.rotate180).toBeUndefined()
   })
 
   // 现场 .lsdx「99年冰岛宫廷600克」的正文用 CR、LF、CRLF、CRCRLF 四种写法混着表示同一个
