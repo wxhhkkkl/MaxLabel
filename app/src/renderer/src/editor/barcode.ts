@@ -164,6 +164,8 @@ export async function renderBarcodeCanvasAtDpi(bar: BarcodeObj, text: string, dp
   const rawOptions = { bcid: rb.bcid, text: rb.text, ...toBwipOptions(rb.bcid, rb.text, { barcodeOptions: bo }) }
   let quietDots = 0
   let qrFixedDots: number | undefined
+  let quietOverflow = false
+  let quietTargetDots: number | undefined
   if (qr) {
     const [matrix] = bwipjs.raw(rawOptions) as Array<{ pixx: number; pixy: number; pixs: number[] }>
     if (!matrix?.pixx || matrix.pixx !== matrix.pixy || matrix.pixs?.length !== matrix.pixx * matrix.pixy) {
@@ -173,15 +175,22 @@ export async function renderBarcodeCanvasAtDpi(bar: BarcodeObj, text: string, dp
     let requestedDots = requestedMm && requestedMm > 0 ? Math.max(1, Math.round(requestedMm * dpm)) : undefined
     qrFixedDots = requestedDots
     const availableDots = Math.floor(Math.min(bar.w, symbolMm) * dpm + 1e-9)
-    if (requestedDots && (matrix.pixx + 8) * requestedDots > availableDots) {
+    if (requestedDots && matrix.pixx * requestedDots > availableDots) {
+      // 连码区本身都放不进对象框：只能回退到对象框尺寸并告警。
       const requiredMm = Math.ceil((matrix.pixx + 8) * requestedDots / dpm * 100) / 100
       onQualityWarning?.(`按指定 X 尺寸打印时，二维码与四周静区至少需要 ${requiredMm} mm 的宽和高；已按对象框自动缩小`)
       requestedDots = undefined
       qrFixedDots = undefined
+    } else if (requestedDots && (matrix.pixx + 8) * requestedDots > availableDots) {
+      // 码区本身放得下、只是 4 模组静区放不进对象框（现场 37×37 / 14.78mil / 13.89mm 模板）。
+      // 原版按 X 尺寸照打，静区由标签白底提供；这里保持模组点数不变，画布只补到对象框，
+      // 不能把模组降到 2 点（否则 13.89mm 的二维码会打印成 9.26mm）。
+      quietOverflow = true
     }
     const grid = qrPrintGrid(matrix.pixx, availableDots, requestedDots)
     if (grid.moduleDots < 4) onQualityWarning?.('二维码模组不足 4 个打印点，建议增大二维码或减少数据')
     quietDots = grid.quietDots
+    if (quietOverflow) quietTargetDots = Math.max(matrix.pixx * grid.moduleDots, availableDots)
     canvas.width = canvas.height = matrix.pixx * grid.moduleDots
     const context = canvas.getContext('2d')
     if (!context) throw new Error('无法创建二维码打印点阵')
@@ -212,7 +221,9 @@ export async function renderBarcodeCanvasAtDpi(bar: BarcodeObj, text: string, dp
     // 二维码既清晰又占满对象框；显式 X 尺寸时保持 (模组数+8) × 指定点宽，
     // 让用户指定的模块宽度严格生效。
     const naturalDots = out.width + 2 * quietDots
-    const targetDots = qrFixedDots ? naturalDots : Math.max(naturalDots, Math.round(Math.min(bar.w, symbolMm) * dpm))
+    // quietOverflow：码区按指定 X 尺寸画满，静区由对象框外的标签白底提供；
+    // 画布最多补到对象框，不能把码区+完整静区的更大画布带进打印落位。
+    const targetDots = quietTargetDots ?? (qrFixedDots ? naturalDots : Math.max(naturalDots, Math.round(Math.min(bar.w, symbolMm) * dpm)))
     const padded = document.createElement('canvas')
     padded.width = targetDots
     padded.height = targetDots

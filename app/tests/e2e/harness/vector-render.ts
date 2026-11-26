@@ -146,6 +146,31 @@ export async function run() {
     (message) => oversizeWarnings.push(message))
   check(oversize.canvas.width > 0 && oversize.canvas.width <= 128 && oversizeWarnings.some((message) => message.includes('X 尺寸')),
     'explicit QR X size that does not fit falls back to the object box and warns')
+  // 现场 D:\\二维码模板.lsdx：37×37 模组、14.78 mil（203dpi 下 3 点/模组），对象框正好 13.89mm。
+  // 静区放不进框时不能把模组降到 2 点，否则二维码打印出来只有 9.26mm。
+  const templateQrText = 'http://product.hanshansi.org:8091/business/mobile/detail?barcode=H0300001403'
+  const templateQrWarnings: string[] = []
+  const templateQr = await renderBarcodeCanvasAtDpi(
+    { ...barcode, symbology: 'qrcode', w: 13.89, h: 13.89, showText: false, barcodeOptions: { xSizeMil: 14.78 } },
+    templateQrText, 203, (message) => templateQrWarnings.push(message))
+  const templateCtx = templateQr.canvas.getContext('2d')!
+  const templatePixels = templateCtx.getImageData(0, 0, templateQr.canvas.width, templateQr.canvas.height).data
+  let blackMinX = templateQr.canvas.width
+  let blackMaxX = -1
+  let blackMinY = templateQr.canvas.height
+  let blackMaxY = -1
+  for (let y = 0; y < templateQr.canvas.height; y++) {
+    for (let x = 0; x < templateQr.canvas.width; x++) {
+      if (templatePixels[(y * templateQr.canvas.width + x) * 4] >= 128) continue
+      if (x < blackMinX) blackMinX = x
+      if (x > blackMaxX) blackMaxX = x
+      if (y < blackMinY) blackMinY = y
+      if (y > blackMaxY) blackMaxY = y
+    }
+  }
+  check(templateQr.canvas.width === 111 && blackMaxX - blackMinX + 1 >= 108 && blackMaxY - blackMinY + 1 >= 108 &&
+    !templateQrWarnings.some((message) => message.includes('自动缩小')),
+    'explicit QR fills the 13.89mm object frame when only the quiet zone would overflow')
 
   for (const barcodeAlign of ['left', 'center', 'right'] as const) {
     const code: BarcodeObj = { ...barcode, symbology: 'qrcode', x: 10, y: 12, w: 20, h: 12,
