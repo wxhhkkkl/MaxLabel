@@ -19,11 +19,23 @@ export interface UpdateFeedOptions {
   override?: string
 }
 
+/**
+ * 更新器允许访问的来源。
+ *
+ * 商城 API 和 feed 必须在 `new.yuwangchenfa.com`；安装包由图床
+ * `img.yuwangchenfa.com` 托管（feed 里的 url 是绝对地址）。安装包完整性仍由
+ * feed 内的 SHA-512/size 校验，manifest 只从商城域获取。
+ */
+const TRUSTED_UPDATE_ORIGINS = new Set([
+  DEFAULT_MALL_BASE_URL,
+  'https://img.yuwangchenfa.com'
+])
+
 export function isTrustedUpdateUrl(value: unknown): value is string {
   if (typeof value !== 'string') return false
   try {
     const url = new URL(value)
-    return url.protocol === 'https:' && url.origin === DEFAULT_MALL_BASE_URL && !url.username && !url.password
+    return url.protocol === 'https:' && TRUSTED_UPDATE_ORIGINS.has(url.origin) && !url.username && !url.password
   } catch {
     return false
   }
