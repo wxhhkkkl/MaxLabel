@@ -16,11 +16,11 @@ import type { LabelDoc } from '../../../src/shared/domain/document'
 import type { DataCtx } from '../../../src/shared/domain/datasource'
 import type { RectObj, TextObj } from '../../../src/shared/domain/objects'
 import { importLsdx } from '../../../src/renderer/src/io/lsdxImport'
-import { flattenObjects } from '../../../src/shared/domain/objects'
+import { barcodeHumanTextBlockMm, flattenObjects } from '../../../src/shared/domain/objects'
 import { normalizeDocument } from '../../../src/shared/domain/document'
 import { resolvePrintPageScene } from '../../../src/shared/print/scene'
 import { paperPath, roundRectRadiusMm } from '../../../src/shared/domain/paper'
-import { barcodeToDataURL, renderBarcodeCanvasAtDpi } from '../../../src/renderer/src/editor/barcode'
+import { BARCODE_PIXELS_PER_MM, barcodeToDataURL, measureBarcodeFrameMm, renderBarcodeCanvasAtDpi } from '../../../src/renderer/src/editor/barcode'
 import minimalLsdx from '../../../fixtures/lsdx/minimal.lsdx'
 
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message) }
@@ -360,12 +360,37 @@ export async function run() {
   const styledScene = resolvePrintScene(baseBarcodeDoc, ctx)
   const preparedScene = await prepareBitmapsForScene(styledScene, printer)
   const preparedBarcode = preparedScene.primitives.find((primitive) => primitive.kind === 'barcode') as
-    | (typeof preparedScene.primitives[number] & { kind: 'barcode'; bitmap?: unknown; humanTextBitmap?: { width: number; height: number; bytes: Uint8Array } })
+    | (typeof preparedScene.primitives[number] & { kind: 'barcode'; bitmap?: unknown; humanTextBitmap?: { width: number; height: number; bytes: Uint8Array; originXMm?: number; originYMm?: number } })
     | undefined
   check(!preparedScene.pageBitmap, 'styled barcode no longer forces a page bitmap')
   check(!preparedBarcode?.bitmap, 'styled barcode keeps its native body (no whole-barcode bitmap)')
   const hriBitmap = preparedBarcode?.humanTextBitmap
   check(Boolean(hriBitmap && hriBitmap.width > 0 && hriBitmap.bytes.some((byte) => byte !== 0)), 'styled barcode gets a human-text bitmap overlay')
+  // 一维码整条按打印点生成：柱高精确到 object.h − 文字块，HRI 接在原生柱体底部。
+  const exactBarcode = {
+    ...styledBarcode,
+    barcodeAlign: 'left' as const,
+    barcodeOptions: { xSizeMil: 10, xSizeMm: 0.254, w2n: 2, humanPosition: 'below' as const, humanAlign: 'left' as const, humanOffsetMm: 1 }
+  }
+  const exactRendered = await renderBarcodeCanvasAtDpi(exactBarcode as never, 'ABC12345', 203)
+  const exactBlock = barcodeHumanTextBlockMm(exactBarcode, exactBarcode.barcodeOptions)
+  const exactBarHeightDots = Math.round((exactBarcode.h - exactBlock) * 203 / 25.4)
+  check(exactRendered.symbolHeightPx === exactBarHeightDots, 'one-dimensional raster bar height equals the native BARCODE height')
+  check(exactRendered.symbolWidthPx % Math.round(exactBarcode.barcodeOptions.xSizeMm * 203 / 25.4) === 0, 'one-dimensional raster width is a whole number of module dots')
+  const measuredFrame = await measureBarcodeFrameMm(exactBarcode as never, 'ABC12345', 203)
+  check(Boolean(measuredFrame && Math.abs(measuredFrame.heightMm - exactBarcode.h) < 0.05), 'measured 1D frame keeps the native bar + HRI height')
+  const exactPrepared = await prepareBitmapsForScene(resolvePrintScene({ ...doc, objects: [exactBarcode] }, ctx), printer)
+  const exactHri = (exactPrepared.primitives.find((primitive) => primitive.kind === 'barcode') as typeof preparedBarcode)?.humanTextBitmap
+  check(Boolean(exactHri && Math.abs((exactHri.originXMm ?? NaN) - exactBarcode.x) < 0.02), 'left-aligned HRI starts at the barcode area left edge')
+  check(Boolean(exactHri && Math.abs((exactHri.originYMm ?? NaN) - (exactBarcode.y + exactBarcode.h - exactBlock + 1)) < 0.02), 'HRI starts at native bar bottom + vertical offset')
+  // 用户横向连续拉伸后，整条码走对象位图（原生 BARCODE 无法表达小数码宽）。
+  const stretchBarcode = { ...exactBarcode, barcodeStretch: true }
+  const stretchPrepared = await prepareBitmapsForScene(resolvePrintScene({ ...doc, objects: [stretchBarcode] }, ctx), printer)
+  const stretchPrimitive = stretchPrepared.primitives.find((primitive) => primitive.kind === 'barcode') as
+    | (typeof stretchPrepared.primitives[number] & { kind: 'barcode'; bitmap?: unknown; humanTextBitmap?: unknown })
+    | undefined
+  check(Boolean(stretchPrimitive?.bitmap), 'continuously stretched 1D barcode is printed as an object bitmap')
+  check(!stretchPrimitive?.humanTextBitmap, 'stretched 1D bitmap already contains HRI (no separate overlay)')
   const changedFont = await prepareBitmapsForScene({
     ...styledScene,
     primitives: styledScene.primitives.map((primitive) => ({ ...primitive, object: { ...primitive.object, fontSize: 4 } }))
@@ -406,6 +431,143 @@ export async function run() {
   qrImg.src = qrUrl
   await qrLoaded
   check(Math.abs(qrImg.naturalWidth - qrImg.naturalHeight) <= 2, 'QR bitmap is square')
+  // 编辑器预览与打印同一口径：码区 = 模组数 × X 尺寸（自动时按对象框的整数模组），
+  // 静区不占对象框。预览图仍按对象框大小输出，但码区必须和打印位图一样大。
+  {
+    const qrText = '1234567890'
+    const loadQrImage = (url: string) => new Promise<HTMLImageElement>((resolve, reject) => {
+      const image = new Image()
+      image.onload = () => resolve(image)
+      image.onerror = () => reject(new Error('QR image failed'))
+      image.src = url
+    })
+    const darkBounds = (image: HTMLImageElement) => {
+      const canvas = document.createElement('canvas')
+      canvas.width = image.naturalWidth
+      canvas.height = image.naturalHeight
+      const context = canvas.getContext('2d')!
+      context.drawImage(image, 0, 0)
+      const data = context.getImageData(0, 0, canvas.width, canvas.height).data
+      let minX = canvas.width
+      let maxX = -1
+      let minY = canvas.height
+      let maxY = -1
+      for (let y = 0; y < canvas.height; y++) {
+        for (let x = 0; x < canvas.width; x++) {
+          const i = (y * canvas.width + x) * 4
+          // 透明像素按白底合成（与打印位图的单色转换同一口径）。
+          const alpha = data[i + 3] / 255
+          const lum = (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) * alpha + 255 * (1 - alpha)
+          if (lum >= 128) continue
+          if (x < minX) minX = x
+          if (x > maxX) maxX = x
+          if (y < minY) minY = y
+          if (y > maxY) maxY = y
+        }
+      }
+      return { width: maxX - minX + 1, height: maxY - minY + 1 }
+    }
+    const qrBar = (barcodeOptions?: Record<string, unknown>) => ({
+      id: 'qr-parity', type: 'barcode' as const, x: 0, y: 0, w: 20, h: 20, rotation: 0,
+      symbology: 'qrcode', showText: false, color: '#000000',
+      source: { kind: 'constant' as const, value: qrText }, ...(barcodeOptions ? { barcodeOptions } : {})
+    })
+    for (const barcodeOptions of [{ xSizeMil: 10, xSizeMm: 0.254 }, undefined]) {
+      const preview = await loadQrImage(await barcodeToDataURL('qrcode', qrText, 20, {
+        widthMm: 20, showText: false, backgroundTransparent: true, barcodeOptions, renderDpi: 203
+      }))
+      const bounds = darkBounds(preview)
+      const previewMm = bounds.width / BARCODE_PIXELS_PER_MM
+      const printed = await renderBarcodeCanvasAtDpi(qrBar(barcodeOptions) as never, qrText, 203)
+      const printMm = printed.symbolWidthPx / (203 / 25.4)
+      check(Math.abs(bounds.width - bounds.height) <= 1, 'editor QR code area is square')
+      check(Math.abs(previewMm - printMm) < 0.05, `editor QR code area matches print (${previewMm.toFixed(2)}mm vs ${printMm.toFixed(2)}mm)`)
+    }
+  }
+  // 人读文字贴着码区，而不是贴着对象框底部（新建 10mm 框 + 10mil X 时码区只有 5.25mm）
+  {
+    const url = await barcodeToDataURL('qrcode', '1234567890', 20, {
+      widthMm: 20, showText: true, backgroundTransparent: false,
+      humanTextStyle: { fontFamily: 'Arial', fontSize: 3 },
+      barcodeOptions: { xSizeMil: 10, xSizeMm: 0.254, humanPosition: 'below', humanOffsetMm: 2 }
+    })
+    const image = new Image()
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve()
+      image.onerror = () => reject(new Error('QR HRI image failed'))
+      image.src = url
+    })
+    const canvas = document.createElement('canvas')
+    canvas.width = image.naturalWidth
+    canvas.height = image.naturalHeight
+    const context = canvas.getContext('2d')!
+    context.drawImage(image, 0, 0)
+    const data = context.getImageData(0, 0, canvas.width, canvas.height).data
+    const heightMm = canvas.height / BARCODE_PIXELS_PER_MM
+    check(Math.abs(heightMm - 20) < 0.6, `QR HRI image keeps the object frame height (${heightMm.toFixed(2)}mm)`)
+    // 码区 21 × round(10mil × 1800dpi) = 21×18 = 378px，按 2mm 偏移后文字大约在 7.3mm 处。
+    const codeBottomPx = 21 * Math.round(0.254 * BARCODE_PIXELS_PER_MM)
+    let firstTextRow = -1
+    for (let y = codeBottomPx + 2; y < canvas.height && firstTextRow < 0; y++) {
+      for (let x = 0; x < canvas.width; x++) {
+        if (data[(y * canvas.width + x) * 4] < 128) { firstTextRow = y; break }
+      }
+    }
+    const firstTextMm = firstTextRow / BARCODE_PIXELS_PER_MM
+    check(firstTextRow > 0 && firstTextMm < 10, `QR HRI sits next to the code, not at the frame bottom (${firstTextMm.toFixed(2)}mm)`)
+  }
+  // 字号不再按对象框压缩：10mm 框 + 3mm HRI 的编辑器图片应和打印一样宽（文字不被压到 1.61mm）。
+  {
+    const url = await barcodeToDataURL('qrcode', '1234567890', 10, {
+      widthMm: 10, showText: true, renderDpi: 203, backgroundTransparent: false,
+      humanTextStyle: { fontFamily: 'Arial', fontSize: 3 },
+      barcodeOptions: { xSizeMil: 10, xSizeMm: 0.254, humanPosition: 'below', humanOffsetMm: 0 }
+    })
+    const image = new Image()
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve()
+      image.onerror = () => reject(new Error('QR HRI clamp image failed'))
+      image.src = url
+    })
+    const widthMm = image.naturalWidth / BARCODE_PIXELS_PER_MM
+    check(widthMm > 14, `QR HRI keeps the full font instead of clamping to the object frame (${widthMm.toFixed(2)}mm)`)
+  }
+  // 左对齐时 HRI 跟着码区走，而不是居中在对象框。
+  {
+    const url = await barcodeToDataURL('qrcode', '1234567890', 20, {
+      widthMm: 20, barcodeAlign: 'left', showText: true, renderDpi: 203, backgroundTransparent: false,
+      humanTextStyle: { fontFamily: 'Arial', fontSize: 3 },
+      barcodeOptions: { xSizeMil: 10, xSizeMm: 0.254, humanPosition: 'below', humanOffsetMm: 0 }
+    })
+    const image = new Image()
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve()
+      image.onerror = () => reject(new Error('QR HRI align image failed'))
+      image.src = url
+    })
+    const canvas = document.createElement('canvas')
+    canvas.width = image.naturalWidth
+    canvas.height = image.naturalHeight
+    const context = canvas.getContext('2d')!
+    context.drawImage(image, 0, 0)
+    const data = context.getImageData(0, 0, canvas.width, canvas.height).data
+    const codePx = 21 * Math.round(0.254 * BARCODE_PIXELS_PER_MM)
+    let minX = canvas.width
+    let maxX = -1
+    for (let y = codePx + 2; y < canvas.height; y++) {
+      for (let x = 0; x < canvas.width; x++) {
+        if (data[(y * canvas.width + x) * 4] < 128) {
+          if (x < minX) minX = x
+          if (x > maxX) maxX = x
+        }
+      }
+    }
+    const textCenterMm = ((minX + maxX) / 2) / BARCODE_PIXELS_PER_MM
+    const framePx = Math.round(20 * BARCODE_PIXELS_PER_MM)
+    const frameLeftMm = (canvas.width - framePx) / 2 / BARCODE_PIXELS_PER_MM
+    const codeCenterMm = frameLeftMm + (21 * 0.254) / 2
+    check(Math.abs(textCenterMm - codeCenterMm) < 0.8, `left-aligned QR HRI follows the code, not the frame (${textCenterMm.toFixed(2)}mm vs ${codeCenterMm.toFixed(2)}mm)`)
+  }
   // 二维码打印走对象位图，且位图要把框外的人读文字一起裁进来
   {
     const qrScene = resolvePrintScene({ ...doc, objects: [{
@@ -531,12 +693,36 @@ export async function run() {
     check(Boolean(mono) && (mono?.originXMm ?? -1) >= -0.01, `edge QR bitmap has no negative origin (x=${mono?.originXMm})`)
     check(Boolean(mono && mono.bytes.some((byte) => byte !== 0)), 'edge QR bitmap still has ink')
   }
-  // 二维码按打印 DPI 直接生成：码区 = 对象尺寸，模组落在整数点上（不再重采样）
+  // 显式 X 尺寸超出标签：照 X 打印、由标签裁切，并明确告警（不再悄悄按对象框缩小）
+  {
+    const clipped = {
+      id: 'qr-clipped', type: 'barcode' as const, x: 0, y: 0, w: 5, h: 5, rotation: 0,
+      symbology: 'qrcode', showText: false, color: '#000000',
+      source: { kind: 'constant' as const, value: '1234567890' },
+      barcodeOptions: { xSizeMil: 20, xSizeMm: 20 * 0.0254 }
+    }
+    const direct = await renderBarcodeCanvasAtDpi(clipped as never, '1234567890', 203)
+    const sideMm = direct.symbolWidthPx / (203 / 25.4)
+    check(sideMm > 8, `explicit QR X size is honored even when it exceeds the object box (${sideMm.toFixed(2)}mm)`)
+    const nativeWarnings: string[] = []
+    await prepareBitmapsForScene(
+      resolvePrintScene({ ...doc, objects: [clipped] }, ctx),
+      printer,
+      (message) => nativeWarnings.push(message)
+    )
+    check(nativeWarnings.some((message) => message.includes('二维码超出标签可打印范围')), `native QR clipping warns (${nativeWarnings.join('; ')})`)
+    const driverWarnings: string[] = []
+    await renderLabel({ ...doc, objects: [clipped] }, { dpi: 203, onQualityWarning: (message) => driverWarnings.push(message) })
+    check(driverWarnings.some((message) => message.includes('二维码超出标签可打印范围')), `driver QR clipping warns (${driverWarnings.join('; ')})`)
+  }
+  // 二维码按打印 DPI 直接生成：码区按整数模组铺满对象框，静区不占框（由标签白底提供）
   {
     const bar = { id: 'qr-dpi', type: 'barcode' as const, x: 5, y: 5, w: 20, h: 20, rotation: 0, symbology: 'qrcode', showText: false, color: '#000000', fontFamily: 'Arial', fontSize: 3, source: { kind: 'constant' as const, value: '1234567890' } }
     const at203 = await renderBarcodeCanvasAtDpi(bar as never, '1234567890', 203)
     const at300 = await renderBarcodeCanvasAtDpi(bar as never, '1234567890', 300)
-    check(Math.abs(at203.symbolWidthPx / (203 / 25.4) - 20) < 1, 'DPI barcode symbol matches the object size')
+    const side203 = at203.symbolWidthPx / (203 / 25.4)
+    const side300 = at300.symbolWidthPx / (300 / 25.4)
+    check(side203 <= 20 + 1e-6 && side203 > 20 * 0.8, `DPI barcode code area fits the object size (${side203.toFixed(2)}mm)`)
     {
       const context = at203.canvas.getContext('2d')!
       const pixels = context.getImageData(0, 0, at203.canvas.width, at203.canvas.height).data
@@ -546,7 +732,7 @@ export async function run() {
       check(ratio > 0.05, `DPI barcode canvas actually contains the symbol (dark=${(ratio * 100).toFixed(1)}%)`)
     }
 
-    check(Math.abs(at300.symbolWidthPx / at203.symbolWidthPx - 300 / 203) < 0.05, 'DPI barcode scales with the printer resolution')
+    check(Math.abs(side300 - side203) < 2, 'DPI barcode physical code size stays stable across resolutions')
     check(Number.isInteger(at203.symbolWidthPx) && Number.isInteger(at203.symbolHeightPx), 'DPI barcode is generated on whole dots')
   }
   // Data Matrix 反白：白码黑底 —— 与正常图逐像素相反（反白暗像素比例 ≈ 1 - 正常暗像素比例）

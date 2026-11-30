@@ -266,7 +266,19 @@ export interface BarcodeObj extends BaseObj {
    * 控制条码在对象框内的摆位，居中对齐时长度变化后仍保持中间对齐。
    */
   barcodeAlign?: 'left' | 'center' | 'right'
+  /**
+   * 一维码横向被用户拉伸：码区按对象框宽度连续缩放，而不是按 X 尺寸的整数打印点跳变。
+   * 打印时该对象转位图，保证所见即所得。
+   */
+  barcodeStretch?: boolean
 }
+
+/**
+ * 条码 HRI 文字行高（相对字号）。LabelShop 实测：8pt 的文字块约 1.1×字号 + 垂直偏移
+ * （s001 框高 14.13 − 码高 10.00 = 4.13mm，8pt=2.82mm → 1.1× + 1mm）。复刻版原来用 1.5×，
+ * 导致框高/柱高比 LabelShop 少 1mm、HRI 位图多出无谓留白。
+ */
+export const BARCODE_HRI_LINE_HEIGHT = 1.1
 
 /**
  * 一维码供人识读文字占用的高度（毫米）。对象框高度是**含文字**的整高：
@@ -275,7 +287,7 @@ export interface BarcodeObj extends BaseObj {
  */
 export function barcodeHumanTextBlockMm(style: { fontSize?: number }, options?: { humanOffsetMm?: number }): number {
   const fontSizeMm = style.fontSize ?? (8 * 25.4) / 72
-  return fontSizeMm * 1.5 + Math.max(0, options?.humanOffsetMm ?? 0)
+  return fontSizeMm * BARCODE_HRI_LINE_HEIGHT + Math.max(0, options?.humanOffsetMm ?? 0)
 }
 
 export interface RfidObj extends BaseObj {

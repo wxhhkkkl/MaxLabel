@@ -4,7 +4,7 @@ import { resolveObjectText, resolveObjectColor, resolveColorChangePlan } from '.
 import { verticalText } from '../../../shared/domain/objects'
 import { shapeIsOpen, shapePath } from '../../../shared/domain/shapes'
 import { tableColXs, tableRowYs, tableSegmentHidden } from '../../../shared/table'
-import { BARCODE_PIXELS_PER_MM, barcodeToDataURL, humanTextBlockMm, renderBarcodeCanvasAtDpi } from '../editor/barcode'
+import { BARCODE_PIXELS_PER_MM, barcodeToDataURL, cachedQrModules, humanTextBlockMm, renderBarcodeCanvasAtDpi } from '../editor/barcode'
 import { isSquareMatrixCode, isTwoDimensional } from '../editor/barcodeTypes'
 import { barcodeToSvgFragment } from '../print/vectorBarcode'
 import { barcodeHasQrIcon } from '../editor/qrIcon'
@@ -100,12 +100,13 @@ export function barcodePlacement(o: BarcodeObj, sc: number, naturalWidth: number
   if (fixedWidth && !isTwoDimensional(o.symbology)) {
     return { scaleX: dw / naturalWidth, scaleY: dh / naturalHeight, left: o.x * sc, top: (o.y + o.h / 2) * sc }
   }
-  // 方形二维码：对象框就是码区（正方形）。图片按 1:1 毫米尺度绘制，
+  // 方形二维码：码区按 1:1 毫米尺度绘制，可能因 X 尺寸取整略大于对象框；
   // 供人识读文字在框外下方溢出（和 1D 条码向右溢出同一口径）。
   if (isSquareMatrixCode(o.symbology, (o as { barcodeOptions?: import('../types').BarcodeOptions }).barcodeOptions)) {
-    // 让码区正好等于对象框：bwip 按模块整数量化后，图片里的码高不一定等于 h×22.68px，
-    // 所以按「码区的自然像素」而不是固定 8*72/25.4 反推缩放比。
-    const ratio = (Math.max(0.1, o.h) * sc) / Math.max(1, symbolNaturalHeight)
+    // 二维码渲染器已经按打印机整数点生成图片，图内尺寸就是真实毫米尺寸：1:1 落位。
+    // 码区可能因 X 尺寸取整略大于对象框（LabelShop 同样照打），此时仍按 barcodeAlign
+    // 相对对象框对齐，不再缩回框内。
+    const ratio = sc / BARCODE_PIXELS_PER_MM
     const drawnSymbol = symbolNaturalHeight * ratio
     const symbolLeft = alignedSymbolLeftMm(o, drawnSymbol / sc) * sc
     // 图片里的码区是水平居中的：图片左边 = 码区左边 - 图片比码区宽出来的那一半。
@@ -118,7 +119,8 @@ export function barcodePlacement(o: BarcodeObj, sc: number, naturalWidth: number
   const ratio = isTwoDimensional(o.symbology)
     ? Math.min(dw / naturalWidth, dh / naturalHeight)
     : sc / BARCODE_PIXELS_PER_MM
-  const barcodeAlign = o.barcodeAlign ?? 'center'
+  // LabelShop 条码对象默认「左齐」，未设置时也按对象左边缘起画。
+  const barcodeAlign = o.barcodeAlign ?? 'left'
   const drawnW = naturalWidth * ratio
   const left = barcodeAlign === 'left'
     ? o.x * sc
@@ -555,7 +557,11 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
         showText: (o as { showText?: boolean }).showText,
         color: blocks ? undefined : barcodePlan.colors[0],
         backgroundTransparent: blocks ? true : (o as { backgroundTransparent?: boolean }).backgroundTransparent,
-        widthMm: o.w
+        widthMm: o.w,
+        barcodeAlign: (o as { barcodeAlign?: 'left' | 'center' | 'right' }).barcodeAlign,
+        barcodeStretch: (o as { barcodeStretch?: boolean }).barcodeStretch === true,
+        // 按当前打印机 DPI 取整一维码宽度/二维码模组，画布与打印/预览同一口径。
+        renderDpi: options.nativeTextDpi ?? options.barcodePrintDpi
       }
       const vectorMode = options.vectorBarcodes
       if (options.barcodePrintDpi && o.symbology === 'qrcode') {
@@ -587,7 +593,9 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
       if (vectorMode === 'svg' && (blocks || inverse)) throw new VectorUnsupportedError('条码块/渐变着色或反白需要位图回退')
       // 二维码中心图标是画在码图上的像素内容，矢量片段表达不了 → 退回位图（SVG 页会以 <image> 内嵌）。
       const hasQrIcon = barcodeHasQrIcon(o.symbology, (o as { barcodeOptions?: import('../types').BarcodeOptions }).barcodeOptions)
-      if (vectorMode && !blocks && !inverse && !hasQrIcon) {
+      // 二维码必须走与打印同一套点阵几何（X 尺寸 × 模组数），矢量片段只能按对象框画，
+      // 会让编辑器重新变回「框有多大码区就多大」。其余码制继续用矢量。
+      if (vectorMode && o.symbology !== 'qrcode' && !blocks && !inverse && !hasQrIcon) {
         return barcodeToSvgFragment(o.symbology, barcodeContent, o.h, renderOptions).then((fragment) => {
           const placement = barcodePlacement(o, sc, fragment.width, fragment.height, fragment.symbolHeight ?? fragment.height)
           // 矢量片段**不能**用 originY='top'：SVG 模式不带 width/height，fabric 会按 0 计算
@@ -624,9 +632,21 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
       }).then((url) =>
         fabric.Image.fromURL(url).then((img) => {
           const barcodeOptions = (o as { barcodeOptions?: import('../types').BarcodeOptions }).barcodeOptions
+          if (o.symbology === 'qrcode') {
+            // 拖动缩放时需要「新框宽 / 模组数」反推 X，把本次渲染的模组数挂在画布对象上。
+            const modules = cachedQrModules(o.symbology, barcodeContent, barcodeOptions)
+            if (modules) (img as unknown as { dataQrModules?: number }).dataQrModules = modules
+            // 拖动后还要按打印机点数取整，框才能和实际码区一样大（否则右侧/底部会空一条）。
+            ;(img as unknown as { dataQrPrinterDpi?: number }).dataQrPrinterDpi =
+              options.nativeTextDpi && options.nativeTextDpi > 0 ? options.nativeTextDpi : 203
+          }
           const hasText = (o as { showText?: boolean }).showText === true && barcodeOptions?.humanPosition !== 'none'
           const textPx = hasText ? humanTextBlockMm(o, barcodeOptions) * BARCODE_PIXELS_PER_MM : 0
-          const symbolHeight = Math.max(1, img.height - textPx)
+          // 方形二维码的图片可能已按对象框高度补齐（文字贴码区、框下方留白），
+          // 落位用的「符号高度」不能简单用 图片高 − 文字高，否则框会被缩小。
+          const symbolHeight = isSquareMatrixCode(o.symbology, barcodeOptions)
+            ? Math.max(Math.max(1, Math.floor(o.h * BARCODE_PIXELS_PER_MM)), img.height - textPx)
+            : Math.max(1, img.height - textPx)
           const placement = barcodePlacement(o, sc, img.width, img.height, symbolHeight)
           img.set({
             ...common,

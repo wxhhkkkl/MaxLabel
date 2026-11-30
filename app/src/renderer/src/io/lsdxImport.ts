@@ -919,8 +919,11 @@ async function convertDrawObj(
             // 文档校验要求 1 ≤ w2n ≤ 10；无法确认的占位值不写入，沿用默认 2。
             return ratio !== undefined && ratio >= 1 && ratio <= 10 ? ratio : undefined
           })(),
-          ...(!is2D ? { humanPosition, humanAlign } : {}),
-          ...(!is2D && hriOffset > 0 ? { humanOffsetMm: round2(hriOffset / MM) } : {}),
+          // 2D 码默认不显示 HRI（与 LabelShop 参考输出一致），但位置/对齐/偏移仍保留：
+          // 用户在属性页打开「供人识读字符」时按原版设置显示。
+          humanPosition,
+          humanAlign,
+          ...(hriOffset > 0 ? { humanOffsetMm: round2(hriOffset / MM) } : {}),
           ...barcodeSpecialOptions(symbology, drawEl)
         }
       }
@@ -931,7 +934,7 @@ async function convertDrawObj(
       const codeHeightMm = num(barcodeEl, 'high', 0) / MM
       if (codeHeightMm > 0 && !TWO_DIMENSIONAL_SYMBOLOGIES.has(symbology)) {
         const savedBottom = base.y + base.h
-        obj.h = round2(codeHeightMm + (obj.showText ? barcodeHumanTextBlockMm(obj) : 0))
+        obj.h = round2(codeHeightMm + (obj.showText ? barcodeHumanTextBlockMm(obj, obj.barcodeOptions) : 0))
         // 复刻版预留的人读文字块比原版高（1.5×字号 vs 原版约 1×字号），贴底的条码框会
         // 被推出标签；原框本来在标签内时上移溢出的那一点即可，否则一个 0.3mm 的越界就会
         // 把整页逼成位图（直连打印的数据量会大很多）。

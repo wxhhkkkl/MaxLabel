@@ -61,6 +61,14 @@ describe('Fabric ↔ model group geometry', () => {
       expect(boxAlignment(barcode)).toEqual({ x: align, y: 'middle' })
       expect(modelBoxOffset(barcode, 100, 40, 50, 20)).toEqual({ x: expectedX, y: -10 })
     }
+    // LabelShop 条码对象默认「左齐」；未显式设置时不再按居中回写。
+    expect(boxAlignment(barcodeObject())).toEqual({ x: 'left', y: 'middle' })
+
+    // 方形二维码的码区顶部钉在对象框顶部（码区可能因 X 尺寸取整略高于框）。
+    const qr = barcodeObject({ symbology: 'qrcode' })
+    expect(boxAlignment(qr)).toEqual({ x: 'center', y: 'top' })
+    // 人读文字在上方时图片顶边是文字，仍按 middle 回写。
+    expect(boxAlignment(barcodeObject({ symbology: 'qrcode', barcodeOptions: { humanPosition: 'above' } }))).toEqual({ x: 'center', y: 'middle' })
   })
 
   it('moves nested groups without changing child geometry', async () => {

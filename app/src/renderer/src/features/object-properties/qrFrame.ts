@@ -1,0 +1,88 @@
+import type { BarcodeOptions } from '../../types'
+import { loadBwip, loadedBwipModule, resolveBarcode, toBwipOptions } from '../../editor/barcode'
+
+type BwipModule = Awaited<ReturnType<typeof loadBwip>>
+
+function qrModules(bwip: BwipModule, symbology: string, text: string, bo?: BarcodeOptions): number | null {
+  if (symbology !== 'qrcode' || !text.trim()) return null
+  try {
+    const rb = resolveBarcode(symbology, text, bo)
+    const raw = bwip.raw({
+      bcid: rb.bcid,
+      text: rb.text,
+      ...toBwipOptions(rb.bcid, rb.text, { barcodeOptions: bo })
+    }) as Array<{ pixx?: number }>
+    const modules = raw?.[0]?.pixx
+    return modules && modules >= 1 ? modules : null
+  } catch {
+    return null
+  }
+}
+
+function computeSide(bwip: BwipModule, symbology: string, text: string, bo: BarcodeOptions | undefined, dpi: number): number | null {
+  if (symbology !== 'qrcode' || !text.trim()) return null
+  if (bo?.xSizeFixed) return null
+  const moduleMm = bo?.xSizeMm && bo.xSizeMm > 0
+    ? bo.xSizeMm
+    : bo?.xSizeMil && bo.xSizeMil > 0
+      ? bo.xSizeMil * 0.0254
+      : null
+  if (!moduleMm) return null
+  try {
+    const modules = qrModules(bwip, symbology, text, bo)
+    if (!modules) return null
+    // 对象框必须等于**实际打印点阵**的码区：X 尺寸先按打印机 DPI 取整到整数点。
+    // 若按名义「模组数 × X」收框，203dpi 下 16.67mil 这类档位会被取整成 3 点，
+    // 框比实际码区大出一截，画布上就会出现右侧/底部空白。
+    const dpm = dpi / 25.4
+    const moduleDots = Math.max(1, Math.round(moduleMm * dpm))
+    return Math.round((modules * moduleDots / dpm) * 100) / 100
+  } catch {
+    return null
+  }
+}
+
+/** 同步版：bwip-js 已加载时直接算（编辑器渲染过任意条码后就是这种情况）。 */
+export function qrCodeSideMmSync(symbology: string, text: string, barcodeOptions?: BarcodeOptions, dpi = 203): number | null {
+  const bwip = loadedBwipModule()
+  return bwip ? computeSide(bwip, symbology, text, barcodeOptions, dpi) : null
+}
+
+/** 异步版：首次使用或测试环境尚未加载 bwip-js 时。 */
+export async function qrCodeSideMm(symbology: string, text: string, barcodeOptions?: BarcodeOptions, dpi = 203): Promise<number | null> {
+  const bwip = await loadBwip()
+  return computeSide(bwip, symbology, text, barcodeOptions, dpi)
+}
+
+export interface QrXSize {
+  xSizeMm: number
+  xSizeMil: number
+}
+
+/** 由二维码对象框尺寸反算 X 尺寸：取最接近框宽的整数打印点模组。 */
+function computeXForFrame(bwip: BwipModule, symbology: string, text: string, bo: BarcodeOptions | undefined, frameMm: number, dpi: number): QrXSize | null {
+  if (symbology !== 'qrcode' || !text.trim() || !(frameMm > 0)) return null
+  const modules = qrModules(bwip, symbology, text, bo)
+  if (!modules) return null
+  const dpm = dpi / 25.4
+  const raw = (frameMm * dpm) / modules
+  // 框变大时向上取整，保证码区至少铺到框边；已经落在整数点上（±0.05 点）则不再跳一格。
+  const moduleDots = Math.max(1, Math.abs(raw - Math.round(raw)) < 0.05 ? Math.round(raw) : Math.ceil(raw))
+  const xMm = moduleDots / dpm
+  return {
+    xSizeMm: Math.round(xMm * 1000) / 1000,
+    xSizeMil: Math.round((xMm / 0.0254) * 100) / 100
+  }
+}
+
+/** 同步版：改对象框宽高时反算 X，让码区跟框走。 */
+export function qrXSizeForFrameSync(symbology: string, text: string, barcodeOptions: BarcodeOptions | undefined, frameMm: number, dpi = 203): QrXSize | null {
+  const bwip = loadedBwipModule()
+  return bwip ? computeXForFrame(bwip, symbology, text, barcodeOptions, frameMm, dpi) : null
+}
+
+/** 异步版：bwip-js 尚未加载时补算一次。 */
+export async function qrXSizeForFrame(symbology: string, text: string, barcodeOptions: BarcodeOptions | undefined, frameMm: number, dpi = 203): Promise<QrXSize | null> {
+  const bwip = await loadBwip()
+  return computeXForFrame(bwip, symbology, text, barcodeOptions, frameMm, dpi)
+}

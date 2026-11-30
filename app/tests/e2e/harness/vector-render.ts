@@ -116,38 +116,34 @@ export async function run() {
   const dotQr = await renderBarcodeCanvasAtDpi({ ...barcode, symbology: 'qrcode', w: 12, h: 12, showText: false },
     'MAXLABEL-12345', 203, (message) => qualityWarnings.push(message))
   const { canvas: qrCanvas } = dotQr
-  // 自动 X 尺寸：画布补到对象框 96 点；(21+8)×3=87 点居中，四周至少 12 点静区。
-  const qrOffset = 4
-  check(qrCanvas.width === 96 && qrCanvas.height === 96 && qualityWarnings.length === 1, 'QR reserves four modules per side and warns at three dots per module')
-  const qrData = qrCanvas.getContext('2d')!.getImageData(0, 0, 96, 96).data
-  const qrPixel = (x: number, y: number) => qrData[(y * 96 + x) * 4]
-  const moduleOrigin = qrOffset + 12
-  // 87 点画布嵌进 96 点，左右各多 4/5 点空白；模块区之外的静区必须全白。
-  const quietStart = moduleOrigin
-  const quietEnd = qrOffset + 87 - 12
+  // 自动 X 尺寸：码区 = 21 × floor(95/21) = 84 点（4 点/模组），静区不占对象框。
+  const moduleDots203 = 4
+  check(qrCanvas.width === 84 && qrCanvas.height === 84 && qualityWarnings.length === 0, 'QR code area fills the object frame with whole modules (no quiet-zone padding)')
+  const qrData = qrCanvas.getContext('2d')!.getImageData(0, 0, 84, 84).data
+  const qrPixel = (x: number, y: number) => qrData[(y * 84 + x) * 4]
   let uniform = true
-  for (let y = 0; y < 96; y++) for (let x = 0; x < 96; x++) {
-    const inQuietZone = x < quietStart || x >= quietEnd || y < quietStart || y >= quietEnd
-    const moduleX = x - ((x - moduleOrigin) % 3)
-    const moduleY = y - ((y - moduleOrigin) % 3)
-    if (inQuietZone ? qrPixel(x, y) !== 255 : qrPixel(x, y) !== qrPixel(moduleX, moduleY)) uniform = false
+  for (let y = 0; y < 84; y++) for (let x = 0; x < 84; x++) {
+    const moduleX = x - x % moduleDots203
+    const moduleY = y - y % moduleDots203
+    if (qrPixel(x, y) !== qrPixel(moduleX, moduleY)) uniform = false
   }
-  check(uniform && qrPixel(moduleOrigin, moduleOrigin) === 0, 'every QR module stays square and its quiet zone stays white')
+  check(uniform && qrPixel(0, 0) === 0, 'every QR module is a whole 4×4 dot block')
   const qr300 = await renderBarcodeCanvasAtDpi({ ...barcode, symbology: 'qrcode', w: 12, h: 12, showText: false },
     'MAXLABEL-12345', 300, (message) => qualityWarnings.push(message))
-  // 300dpi：对象框 142 点，模组 4 点；(21+8)×4=116 居中补白到 142。
-  check(qr300.canvas.width === 142 && qualityWarnings.length === 1, '300 DPI allows four dots per module in the same QR frame')
+  // 300dpi：对象框 141 点，模组 6 点，码区 21×6=126 点。
+  check(qr300.canvas.width === 126 && qualityWarnings.length === 0, '300 DPI uses whole six-dot modules in the same QR frame')
   const explicitQr = { ...barcode, symbology: 'qrcode' as const, w: 16, h: 16, showText: false }
   const qr10mil = await renderBarcodeCanvasAtDpi({ ...explicitQr, barcodeOptions: { xSizeMil: 10 } }, 'MAXLABEL-12345', 203)
   const qr20mil = await renderBarcodeCanvasAtDpi({ ...explicitQr, barcodeOptions: { xSizeMm: 0.508 } }, 'MAXLABEL-12345', 203)
-  check(qr10mil.canvas.width === 58 && qr20mil.canvas.width === 116, 'explicit QR X sizes determine integer printer dots')
+  check(qr10mil.canvas.width === 42 && qr20mil.canvas.width === 84, 'explicit QR X sizes determine integer printer dots')
   const oversizeWarnings: string[] = []
   const oversize = await renderBarcodeCanvasAtDpi({ ...explicitQr, barcodeOptions: { xSizeMil: 40 } }, 'MAXLABEL-12345', 203,
     (message) => oversizeWarnings.push(message))
-  check(oversize.canvas.width > 0 && oversize.canvas.width <= 128 && oversizeWarnings.some((message) => message.includes('X 尺寸')),
-    'explicit QR X size that does not fit falls back to the object box and warns')
+  // 21 × round(40mil × 203/25.4) = 21×8 = 168 点；显式 X 即使超出对象框也照打，不再回退。
+  check(oversize.canvas.width === 168 && oversizeWarnings.length === 0,
+    'explicit QR X size is honored even when it exceeds the object box')
   // 现场 D:\\二维码模板.lsdx：37×37 模组、14.78 mil（203dpi 下 3 点/模组），对象框正好 13.89mm。
-  // 静区放不进框时不能把模组降到 2 点，否则二维码打印出来只有 9.26mm。
+  // 码区 = 37×3 = 111 点，不再要求把四周静区也塞进对象框。
   const templateQrText = 'http://product.hanshansi.org:8091/business/mobile/detail?barcode=H0300001403'
   const templateQrWarnings: string[] = []
   const templateQr = await renderBarcodeCanvasAtDpi(
@@ -170,7 +166,7 @@ export async function run() {
   }
   check(templateQr.canvas.width === 111 && blackMaxX - blackMinX + 1 >= 108 && blackMaxY - blackMinY + 1 >= 108 &&
     !templateQrWarnings.some((message) => message.includes('自动缩小')),
-    'explicit QR fills the 13.89mm object frame when only the quiet zone would overflow')
+    'explicit QR fills the 13.89mm object frame')
 
   for (const barcodeAlign of ['left', 'center', 'right'] as const) {
     const code: BarcodeObj = { ...barcode, symbology: 'qrcode', x: 10, y: 12, w: 20, h: 12,
@@ -181,13 +177,14 @@ export async function run() {
     const item = prepared.primitives[0]
     const bitmap = 'bitmap' in item ? item.bitmap : undefined
     const qr = await renderBarcodeCanvasAtDpi(code, 'SN-1001', 254)
-    const expectedX = barcodeAlign === 'left' ? 100 : barcodeAlign === 'center' ? 171 : 242
+    // 21 模组 × 2 点 = 42 点；按对象框 20mm 左/中/右对齐。
+    const expectedX = barcodeAlign === 'left' ? 100 : barcodeAlign === 'center' ? 179 : 258
     check(Boolean(bitmap) && Math.round(bitmap!.originXMm! * 10) + qr.symbolLeftPx === expectedX, 'RAW QR symbol aligns ' + barcodeAlign)
     const page = await renderLabel(label, { dpi: 254 })
     const row = page.getContext('2d')!.getImageData(0, 128, page.width, 1).data
     let firstBlack = 0
     while (firstBlack < page.width && row[firstBlack * 4] > 127) firstBlack++
-    check(firstBlack === expectedX + 8, 'driver QR aligns ' + barcodeAlign + ' with text above')
+    check(firstBlack === expectedX, 'driver QR aligns ' + barcodeAlign + ' with text above')
   }
 
   const logoCanvas = document.createElement('canvas')

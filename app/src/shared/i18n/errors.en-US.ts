@@ -29,6 +29,7 @@ const EXACT: Record<string, string> = {
   '二维码与四周静区放不进标签对象框，请增大二维码或减少数据': 'The QR code and its quiet zone do not fit. Enlarge the code or reduce its data.',
   '二维码编码器未返回完整点阵': 'The QR encoder did not return a complete matrix',
   '无法创建二维码打印点阵': 'Could not create the QR print bitmap',
+  '无法创建一维码打印点阵': 'Could not create the linear barcode print bitmap',
   '无法创建二维码静区': 'Could not create the QR quiet zone',
   '二维码模组不足 4 个打印点，建议增大二维码或减少数据': 'The QR modules are smaller than four printer dots. Enlarge the code or reduce its data.',
   '条码 SVG 缺少 viewBox': 'The barcode SVG has no viewBox',

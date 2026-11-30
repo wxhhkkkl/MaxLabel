@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LabelObject } from '@shared/domain/objects'
+import { barcodeHumanTextBlockMm } from '@shared/domain/objects'
 import { createLabelObject } from '@/features/editor/objectFactory'
 
 function create(type: Parameters<typeof createLabelObject>[0], defaults: Parameters<typeof createLabelObject>[3] = {}): LabelObject {
@@ -15,7 +16,11 @@ describe('new object defaults', () => {
   })
 
   it('creates barcode and RFID defaults', () => {
-    expect(create('barcode')).toMatchObject({ type: 'barcode', w: 44, h: 10, symbology: 'code128', showText: true, source: { kind: 'constant', value: '1234567890' } })
+    const barcode = create('barcode')
+    expect(barcode).toMatchObject({ type: 'barcode', w: 44, symbology: 'code128', showText: true, barcodeAlign: 'left', source: { kind: 'constant', value: '1234567890' } })
+    // 真机「码高 10」是柱体高度，对象框还要容纳 8pt 人读文字块。
+    const block = barcodeHumanTextBlockMm(barcode as never, (barcode as { barcodeOptions?: { humanOffsetMm?: number } }).barcodeOptions)
+    expect((barcode as { h: number }).h - block).toBeCloseTo(10, 6)
     expect(create('rfid')).toMatchObject({ type: 'rfid', w: 44, h: 10, bank: 'EPC', lock: false, source: { kind: 'serial', prefix: 'E2' } })
   })
 

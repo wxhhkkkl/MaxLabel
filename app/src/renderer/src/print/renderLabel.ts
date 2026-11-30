@@ -4,7 +4,7 @@ import type { DataCtx, LabelDoc } from '../types'
 import { PX_PER_MM } from '../types'
 import { makeObject, type ObjectRenderOptions } from '../rendering/fabricObjects'
 import { pageSizeMm, type PageLayout } from '../rendering/pageLayout'
-import { materializeScenePrimitive, resolvePrintPageScene, resolvePrintPlanPageScene, type ResolvedPrintPrimitive, type ResolvedPrintScene } from '../../../shared/print/scene'
+import { labelCellContaining, materializeScenePrimitive, qrOutsideLabelWarning, resolvePrintPageScene, resolvePrintPlanPageScene, type ResolvedPrintPrimitive, type ResolvedPrintScene } from '../../../shared/print/scene'
 import type { PrintPlanPage } from '../../../shared/print/plan'
 import { MAX_RENDER_PIXELS } from '../../../shared/print/limits'
 import { pageCells, orientedLabelSize } from '../../../shared/print/layout'
@@ -90,6 +90,34 @@ export function addPrintObject(output: fabric.StaticCanvas, object: fabric.Objec
   output.add(object)
 }
 
+/**
+ * 显式 X 尺寸的二维码超出标签/单元可打印范围时告警（对象框只是摆位框，不是打印边界）。
+ * `object` 是画布上的渲染对象，拿它的实际包围盒判断是否会被标签裁切。
+ */
+export function reportQrClipped(
+  primitive: ResolvedPrintPrimitive,
+  object: fabric.Object,
+  scene: ResolvedPrintScene,
+  warn?: (message: string) => void
+): void {
+  if (!warn || primitive.kind !== 'barcode' || primitive.object.symbology !== 'qrcode') return
+  const rect = object.getBoundingRect()
+  const left = rect.left / PX_PER_MM
+  const top = rect.top / PX_PER_MM
+  const right = (rect.left + rect.width) / PX_PER_MM
+  const bottom = (rect.top + rect.height) / PX_PER_MM
+  const cell = primitive.clipCell
+    ? { x: primitive.clipCell.x, y: primitive.clipCell.y, widthMm: primitive.clipCell.widthMm, heightMm: primitive.clipCell.heightMm }
+    : labelCellContaining(scene, primitive.object)
+  const overflow = Math.max(
+    cell.x - left,
+    cell.y - top,
+    right - (cell.x + cell.widthMm),
+    bottom - (cell.y + cell.heightMm)
+  )
+  if (overflow > 0.05) warn(qrOutsideLabelWarning(overflow, (scene.labelCells?.length ?? 0) > 1))
+}
+
 /** Same geometry as the editor, rasterized at target DPI without editor overlays. */
 export async function renderLabel(doc: LabelDoc, opts: RenderOptions): Promise<HTMLCanvasElement> {
   if (!Number.isFinite(opts.dpi) || opts.dpi <= 0) throw new Error('无效的打印分辨率')
@@ -125,7 +153,10 @@ export async function renderLabel(doc: LabelDoc, opts: RenderOptions): Promise<H
         onPrintQualityWarning: opts.onQualityWarning
       })
       if (opts.monochromeImages && primitive.kind === 'image' && object) images.add(object)
-      if (object) addPrintObject(output, object, primitive.clipCell)
+      if (object) {
+        reportQrClipped(primitive, object, scene, opts.onQualityWarning)
+        addPrintObject(output, object, primitive.clipCell)
+      }
     }
     output.renderAll()
     const result = document.createElement('canvas')

@@ -959,7 +959,11 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
       const id = typeof obj?.dataId === 'string' ? obj.dataId : ''
       if (!id || id.startsWith('__')) return false
       const model = findModelObjectById(docRef.current.objects, id)
-      return model ? pointInModelFrame(model, pt) : fabricObjectAtScenePoint(obj, pt)
+      if (!model) return fabricObjectAtScenePoint(obj, pt)
+      if (pointInModelFrame(model, pt)) return true
+      // 条码的可见码区可能因显式 X 尺寸或人读文字超出对象框；双击可见图形仍应
+      // 打开条码属性，不能落进「空白双击 → 标签格式设置」。
+      return model.type === 'barcode' && fabricObjectAtScenePoint(obj, pt)
     }
 
     const modelObjectAt = (pt: { x: number; y: number }, includeChild: boolean): string | null => {

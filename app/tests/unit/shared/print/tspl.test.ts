@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { normalizeDocument } from '@shared/domain'
+import { barcodeHumanTextBlockMm } from '@shared/domain/objects'
 import type { LabelDoc } from '@shared/domain/document'
 import type { PrinterConfig } from '@shared/domain/printer'
 import { buildCommands, buildResolvedCommands } from '@shared/print/engine'
@@ -145,7 +146,7 @@ describe('TSPL command output', () => {
     const barcodeH = Number(/BARCODE \d+,\d+,"128",(\d+),/.exec(text)?.[1] ?? NaN)
     const humanY = Number(/^TEXT \d+,(\d+),/.exec(humanLine)?.[1] ?? NaN)
     const toDot = (mm: number) => Math.round((mm * 203) / 25.4)
-    const textBlock = ((8 * 25.4) / 72) * 1.5
+    const textBlock = barcodeHumanTextBlockMm({})
     expect(barcodeH).toBe(toDot(14 - textBlock))
     expect(humanY).toBe(toDot(13 + 14 - textBlock))
   })

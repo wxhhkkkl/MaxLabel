@@ -82,4 +82,81 @@ describe('条码拖小高度后切记录不会回弹', () => {
     expect(synced.w).toBeCloseTo(12, 1)
     expect(synced.h).toBeCloseTo(12, 1)
   })
+
+  it('拖动放大二维码时把对象框反写成 X 尺寸，码区跟着框走', () => {
+    const obj = barcodeObject({ symbology: 'qrcode', x: 10, y: 12, w: 10, h: 10, barcodeOptions: { xSizeMil: 10, xSizeMm: 0.254 } })
+    const ratio = SC / BARCODE_PIXELS_PER_MM
+    const node = new fabric.Rect({
+      width: natural(10), height: natural(10), scaleX: ratio, scaleY: ratio,
+      left: obj.x * SC, top: obj.y * SC, originX: 'left', originY: 'top'
+    })
+    ;(node as unknown as { dataBoxScaleX?: number }).dataBoxScaleX = ratio
+    ;(node as unknown as { dataBoxScaleY?: number }).dataBoxScaleY = ratio
+    ;(node as unknown as { dataQrModules?: number }).dataQrModules = 21
+
+    node.set({ scaleX: ratio * 2, scaleY: ratio * 2 })
+    node.setCoords()
+
+    const synced = syncFromFabric(obj, node, SC) as BarcodeObj
+    expect(synced.w).toBeCloseTo(20, 1)
+    expect(synced.barcodeOptions?.xSizeMm).toBeCloseTo(20 / 21, 2)
+    expect(synced.barcodeOptions?.xSizeMil).toBeCloseTo(37.5, 0)
+  })
+
+  it('横向拉长一维码时标记连续拉伸，不再按整数打印点改 X', () => {
+    const obj = barcodeObject({ w: 30, h: 10, barcodeOptions: { xSizeMil: 10, xSizeMm: 0.254 } })
+    const node = barcodeImage(obj, 30)
+    // 只拉宽 1%，旧实现会按整数点把 X 跳一大格；现在应保留 X、标记连续拉伸。
+    node.set({ scaleX: (node.scaleX ?? 1) * 1.01 })
+    node.setCoords()
+
+    const synced = syncFromFabric(obj, node, SC) as BarcodeObj
+    expect(synced.w).toBeCloseTo(30.3, 1)
+    expect(synced.barcodeStretch).toBe(true)
+    expect(synced.barcodeOptions?.xSizeMm).toBe(0.254)
+  })
+
+  it('只移动二维码不改 X 尺寸', () => {
+    const obj = barcodeObject({ symbology: 'qrcode', x: 10, y: 12, w: 10, h: 10, barcodeOptions: { xSizeMil: 10, xSizeMm: 0.254 } })
+    const ratio = SC / BARCODE_PIXELS_PER_MM
+    const node = new fabric.Rect({
+      width: natural(10), height: natural(10), scaleX: ratio, scaleY: ratio,
+      left: obj.x * SC, top: obj.y * SC, originX: 'left', originY: 'top'
+    })
+    ;(node as unknown as { dataBoxScaleX?: number }).dataBoxScaleX = ratio
+    ;(node as unknown as { dataBoxScaleY?: number }).dataBoxScaleY = ratio
+    ;(node as unknown as { dataQrModules?: number }).dataQrModules = 21
+
+    node.set({ left: node.left! + 50, top: node.top! + 30 })
+    node.setCoords()
+
+    const synced = syncFromFabric(obj, node, SC) as BarcodeObj
+    expect(synced.barcodeOptions?.xSizeMil).toBe(10)
+    expect(synced.barcodeOptions?.xSizeMm).toBe(0.254)
+  })
+
+  it('二维码码区略大于对象框时，回写位置不漂移', () => {
+    const obj = barcodeObject({ symbology: 'qrcode', x: 10, y: 12, w: 15, h: 15 })
+    const ratio = SC / BARCODE_PIXELS_PER_MM
+    const codeMm = 15.76
+    const node = new fabric.Rect({
+      width: natural(codeMm),
+      height: natural(codeMm),
+      scaleX: ratio,
+      scaleY: ratio,
+      // 居中对齐：码区中心 = 对象框中心；码区顶部 = 对象框顶部。
+      left: (obj.x + (obj.w - codeMm) / 2) * SC,
+      top: obj.y * SC,
+      originX: 'left',
+      originY: 'top'
+    })
+    ;(node as unknown as { dataBoxScaleX?: number }).dataBoxScaleX = ratio
+    ;(node as unknown as { dataBoxScaleY?: number }).dataBoxScaleY = ratio
+
+    const synced = syncFromFabric(obj, node, SC) as BarcodeObj
+    expect(synced.x).toBeCloseTo(obj.x, 1)
+    expect(synced.y).toBeCloseTo(obj.y, 1)
+    expect(synced.w).toBeCloseTo(obj.w, 2)
+    expect(synced.h).toBeCloseTo(obj.h, 2)
+  })
 })

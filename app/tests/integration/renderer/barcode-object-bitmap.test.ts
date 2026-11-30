@@ -28,7 +28,7 @@ describe('对象位图的裁切范围', () => {
   })
 
   it('符号居中溢出到标签左侧时从 0 起裁，不产生负坐标 BITMAP', async () => {
-    const bounds = await objectBitmapBoundsMm(barcode({ x: 2 }), 0.4, dataCtx())
+    const bounds = await objectBitmapBoundsMm(barcode({ x: 2, barcodeAlign: 'center' }), 0.4, dataCtx())
     expect(bounds.x).toBe(0)
     expect(bounds.w).toBeGreaterThan(22)
   })

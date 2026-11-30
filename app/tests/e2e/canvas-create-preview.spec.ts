@@ -103,8 +103,8 @@ test('drag-create preview box tracks the pointer', async () => {
 
 /**
  * 新建一维码：对象框必须等于实际渲染尺寸。
- * 默认 10 mil 窄条 × 90 个模块（含静区）= 22.86mm；旧行为固定 44mm，
- * 画布上选区与实际条码两套尺寸，打印时按框左边落点还会整体偏左。
+ * 默认 10 mil 在 203dpi 取整为 2 点/模组；90 个模块（含静区）× 2 点 = 22.52mm。
+ * 旧行为固定 44mm，画布上选区与实际条码两套尺寸，打印时按框左边落点还会整体偏左。
  */
 test('click-created 1D barcode frame matches the rendered barcode size', async () => {
   const launched = await launchApp()
@@ -120,11 +120,11 @@ test('click-created 1D barcode frame matches the rendered barcode size', async (
     if (!box) throw new Error('no canvas box')
     await w.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
 
-    // 状态栏 [X, Y, W, H]：W 应为实际条宽（90 模块 × 0.254mm），而不是旧的 44mm 默认框
+    // 状态栏 [X, Y, W, H]：W 应为实际条宽（90 模块 × 203dpi 的 2 点/模组），而不是旧的 44mm 默认框
     await expect.poll(async () => {
       const info = (await w.locator('[data-testid="status-object-info"]').textContent()) ?? ''
       return Number([...info.matchAll(/-?\d+(?:\.\d+)?/g)][2]?.[0] ?? NaN)
-    }).toBe(22.86)
+    }).toBe(22.52)
     await expect(w.locator('[data-testid="object-out-of-bounds"]')).toHaveCount(0)
   } finally {
     await launched.close()

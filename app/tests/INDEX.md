@@ -48,7 +48,7 @@
 | Printer catalog / label formats | `unit/shared/domain/printer-catalog.test.ts`, `label-formats.test.ts` | unit |
 | Title / close guard / label spec | `unit/shared/appTitle.test.ts`, `close-guard.test.ts`, `label-spec.test.ts` | unit |
 | Editor operations, groups, resize, availability | `unit/renderer/operations.test.ts` | unit |
-| 双击对象开对象属性；空白双击开标签格式；缺图/未绘制对象仍按对象处理 | `e2e/double-click-props.spec.ts` | e2e |
+| 双击对象开对象属性；空白双击开标签格式；缺图/未绘制对象、超出对象框的二维码可见码区仍按对象处理 | `e2e/double-click-props.spec.ts` | e2e |
 | Fabric ↔ model geometry | `unit/renderer/editor-geometry.test.ts` | unit |
 | Font size combo: common-size dropdown + free typing | `dom/font-size-input.test.ts`, `e2e/font-size-input.spec.ts` | dom / e2e |
 | Document undo/redo and serial rebasing | `unit/renderer/document-history.test.ts` | unit |
@@ -146,6 +146,7 @@
 | Printer list startup prefetch cache and manual refresh | `unit/renderer/printer-cache.test.ts`, `e2e/new-label-format.spec.ts` | unit / e2e |
 | Printer dropdown always selectable; direct ports stay direct, Windows printers switch to driver | `unit/renderer/printer-select-mode.test.ts`, `e2e/print-dock-keyboard-input.spec.ts` | unit / e2e |
 | QR / Micro QR center icon: upload, monochrome conversion, geometry, rendering | `unit/renderer/qr-icon.test.ts`, `e2e/qr-icon.spec.ts` | e2e |
+| QR object frame equals the actual printed code area; switching symbology / changing X / changing W-H / dragging re-syncs frame and X | `unit/renderer/qr-frame.test.ts`, `unit/renderer/qr-geometry.test.ts`, `e2e/qr-square.spec.ts` | unit / e2e |
 | Resize steps/minimums, Shift squares and text ratio | `unit/renderer/resize-behavior.test.ts` | unit |
 | Fabric↔model text/barcode/group sync | `unit/renderer/editor-geometry.test.ts` | unit |
 | Frame selection, arrange/group/lock and clipboard | `unit/renderer/frame-selection.test.ts`, `unit/renderer/operations.test.ts`, `unit/renderer/object-clipboard.test.ts` | unit |
@@ -181,6 +182,9 @@
 | Barcode human text uses a selected printer font (TSPL `TEXT` / ZPL `^A` / CPCL `BARCODE-TEXT`) | `unit/shared/print/tspl.test.ts`, `zpl.test.ts`, `cpcl.test.ts` | unit |
 | TSPL font `0` is the built-in 8×12 bitmap font and scales by integer multiples (not point size) | `unit/shared/print/tspl.test.ts`, `e2e/printer-font-preview.spec.ts` | unit / e2e |
 | TSPL barcode human text is a canvas-font bitmap overlay while bars stay native (printer-independent placement) | `unit/shared/print/barcode-human-bitmap.test.ts`, `e2e/render-harness.spec.ts` | unit / e2e |
+| 1D barcode raster uses whole printer dots (code width = modules × X dots); HRI starts at native bar bottom + offset and follows the code area | `unit/renderer/barcode-1d-geometry.test.ts`, `e2e/render-harness.spec.ts` | unit / e2e |
+| Dragging a 1D barcode wider stretches it continuously (barcodeStretch, print as object bitmap; no integer-dot jump/snap-back) | `unit/renderer/barcode-resize-persist.test.ts`, `unit/shared/print/native-barcode-hri.test.ts`, `e2e/barcode-resize.spec.ts`, `e2e/render-harness.spec.ts` | unit / e2e |
+| New barcode object: bar height 10.00mm + HRI block, left alignment (LabelShop defaults) | `unit/renderer/object-factory.test.ts`, `unit/shared/domain/barcode-spec.test.ts` | unit |
 | Barcode printer font falls back to raster for invalid fonts, rotation and unsupported styles | `unit/shared/print-mode-hint.test.ts` | unit |
 | Double-clicking blank canvas opens Label Format Settings (system option, default on) | `e2e/blank-dblclick-page-setup.spec.ts`, `e2e/double-click-props.spec.ts`, `unit/renderer/app-options.test.ts` | e2e / unit |
 | In-app print progress bar overlays the editor and disappears when the print job finishes (submitted/failed/cancelled) | `dom/print-progress-overlay.test.ts`, `integration/renderer/print-executor.test.ts` | dom / integration |

@@ -104,7 +104,7 @@ function fontSizePresets(language: Language): FontSizePreset[] {
 
 /** EAN/UPC 族：真机上这些码制的「供人识读字符 · 位置」只有 3 项（默认/无/条码下方）。 */
 const EAN_UPC_SYMBOLOGIES = ['ean13', 'ean8', 'upca', 'upce']
-import { BARCODE_TYPES, DM_VERSION_OPTIONS, W2N_SYMBOLOGIES, isCommonBarcode, isSquareMatrixCode } from '../editor/barcodeTypes'
+import { BARCODE_TYPES, DM_VERSION_OPTIONS, W2N_SYMBOLOGIES, isCommonBarcode, isSquareMatrixCode, isTwoDimensional } from '../editor/barcodeTypes'
 import { useEntitlements } from '../features/entitlement/useEntitlements'
 import { openMembershipPurchase } from '../features/entitlement/entitlementActions'
 import { BARCODE_CHARSETS, barcodeCharsetName, barcodeSpecRows, usesTwentyFiveOptions } from '../../../shared/domain/barcodeCharset'
@@ -128,6 +128,7 @@ import FontSizeInput, { type FontSizePreset } from '../editor/FontSizeInput'
 import type { Language } from '../../../shared/i18n/types'
 import { localizePropertyLabel } from '../../../shared/i18n/property.en-US'
 import { useObjectGeometryDraft } from '../features/object-properties/useObjectGeometryDraft'
+import { qrCodeSideMm, qrCodeSideMmSync, qrXSizeForFrame, qrXSizeForFrameSync } from '../features/object-properties/qrFrame'
 import BarcodeSourcePage from '../features/object-properties/BarcodeSourcePage'
 import { detectMonochrome, validateImageDataUrl } from '../print/imageValidation'
 import { IMAGE_FILE_FILTERS } from '../types'
@@ -154,6 +155,8 @@ interface Props {
   printerSupportsColor?: boolean
   /** 当前文档绑定的打印机驱动：决定「打印机自建」字体的可选项（TSPL: Font0-8 / ZPL: A-Z 与 0 / CPCL: Font0-7） */
   printerDriver?: CommandSet
+  /** 当前打印机 DPI：二维码框按实际打印点取整（默认 203）。 */
+  printerDpi?: number
   /** 当前文档绑定的打印机端口：驱动端口不读打印机内建字体，需要单独提示 */
   printerPortType?: PortType
   /** 文档里已用过的共享变量名（真机「变量共享名称」是可编辑组合框，可从已有名里选） */
@@ -491,7 +494,7 @@ function resizeTableCols(table: TableObj, cols: number): Partial<TableObj> {
 }
 
 /** 对象属性对话框（双击对象 / 右键"属性" / Alt+Enter）：按对象类型细分页签 */
-export default function ObjectPropsDialog({ obj: initialObj, datasets, connections, allowMultipleDatabaseConnections, onPatch: applyPatch, onCommit, onClose, initialTab, colorIndexTable, onPatchDoc: applyDocPatch, labelWidthMm, labelHeightMm, printerSupportsColor = true, printerDriver, printerPortType, docSharedNames = [], docKeyboardLabels = [], layers = [], onHelp }: Props) {
+export default function ObjectPropsDialog({ obj: initialObj, datasets, connections, allowMultipleDatabaseConnections, onPatch: applyPatch, onCommit, onClose, initialTab, colorIndexTable, onPatchDoc: applyDocPatch, labelWidthMm, labelHeightMm, printerSupportsColor = true, printerDriver, printerDpi = 203, printerPortType, docSharedNames = [], docKeyboardLabels = [], layers = [], onHelp }: Props) {
   const { t, language } = useI18n()
   const fontNames = useSystemFonts()
   const { state: entitlement } = useEntitlements()
@@ -522,6 +525,61 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
   const startKey = (legacyTab && tabs.some((t) => t.key === legacyTab) ? legacyTab : tabs[0].key) as PropertyTabKey
   const [tab, setTab] = useState<PropertyTabKey>(startKey)
   const { x, setX, y, setY, w, setW, h, setH, rotation: rot, setRotation: setRot, commit: commitGeom } = useObjectGeometryDraft(obj, onPatch)
+  /**
+   * 二维码：切换码制 / 改 X 尺寸时把对象框收成「模组数 × X」。
+   * bwip 已加载时同步算完（编辑器渲染过条码就是这种情况）；首次未加载则异步补一次。
+   * 只处理常量文本：动态数据要等实际记录才能知道模组数。
+   */
+  const qrFrameSyncSeq = useRef(0)
+  const syncQrFrameToX = (symbology: string, text: string, barcodeOptions: BarcodeOptions | undefined) => {
+    if (symbology !== 'qrcode' || !text.trim()) return
+    const apply = (side: number | null) => {
+      if (!side) return
+      setW(String(side))
+      setH(String(side))
+      onPatch({ w: side, h: side } as never)
+    }
+    const immediate = qrCodeSideMmSync(symbology, text, barcodeOptions, printerDpi)
+    if (immediate) {
+      apply(immediate)
+      return
+    }
+    const seq = ++qrFrameSyncSeq.current
+    void qrCodeSideMm(symbology, text, barcodeOptions, printerDpi).then((side) => {
+      if (seq === qrFrameSyncSeq.current) apply(side)
+    })
+  }
+  /**
+   * 二维码：改对象宽/高时反向更新 X 尺寸，让码区跟着框走（与拖动手柄同一语义）。
+   * 只处理常量文本；固定宽度由框决定，不需要反算。
+   */
+  const qrXSyncSeq = useRef(0)
+  const syncQrXToFrame = (frameMm: number) => {
+    if (!(frameMm > 0)) return
+    const current = draftRef.current as BarcodeObj
+    if (current.symbology !== 'qrcode' || !barcodeConstantText.trim()) return
+    const apply = (x: { xSizeMm: number; xSizeMil: number } | null) => {
+      if (!x) return
+      const latest = draftRef.current as BarcodeObj
+      const nextOptions = { ...(latest.barcodeOptions ?? {}), xSizeFixed: false, xSizeMm: x.xSizeMm, xSizeMil: x.xSizeMil }
+      onPatch({ barcodeOptions: nextOptions } as never)
+      const side = qrCodeSideMmSync('qrcode', barcodeConstantText, nextOptions, printerDpi)
+      if (side) {
+        setW(String(side))
+        setH(String(side))
+        onPatch({ w: side, h: side } as never)
+      }
+    }
+    const immediate = qrXSizeForFrameSync('qrcode', barcodeConstantText, current.barcodeOptions, frameMm, printerDpi)
+    if (immediate) {
+      apply(immediate)
+      return
+    }
+    const seq = ++qrXSyncSeq.current
+    void qrXSizeForFrame('qrcode', barcodeConstantText, current.barcodeOptions, frameMm, printerDpi).then((x) => {
+      if (seq === qrXSyncSeq.current) apply(x)
+    })
+  }
   const [mergeR, setMergeR] = useState(0)
   const [mergeC, setMergeC] = useState(0)
   const [mergeR2, setMergeR2] = useState(0)
@@ -1121,14 +1179,19 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                   value={barcodeObj.symbology}
                   onChange={(e) => {
                     const next = e.target.value
+                    // LabelShop 的二维码/矩阵码不输出供人识读文字；从一维码切到 2D 时默认关闭，
+                    // 需要时由用户手动勾选。导入路径同样对 2D 关闭 HRI。
+                    const hideHri = TWO_DIMENSIONAL_SYMBOLOGIES.has(next)
                     if (isSquareMatrixCode(next, (obj as BarcodeObj).barcodeOptions)) {
                       // 方形二维码：切到该码制时把对象框收成正方形（取当前绘制尺寸，即较短边）。
                       const side = Math.min(parseFloat(w) || obj.w, parseFloat(h) || obj.h)
-                      onPatch({ symbology: next, w: side, h: side } as never)
+                      onPatch({ symbology: next, w: side, h: side, barcodeStretch: false, ...(hideHri ? { showText: false } : {}) } as never)
                       setW(String(side))
                       setH(String(side))
+                      // QR 的框 = X 尺寸 × 模组数；常量数据可以立刻算出来。
+                      if (next === 'qrcode') syncQrFrameToX(next, barcodeConstantText, (obj as BarcodeObj).barcodeOptions)
                     } else {
-                      onPatch({ symbology: next })
+                      onPatch({ symbology: next, barcodeStretch: false, ...(hideHri ? { showText: false } : {}) })
                     }
                   }}
                   style={selStyle}
@@ -1188,10 +1251,15 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                         value={xSizeMilOptionLabel(bo.xSizeMil ?? (bo.xSizeMm ? bo.xSizeMm / 0.0254 : undefined), bo.xSizeFixed === true)}
                         onChange={(e) => {
                           const mil = xSizeMilFromOptionLabel(e.target.value)
-                          patchBo(mil === undefined
+                          const nextOptions: Partial<BarcodeOptions> = mil === undefined
                             // `固定宽度`：清掉 mil/mm，改为「不指定窄条宽度」（由对象宽度决定）
                             ? { xSizeFixed: true, xSizeMil: undefined, xSizeMm: undefined }
-                            : { xSizeFixed: false, xSizeMil: mil, xSizeMm: mil * 0.0254 })
+                            : { xSizeFixed: false, xSizeMil: mil, xSizeMm: mil * 0.0254 }
+                          patchBo(nextOptions)
+                          // QR 的框 = X 尺寸 × 模组数：改 X 时同步收框（固定宽度由框决定，不动框）。
+                          if (barcodeObj.symbology === 'qrcode' && mil !== undefined) {
+                            syncQrFrameToX('qrcode', barcodeConstantText, { ...bo, ...nextOptions })
+                          }
                         }}
                         style={selStyle}
                       >
@@ -1221,7 +1289,13 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                           min={1}
                           step={0.1}
                           value={h}
-                          onChange={(e) => setH(e.target.value)}
+                          onChange={(e) => {
+                            setH(e.target.value)
+                            if (barcodeObj.symbology === 'qrcode') {
+                              setW(e.target.value)
+                              syncQrXToFrame(parseFloat(e.target.value) || 0)
+                            }
+                          }}
                           style={numStyle}
                         />
                         <span><LText text="毫米"/></span>
@@ -2332,8 +2406,14 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                 value={w}
                 onChange={(e) => {
                   setW(e.target.value)
-                  // 方形二维码不允许单独改宽高：改一边另一边跟随。
-                  if (type === 'barcode' && isSquareMatrixCode((obj as BarcodeObj).symbology, (obj as BarcodeObj).barcodeOptions)) setH(e.target.value)
+                  // 方形二维码不允许单独改宽高：改一边另一边跟随；二维码同时反算 X，让码区跟框走。
+                  if (type === 'barcode' && isSquareMatrixCode((obj as BarcodeObj).symbology, (obj as BarcodeObj).barcodeOptions)) {
+                    setH(e.target.value)
+                    if ((obj as BarcodeObj).symbology === 'qrcode') syncQrXToFrame(parseFloat(e.target.value) || 0)
+                  } else if (type === 'barcode' && !isTwoDimensional((obj as BarcodeObj).symbology) && (obj as BarcodeObj).barcodeOptions?.xSizeFixed !== true) {
+                    // 一维码改宽 = 连续拉伸（打印转位图）；改高仍只改条高。
+                    onPatch({ barcodeStretch: true } as never)
+                  }
                 }}
                 style={numStyle}
               />
@@ -2343,7 +2423,10 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                 value={h}
                 onChange={(e) => {
                   setH(e.target.value)
-                  if (type === 'barcode' && isSquareMatrixCode((obj as BarcodeObj).symbology, (obj as BarcodeObj).barcodeOptions)) setW(e.target.value)
+                  if (type === 'barcode' && isSquareMatrixCode((obj as BarcodeObj).symbology, (obj as BarcodeObj).barcodeOptions)) {
+                    setW(e.target.value)
+                    if ((obj as BarcodeObj).symbology === 'qrcode') syncQrXToFrame(parseFloat(e.target.value) || 0)
+                  }
                 }}
                 style={numStyle}
               />

@@ -49,7 +49,15 @@ export function boxAlignment(object: LabelObject): { x: 'left' | 'center' | 'rig
   }
   if (object.type === 'barcode') {
     const align = (object as { barcodeAlign?: string }).barcodeAlign
-    return { x: align === 'left' ? 'left' : align === 'right' ? 'right' : 'center', y: 'middle' }
+    const bar = object as BarcodeObj
+    // 方形二维码的码区顶部钉在对象框顶部（码区可能因 X 尺寸略高于框），
+    // 同步时按「图片顶边」回写，不能用 barcodeAlign=middle；人读文字在上方时
+    // 图片顶边是文字而不是码区，仍沿用旧的 middle 口径。
+    const square = isSquareMatrixCode(bar.symbology, bar.barcodeOptions)
+    const topPinned = square && bar.barcodeOptions?.humanPosition !== 'above'
+    // 一维码默认「左齐」；方形二维码默认居中。
+    const x = align === 'left' ? 'left' : align === 'right' ? 'right' : align === 'center' ? 'center' : square ? 'center' : 'left'
+    return { x, y: topPinned ? 'top' : 'middle' }
   }
   // 其它对象（矩形/线条/表格/图片…）的画布框就是模型框，模型 x/y 存的是框左上角
   return { x: 'left', y: 'top' }
@@ -79,6 +87,73 @@ function boxScaleUnchanged(object: LabelObject, fabricObject: fabric.Object): bo
   const baseY = Number((fabricObject as { dataBoxScaleY?: number }).dataBoxScaleY)
   if (!Number.isFinite(baseX) || !Number.isFinite(baseY)) return false
   return Math.abs(Number(fabricObject.scaleX ?? 1) - baseX) < 1e-6 && Math.abs(Number(fabricObject.scaleY ?? 1) - baseY) < 1e-6
+}
+
+/**
+ * 拖动放大/缩小二维码时，把对象框尺寸反写回 X 尺寸：用户拖框的意图是「码区跟着框走」，
+ * 而打印/预览的码区由 X × 模组数决定。仅对显式 X（非「固定宽度」）生效；
+ * 模组数来自最近一次渲染的缓存（fabric 对象上的 `dataQrModules`）。
+ */
+function syncQrXSize(
+  object: LabelObject,
+  fabricObject: fabric.Object,
+  widthMm: number,
+  heightMm: number
+): Partial<BarcodeObj> {
+  if (object.type !== 'barcode' || object.symbology !== 'qrcode') return {}
+  const bo = object.barcodeOptions
+  if (bo?.xSizeFixed === true) return {}
+  if (!((bo?.xSizeMm ?? 0) > 0 || (bo?.xSizeMil ?? 0) > 0)) return {}
+  const modules = Number((fabricObject as { dataQrModules?: number }).dataQrModules)
+  if (!Number.isFinite(modules) || modules < 1) return {}
+  if (Math.abs(widthMm - object.w) <= 1e-6 && Math.abs(heightMm - object.h) <= 1e-6) return {}
+  const xMm = Math.min(widthMm, heightMm) / modules
+  if (!(xMm > 0)) return {}
+  const current = bo?.xSizeMm ?? ((bo?.xSizeMil ?? 0) * 0.0254)
+  const dpi = Number((fabricObject as { dataQrPrinterDpi?: number }).dataQrPrinterDpi)
+  if (Number.isFinite(dpi) && dpi > 0) {
+    // 按打印机整数点取整，并把对象框收成**实际码区**：框与码区一致，不会空一条边。
+    const dpm = dpi / 25.4
+    const raw = xMm * dpm
+    // 拖动放大时向上取整，至少铺到目标框；整数点附近不跳格。
+    const moduleDots = Math.max(1, Math.abs(raw - Math.round(raw)) < 0.05 ? Math.round(raw) : Math.ceil(raw))
+    const x = moduleDots / dpm
+    const side = round2((modules * moduleDots) / dpm)
+    if (Math.abs(current - x) < 0.0005 && Math.abs(side - object.w) < 0.01 && Math.abs(side - object.h) < 0.01) return {}
+    return {
+      w: side,
+      h: side,
+      barcodeOptions: {
+        ...(bo ?? {}),
+        xSizeMm: Math.round(x * 1000) / 1000,
+        xSizeMil: Math.round((x / 0.0254) * 100) / 100
+      }
+    }
+  }
+  if (Math.abs(current - xMm) < 0.0005) return {}
+  return {
+    barcodeOptions: {
+      ...(bo ?? {}),
+      xSizeMm: Math.round(xMm * 1000) / 1000,
+      xSizeMil: Math.round((xMm / 0.0254) * 100) / 100
+    }
+  }
+}
+
+/**
+ * 一维码横向被用户拉伸：标记为连续拉伸，码区按对象框宽度绘制（打印转位图）。
+ * 不能再按「框宽 / 模块数」改 X —— 打印点是整数，长条码一次会跳好几毫米，
+ * 拖动 1 点看起来就会突然变长很多。
+ */
+function syncBarcodeStretch(object: LabelObject, fabricObject: fabric.Object): Partial<BarcodeObj> {
+  if (object.type !== 'barcode' || object.symbology === 'qrcode') return {}
+  const bar = object as BarcodeObj
+  if (isSquareMatrixCode(bar.symbology, bar.barcodeOptions)) return {}
+  if (bar.barcodeOptions?.xSizeFixed === true) return {}
+  const baseX = Math.abs(Number((fabricObject as { dataBoxScaleX?: number }).dataBoxScaleX ?? 1)) || 1
+  const factor = Math.abs(Number(fabricObject.scaleX ?? 1)) / baseX
+  if (!Number.isFinite(factor) || Math.abs(factor - 1) <= 1e-6) return {}
+  return { barcodeStretch: true }
 }
 
 function syncWorldLeaf(object: LabelObject, fabricObject: fabric.Object, scale: number, modelToWorld: Affine2D = identityAffine): LabelObject {
@@ -138,7 +213,7 @@ function syncWorldLeaf(object: LabelObject, fabricObject: fabric.Object, scale: 
     const text = fabricObject as fabric.Text
     return { ...object, ...base, fontFamily: text.fontFamily || 'Arial', fontSize: round2((text.fontSize ?? 10) / scale), bold: text.fontWeight === 'bold', italic: text.fontStyle === 'italic', underline: text.underline === true, align: (text.textAlign as typeof object.align) || 'left', color: (text.fill as string) || '#000000' } as LabelObject
   }
-  return { ...object, ...base }
+  return { ...base, ...syncQrXSize(object, fabricObject, width, height), ...syncBarcodeStretch(object, fabricObject) } as LabelObject
 }
 
 function syncWorldGroup(object: GroupObj, fabricObject: fabric.Group, scale: number, parentTransform: Affine2D = identityAffine): GroupObj {
@@ -266,7 +341,7 @@ export function syncFromFabric(object: LabelObject, fabricObject: fabric.Object,
   }
   if (object.type === 'image') return { ...object, ...centerBase }
   if (object.type === 'barcode') {
-    return { ...object, ...base, ...boxTopLeft() }
+    return { ...base, ...boxTopLeft(), ...syncQrXSize(object, fabricObject, width, height), ...syncBarcodeStretch(object, fabricObject) } as LabelObject
   }
   return { ...object, ...base }
 }

@@ -299,6 +299,13 @@ export function primitiveNeedsRasterization(primitive: ResolvedPrintPrimitive, p
   const object = primitive.object
   // 反白（白码黑底）无法用原生 1D 条码命令表达，整条对象走位图。
   if (primitive.kind === 'barcode' && (primitive.object as BarcodeObj).barcodeOptions?.inverse === true) return true
+  // 用户横向拉伸的一维码：码宽是连续值，原生 BARCODE 只能按整数点，改走对象位图。
+  // 「X 尺寸 = 固定宽度」同理：宽度由对象框决定，原生 BARCODE 没有对应参数。
+  if (primitive.kind === 'barcode' &&
+    !TWO_DIMENSIONAL_SYMBOLOGIES.has((primitive.object as BarcodeObj).symbology)) {
+    const bar = primitive.object as BarcodeObj
+    if (bar.barcodeStretch === true || bar.barcodeOptions?.xSizeFixed === true) return true
+  }
   // ESC/POS 的 GS k 不画人读文字；要保证可见即所得，整条码走位图。
   if (printer.driver === 'escpos' && primitive.kind === 'barcode') {
     const bar = primitive.object as BarcodeObj

@@ -4,7 +4,7 @@ import { composePageSvg } from '../../../shared/print/pageSvg'
 import { PX_PER_MM, type LabelDoc } from '../types'
 import { makeObject } from '../rendering/fabricObjects'
 import { pageSizeMm } from '../rendering/pageLayout'
-import { addPrintObject, nativePrintText, outputCells, resolveOutputScene, type RenderOptions } from './renderLabel'
+import { addPrintObject, nativePrintText, outputCells, reportQrClipped, resolveOutputScene, type RenderOptions } from './renderLabel'
 
 /** Vector page for driver printing; throws VectorUnsupportedError for unsafe primitives. */
 export async function renderLabelSvg(doc: LabelDoc, opts: RenderOptions): Promise<string> {
@@ -33,7 +33,10 @@ export async function renderLabelSvg(doc: LabelDoc, opts: RenderOptions): Promis
         barcodePrintDpi: opts.dpi,
         onPrintQualityWarning: opts.onQualityWarning
       })
-      if (object) addPrintObject(canvas, object, primitive.clipCell)
+      if (object) {
+        reportQrClipped(primitive, object, scene, opts.onQualityWarning)
+        addPrintObject(canvas, object, primitive.clipCell)
+      }
     }
     canvas.renderAll()
     const fabricSvg = canvas.toSVG({

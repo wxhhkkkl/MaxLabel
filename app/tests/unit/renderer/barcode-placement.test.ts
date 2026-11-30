@@ -20,6 +20,12 @@ describe('条形码摆位', () => {
     expect(short.scaleY * natural(obj.h)).toBeCloseTo(obj.h * SC, 3)
   })
 
+  it('未显式设置对齐时按 LabelShop 的「左齐」摆位', () => {
+    const obj = barcodeObject({ h: 10 })
+    const placement = barcodePlacement(obj, SC, natural(30), natural(10))
+    expect(placement.left).toBeCloseTo(obj.x * SC, 6)
+  })
+
   it('一维码变长后靠对齐摆位，允许超出对象框（与实际打印一致）', () => {
     const obj = barcodeObject({ h: 10, barcodeAlign: 'left' })
     const longWidth = natural(80)
@@ -59,6 +65,18 @@ describe('条形码摆位', () => {
     // 码区水平居中在对象框里（图片比码区宽出来的部分不影响居中）
     const symbolCenter = placement.left + imagePx * placement.scaleX / 2
     expect(symbolCenter).toBeCloseTo((obj.x + obj.w / 2) * SC, 3)
+  })
+
+  it('二维码 X 尺寸取整略超对象框时按码区 1:1 落位，不缩回框内', () => {
+    const obj = barcodeObject({ symbology: 'qrcode', w: 15, h: 15 })
+    const codePx = natural(15.76)
+    const placement = barcodePlacement(obj, SC, codePx, codePx, codePx)
+
+    expect(placement.scaleX).toBeCloseTo(SC / BARCODE_PIXELS_PER_MM, 6)
+    expect(codePx * placement.scaleX / SC).toBeCloseTo(15.76, 2)
+    // 居中对齐：码区中心 = 对象框中心；码区顶部 = 对象框顶部
+    expect(placement.left + codePx * placement.scaleX / 2).toBeCloseTo((obj.x + obj.w / 2) * SC, 3)
+    expect(placement.top).toBeCloseTo(obj.y * SC, 6)
   })
 
   it('二维码文字在上方时，码区顶部仍钉在对象框顶部', () => {

@@ -1,4 +1,5 @@
 import type { BarcodeOptions } from '../types'
+import { BARCODE_HRI_LINE_HEIGHT } from '../../../shared/domain/objects'
 import { isSquareMatrixCode } from '../editor/barcodeTypes'
 import {
   BARCODE_PIXELS_PER_MM,
@@ -24,8 +25,12 @@ export interface VectorBarcodeOptions {
   color?: string
   backgroundTransparent?: boolean
   humanTextStyle?: BarcodeTextStyle
-  /** 对象框宽度（毫米）：「X 尺寸 = 固定宽度」时用它决定条码宽度。 */
+  /** 对象框宽度（毫米）：「X 尺寸 = 固定宽度」或用户横向拉伸时用它决定条码宽度。 */
   widthMm?: number
+  /** 一维码横向连续拉伸（码区精确铺到对象框宽度）。 */
+  barcodeStretch?: boolean
+  /** 目标打印机 DPI：一维码按整数打印点取整，与原生 BARCODE 同宽。 */
+  renderDpi?: number
 }
 
 export interface VectorBarcodeFragment {
@@ -88,7 +93,7 @@ function measureHumanText(symbology: string, rbText: string, style: BarcodeTextS
     font,
     fontSizePx,
     textWidth,
-    textHeight: Math.ceil(fontSizePx * 1.5),
+    textHeight: Math.ceil(fontSizePx * BARCODE_HRI_LINE_HEIGHT),
     gap: Math.max(0, Math.round((options.barcodeOptions?.humanOffsetMm ?? 0) * BARCODE_PIXELS_PER_MM)),
     above: options.barcodeOptions?.humanPosition === 'above',
     chars,
@@ -101,7 +106,7 @@ function humanTextMarkup(metrics: HumanTextMetrics, style: BarcodeTextStyle, col
   const family = style.fontFamily ?? 'Arial'
   const fill = style.reverse ? '#ffffff' : color
   const node = (x: number, value: string): string =>
-    `<text x="${x}" y="${metrics.fontSizePx * 0.15}" font-family="${escapeXml(family)}" font-size="${metrics.fontSizePx}" font-weight="${style.bold ? 'bold' : 'normal'}" font-style="${style.italic ? 'italic' : 'normal'}" fill="${escapeXml(fill)}" dominant-baseline="text-before-edge">${escapeXml(value)}</text>`
+    `<text x="${x}" y="${metrics.fontSizePx * 0.1}" font-family="${escapeXml(family)}" font-size="${metrics.fontSizePx}" font-weight="${style.bold ? 'bold' : 'normal'}" font-style="${style.italic ? 'italic' : 'normal'}" fill="${escapeXml(fill)}" dominant-baseline="text-before-edge">${escapeXml(value)}</text>`
   let body = ''
   if (metrics.spacing === 0) body = node(0, metrics.text)
   else {
@@ -115,8 +120,8 @@ function humanTextMarkup(metrics: HumanTextMetrics, style: BarcodeTextStyle, col
     }
   }
   const decorations = [
-    style.underline ? metrics.fontSizePx * 1.2 : undefined,
-    style.strikeout ? metrics.fontSizePx * 0.65 : undefined
+    style.underline ? metrics.fontSizePx * 1.02 : undefined,
+    style.strikeout ? metrics.fontSizePx * 0.6 : undefined
   ]
     .filter((value): value is number => value !== undefined)
     .map((y) => `<line x1="0" y1="${y}" x2="${metrics.textWidth}" y2="${y}" stroke="${escapeXml(fill)}" stroke-width="${Math.max(1, metrics.fontSizePx / 16)}"/>`)
@@ -153,7 +158,9 @@ export async function barcodeToSvgFragment(
   const toSvg = (bwipjs as unknown as { toSVG: (options: Record<string, unknown>) => string }).toSVG
   if (typeof toSvg !== 'function') throw new Error('当前 bwip-js 版本不支持矢量条码')
   const symbolSize = Math.max(2, heightMm - (options.reductionMm ?? 0) - (metrics && !isSquareMatrixCode(symbology, options.barcodeOptions) ? humanTextBlockMm(hriStyle!, options.barcodeOptions) : 0))
-  const targetWidthMm = barcodeTargetWidthMm(bwipjs, symbology, rb, options, options.widthMm)
+  const targetWidthMm = options.barcodeStretch && options.widthMm
+    ? options.widthMm
+    : barcodeTargetWidthMm(bwipjs, symbology, rb, options, options.widthMm, options.renderDpi)
   const svg = toSvg({
     bcid: rb.bcid,
     text: rb.text,
@@ -172,14 +179,18 @@ export async function barcodeToSvgFragment(
   const transparent = options.backgroundTransparent === true
   const textWidth = metrics ? metrics.textWidth * metrics.widthScale : 0
   const textExtra = metrics ? metrics.textHeight + metrics.gap : 0
-  const width = Math.ceil(Math.max(bar.width, textWidth))
+  // 用户拉伸手柄时，外层 SVG 把码区精确缩放成对象框宽度；人读文字不跟着横向变形。
+  const renderBarWidth = options.barcodeStretch && options.widthMm
+    ? Math.max(1, Math.round(options.widthMm * BARCODE_PIXELS_PER_MM))
+    : bar.width
+  const width = Math.ceil(Math.max(renderBarWidth, textWidth))
   const height = Math.ceil(bar.height + textExtra)
   // 这里输出的是 SVG 片段，不是位图画布：大条码的 viewBox 可以到 7k×5k，
   // 面积大不代表分配了内存。只保留单边上限，避免真正异常的坐标/字号。
   if (!Number.isFinite(width) || !Number.isFinite(height) || width > MAX_TEXT_CANVAS_SIDE || height > MAX_TEXT_CANVAS_SIDE) {
     throw new Error('条码文字图片尺寸超限，请减小字号、字宽、间距或导出分辨率')
   }
-  const barX = (width - bar.width) / 2
+  const barX = (width - renderBarWidth) / 2
   const barY = metrics?.above ? textExtra : 0
   const textLeft = metrics
     ? options.barcodeOptions?.humanAlign === 'left'
@@ -191,6 +202,6 @@ export async function barcodeToSvgFragment(
   const textY = metrics ? (metrics.above ? 0 : bar.height + metrics.gap) : 0
   const humanText = metrics ? humanTextMarkup(metrics, hriStyle!, color, textLeft, textY) : ''
   const background = transparent ? '' : `<rect x="0" y="0" width="${width}" height="${height}" fill="#ffffff"/>`
-  const markup = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${background}<svg x="${barX}" y="${barY}" width="${bar.width}" height="${bar.height}" viewBox="0 0 ${bar.width} ${bar.height}">${barInner}</svg>${humanText}</svg>`
+  const markup = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${background}<svg x="${barX}" y="${barY}" width="${renderBarWidth}" height="${bar.height}" viewBox="0 0 ${bar.width} ${bar.height}">${barInner}</svg>${humanText}</svg>`
   return { markup, width, height, symbolHeight: bar.height }
 }
