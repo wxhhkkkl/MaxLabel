@@ -29,6 +29,10 @@ describe('打印机计数器查询', () => {
     expect(counterQueriesFor('escpos')).toEqual([])
   })
 
+  it('BPLA 没有寿命计数器，不发送伪造查询', () => {
+    expect(counterQueriesFor('bpla')).toEqual([])
+  })
+
   it('解析 SGD 数字（忽略引号和回显）', () => {
     expect(parseSgdNumber('! U1 getvar "odometer.total_label_count"\r\n"31084"\r\n')).toBe(31084)
     expect(parseSgdNumber('"302"\r\n')).toBe(302)

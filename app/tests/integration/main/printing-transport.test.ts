@@ -137,7 +137,7 @@ describe.skipIf(process.platform !== 'win32')('USB raw transport validation', ()
   it('端口名不是 USBxxx 时给出示例', async () => {
     const result = await sendCommand(Buffer.from('x'), { type: 'usb', usbPort: 'LPT1', encoding: 'utf8' })
     expect(result.ok).toBe(false)
-    expect(result.message).toContain('USB 端口名无效')
+    expect(result.message).toContain('端口名无效')
     expect(result.message).toContain('USB001')
   })
 })

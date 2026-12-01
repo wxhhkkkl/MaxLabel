@@ -7,6 +7,7 @@
 import assert from 'node:assert'
 import { it } from 'vitest'
 import { PRINTER_BRAND_FILTER, PRINTER_CATALOG } from '@shared/domain/printerCatalog.generated'
+import { PRINTER_CATALOG_ALL, EXTRA_PRINTER_CATALOG } from '@shared/domain/printerCatalog.supplement'
 import { LABEL_FORMATS } from '@shared/domain/labelFormats.generated'
 import { PORT_TYPE_OPTIONS, defaultPrinterConfig, formatUsbPrinterPort, portConfigError, usbPortName } from '@shared/domain/printer'
 import {
@@ -20,7 +21,8 @@ import {
   builtInPrinterValue,
   parseBuiltInPrinterValue,
   readInstalledPrinterIds,
-  removeBuiltInPrinter
+  removeBuiltInPrinter,
+  usbPortForCatalogEntry
 } from '@/features/shell/installedPrinters'
 
 function check(name: string, fn: () => void): void {
@@ -62,7 +64,7 @@ check('佳博 (Gprinter) 共 7 条，含 GPL-N / GPLZ-N / ESCPOS-N', () => {
   assert.deepStrictEqual([...models].sort(), ['ESCPOS', 'GPL', 'GPLZ'])
 })
 
-check('指令集映射：ZPL 系→zpl、CPCL→cpcl、ESCPOS/POS→escpos、TSPL 系→tspl、EPL 系→epl', () => {
+check('指令集映射：ZPL 系→zpl、CPCL→cpcl、ESCPOS/POS→escpos、TSPL 系→tspl、EPL 系→epl、BPLA→bpla', () => {
   const byName = (name: string) => PRINTER_CATALOG.find((entry) => entry.name === name)!
   assert.strictEqual(commandSetOfCatalogEntry(byName('Zebra ZPL-N (203 dpi)')), 'zpl')
   assert.strictEqual(commandSetOfCatalogEntry(byName('GoDEX EZPL-N (203 dpi)')), 'zpl')
@@ -73,6 +75,9 @@ check('指令集映射：ZPL 系→zpl、CPCL→cpcl、ESCPOS/POS→escpos、TSP
   assert.strictEqual(commandSetOfCatalogEntry(byName('Gprinter GPL-N (203 dpi)')), 'tspl')
   assert.strictEqual(commandSetOfCatalogEntry(byName('TSC TSPL-N (300 dpi)')), 'tspl')
   assert.strictEqual(commandSetOfCatalogEntry(byName('Argox PPLA-N (203 dpi)')), 'tspl')
+  // BPLA 是独立指令语言，不按 TSPL 输出
+  assert.strictEqual(commandSetOfCatalogEntry(byName('SNBC BPLA-U (203 dpi)')), 'bpla')
+  assert.strictEqual(commandSetOfCatalogEntry(byName('SNBC BPLA-L (300 dpi)')), 'bpla')
   // EPL2 已有独立适配器（位图优先）
   assert.strictEqual(commandSetOfCatalogEntry(byName('Zebra EPL-N (203 dpi)')), 'epl')
   assert.strictEqual(commandSetOfCatalogEntry(byName('Argox PPLB-N (600 dpi)')), 'epl')
@@ -205,6 +210,48 @@ check('卷筒判定：内置驱动打印机一律卷筒；Windows 驱动按名�
   // 装的是标签机驱动（佳博/斑马…）→ 卷筒
   assert.strictEqual(isRollPrinter({ ...defaultPrinterConfig(), printerName: 'Gprinter  GP-1324D' }), true)
   assert.strictEqual(isRollPrinter({ ...defaultPrinterConfig(), printerName: 'Zebra ZD421' }), true)
+})
+
+check('补充目录：SNBC BTP-L630 出现在新北洋列表，安装后默认 TSPL + 克隆机方向', () => {
+  assert.strictEqual(EXTRA_PRINTER_CATALOG.length, 1)
+  assert.strictEqual(PRINTER_CATALOG_ALL.length, PRINTER_CATALOG.length + EXTRA_PRINTER_CATALOG.length)
+  const entry = PRINTER_CATALOG_ALL.find((item) => item.name === 'SNBC BTP-L630 (203 dpi)')!
+  assert.ok(entry)
+  assert.strictEqual(entry.brandLabel, '新北洋 (SNBC)')
+  assert.strictEqual(commandSetOfCatalogEntry(entry), 'tspl')
+  const config = configFromCatalogEntry(entry)
+  assert.strictEqual(config.driver, 'tspl')
+  assert.strictEqual(config.dpi, 203)
+  assert.strictEqual(config.model, 'BTP-L630')
+  assert.strictEqual(config.rotate180, true)
+  assert.strictEqual(config.port.type, 'usb')
+})
+
+check('切换内置机型时不沿用上一台打印机的 USB 端口，并按型号匹配真实队列', () => {
+  const entry = PRINTER_CATALOG_ALL.find((item) => item.name === 'SNBC BTP-L630 (203 dpi)')!
+  const stale = { ...defaultPrinterConfig(), port: { ...defaultPrinterConfig().port, type: 'usb' as const, usbPort: 'USB001 (Zenpert 4T530)' } }
+  const config = configFromCatalogEntry(entry, stale)
+  assert.strictEqual(config.port.type, 'usb')
+  assert.strictEqual(config.port.usbPort, undefined)
+
+  const ports = [
+    'USB001 (Zenpert 4T530)',
+    'USB003 (MaxLabel SNBC BPLA-L (203 dpi))',
+    'BYUSBC_BTP-L630_1 (BTP-L630(U)1)'
+  ]
+  assert.strictEqual(usbPortForCatalogEntry(entry, ports), 'BYUSBC_BTP-L630_1 (BTP-L630(U)1)')
+  assert.strictEqual(usbPortForCatalogEntry(entry, ['USB001 (Zenpert 4T530)']), undefined)
+  const gpl = PRINTER_CATALOG.find((item) => item.name === 'Gprinter GPL-N (203 dpi)')!
+  assert.strictEqual(usbPortForCatalogEntry(gpl, ['USB001 (Gprinter GP-1324D)']), 'USB001 (Gprinter GP-1324D)')
+})
+
+check('补充目录的机型可以安装/移除', () => {
+  store.clear()
+  const id = 'ml-snbc-btp-l630-203'
+  installBuiltInPrinter(id)
+  assert.deepStrictEqual(installedBuiltInPrinters().map((entry) => entry.name), ['SNBC BTP-L630 (203 dpi)'])
+  removeBuiltInPrinter(id)
+  assert.deepStrictEqual(installedBuiltInPrinters(), [])
 })
 
 console.log('\nprinter catalog checks passed')

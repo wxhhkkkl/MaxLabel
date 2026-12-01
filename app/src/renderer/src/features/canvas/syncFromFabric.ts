@@ -90,6 +90,30 @@ function boxScaleUnchanged(object: LabelObject, fabricObject: fabric.Object): bo
 }
 
 /**
+ * 条码/文字「纯移动」回写：直接用 fabric 的 left/top 位移加到创建时的模型 x/y 上。
+ *
+ * 二维码画布对象的框是「码区 + 可能溢出的文字/取整边」，旋转文字的框也受字体
+ * 度量影响，与模型框并不重合；用框中心减半宽高反推会在每次保存/重开时产生不同
+ * 结果（Data Matrix、旋转文字尤其明显）。只有尺寸、旋转都没变时才走这条捷径；
+ * 拖动缩放仍交给下面的框换算。
+ */
+function modelMoveDelta(object: LabelObject, fabricObject: fabric.Object, scale: number): { x: number; y: number } | null {
+  if (object.type !== 'barcode' && object.type !== 'text') return null
+  const baseLeft = Number((fabricObject as { dataBaseLeft?: number }).dataBaseLeft)
+  const baseTop = Number((fabricObject as { dataBaseTop?: number }).dataBaseTop)
+  const baseAngle = Number((fabricObject as { dataBaseAngle?: number }).dataBaseAngle)
+  const modelX = Number((fabricObject as { dataModelX?: number }).dataModelX)
+  const modelY = Number((fabricObject as { dataModelY?: number }).dataModelY)
+  if (![baseLeft, baseTop, baseAngle, modelX, modelY].every(Number.isFinite)) return null
+  if (!boxScaleUnchanged(object, fabricObject)) return null
+  if (Math.abs(Number(fabricObject.angle ?? 0) - baseAngle) > 1e-6) return null
+  return {
+    x: round2(modelX + (Number(fabricObject.left ?? baseLeft) - baseLeft) / scale),
+    y: round2(modelY + (Number(fabricObject.top ?? baseTop) - baseTop) / scale)
+  }
+}
+
+/**
  * 拖动放大/缩小二维码时，把对象框尺寸反写回 X 尺寸：用户拖框的意图是「码区跟着框走」，
  * 而打印/预览的码区由 X × 模组数决定。仅对显式 X（非「固定宽度」）生效；
  * 模组数来自最近一次渲染的缓存（fabric 对象上的 `dataQrModules`）。
@@ -322,6 +346,8 @@ export function syncFromFabric(object: LabelObject, fabricObject: fabric.Object,
     rotation: round2(fabricObject.angle ?? 0)
   }
   if (object.type === 'text') {
+    const moved = modelMoveDelta(object, fabricObject, scale)
+    if (moved) return { ...object, ...moved } as LabelObject
     if (object.arc || object.textType === 'circle') return { ...object, ...base, fontSize: round2(object.fontSize * (fabricObject.scaleY ?? 1)) } as LabelObject
     const text = fabricObject as fabric.Text
     const stretch = textStretchAfterResize(object, fabricObject as never)
@@ -341,6 +367,8 @@ export function syncFromFabric(object: LabelObject, fabricObject: fabric.Object,
   }
   if (object.type === 'image') return { ...object, ...centerBase }
   if (object.type === 'barcode') {
+    const moved = modelMoveDelta(object, fabricObject, scale)
+    if (moved) return { ...object, ...moved } as LabelObject
     return { ...base, ...boxTopLeft(), ...syncQrXSize(object, fabricObject, width, height), ...syncBarcodeStretch(object, fabricObject) } as LabelObject
   }
   return { ...object, ...base }

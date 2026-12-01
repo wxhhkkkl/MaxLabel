@@ -39,6 +39,7 @@ export const MENU_EN_US: Record<string, string> = {
   '打印预览(V)': 'Print Preview(V)',
   '导出打印机指令文件(E)': 'Export Printer Commands(E)',
   '标签格式设置(L)...': 'Label Format(L)...',
+  '安装直连打印机(I)...': 'Install Direct Printer(I)...',
   '模板属性设置(M)...': 'Template Properties(M)...',
   最近的文件: 'Recent Files',
   '退出(X)': 'Exit(X)',

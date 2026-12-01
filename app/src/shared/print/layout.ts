@@ -182,16 +182,19 @@ export function singleLabelLayout(
     return { ...layout, pageWidthMm: undefined, pageHeightMm: undefined }
   }
   // 其余按单标签输出：多行平张（A4 6×5、7×1）和单枚卷筒都只出首枚。
+  // 平张纸（A4/A5/Letter）的页边距应忽略；卷筒页面即使比标签大，左空/上空仍是打印偏移。
+  const sheet = source.mediaType === 1 || (source.pageWidthMm ?? 0) >= 150 || (source.pageHeightMm ?? 0) >= 150
   return {
     ...layout,
     rows: 1,
     cols: 1,
     pageWidthMm: undefined,
     pageHeightMm: undefined,
-    pageLeftMm: undefined,
-    pageTopMm: undefined,
-    offsetXMm: undefined,
-    offsetYMm: undefined
+    // 卷筒单标签保留左空/上空；否则柿饼等模板会整体左偏。
+    pageLeftMm: sheet ? undefined : layout.pageLeftMm,
+    pageTopMm: sheet ? undefined : layout.pageTopMm,
+    offsetXMm: sheet ? undefined : layout.offsetXMm,
+    offsetYMm: sheet ? undefined : layout.offsetYMm
   }
 }
 

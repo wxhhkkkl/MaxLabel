@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import * as fabric from 'fabric'
 import { describe, expect, it } from 'vitest'
-import { barcodePlacement } from '@/rendering/fabricObjects'
+import { barcodePlacement, makeObject } from '@/rendering/fabricObjects'
 import { syncFromFabric } from '@/features/canvas/syncFromFabric'
 import { BARCODE_PIXELS_PER_MM } from '@/editor/barcode'
 import type { BarcodeObj } from '@shared/domain/objects'
-import { barcodeObject } from '../../helpers/color'
+import { barcodeObject, textObject } from '../../helpers/color'
 
 const SC = 96 / 25.4
 const natural = (mm: number) => mm * BARCODE_PIXELS_PER_MM
@@ -133,6 +133,39 @@ describe('条码拖小高度后切记录不会回弹', () => {
     const synced = syncFromFabric(obj, node, SC) as BarcodeObj
     expect(synced.barcodeOptions?.xSizeMil).toBe(10)
     expect(synced.barcodeOptions?.xSizeMm).toBe(0.254)
+  })
+
+  it('Data Matrix 纯移动保存后再打开，位置不漂移', async () => {
+    const obj = barcodeObject({ symbology: 'datamatrix', x: 19.5, y: 12.2, w: 7, h: 7, barcodeOptions: { xSizeMm: 0.35 } } as never)
+    const node = await makeObject(obj, SC, { vectorBarcodes: 'canvas', barcodePrintDpi: 203, nativeTextDpi: 203, output: true })
+    expect(node).not.toBeNull()
+    node!.set({ left: (node!.left ?? 0) + 2 * SC, top: (node!.top ?? 0) + 3 * SC })
+    node!.setCoords()
+    const synced = syncFromFabric(obj, node!, SC) as BarcodeObj
+    expect(synced.x).toBeCloseTo(obj.x + 2, 5)
+    expect(synced.y).toBeCloseTo(obj.y + 3, 5)
+
+    // 按保存后的坐标重新生成，再同步一次（模拟重开）→ 不应继续漂移。
+    const reopened = await makeObject(synced, SC, { vectorBarcodes: 'canvas', barcodePrintDpi: 203, nativeTextDpi: 203, output: true })
+    const resynced = syncFromFabric(synced, reopened!, SC) as BarcodeObj
+    expect(resynced.x).toBeCloseTo(synced.x, 5)
+    expect(resynced.y).toBeCloseTo(synced.y, 5)
+  })
+
+  it('旋转文字纯移动保存后再打开，位置不漂移', async () => {
+    const obj = textObject({ x: 34.5, y: 1.2, w: 5, h: 2.6, rotation: 90, align: 'left', source: { kind: 'constant', value: 'ROT90' } })
+    const node = await makeObject(obj, SC, { vectorBarcodes: 'canvas', nativeTextDpi: 203, output: true })
+    expect(node).not.toBeNull()
+    node!.set({ left: (node!.left ?? 0) + 2 * SC, top: (node!.top ?? 0) + 3 * SC })
+    node!.setCoords()
+    const synced = syncFromFabric(obj, node!, SC) as typeof obj
+    expect(synced.x).toBeCloseTo(obj.x + 2, 5)
+    expect(synced.y).toBeCloseTo(obj.y + 3, 5)
+
+    const reopened = await makeObject(synced, SC, { vectorBarcodes: 'canvas', nativeTextDpi: 203, output: true })
+    const resynced = syncFromFabric(synced, reopened!, SC) as typeof obj
+    expect(resynced.x).toBeCloseTo(synced.x, 5)
+    expect(resynced.y).toBeCloseTo(synced.y, 5)
   })
 
   it('二维码码区略大于对象框时，回写位置不漂移', () => {

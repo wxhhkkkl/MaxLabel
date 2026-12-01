@@ -55,6 +55,25 @@
       ]
     },
     {
+      "driver": "bpla",
+      "file": "bpla-80x60-203dpi.prn",
+      "bytes": 393,
+      "sha256": "f907f732bcc02ae66a6b076eb6f51b864c577fbf70ab861102168c4d0cdb0c12",
+      "mustContain": [
+        "\u0002N",
+        "\u0002L\r",
+        "Q0001\r",
+        "1X11",
+        "121100004160032MAXLABEL NATIVE TEST\r",
+        "1E12",
+        "1v",
+        "1w",
+        "1z",
+        "1Y11001",
+        "E\r"
+      ]
+    },
+    {
       "driver": "escpos",
       "file": "escpos-80x60-203dpi.prn",
       "bytes": 221,

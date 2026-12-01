@@ -306,6 +306,13 @@ export async function makeObject(o: LabelObject, sc: number, options: ObjectRend
     ;(object as { dataBoxScaleX?: number }).dataBoxScaleX = Number(object.scaleX ?? 1)
     ;(object as { dataBoxScaleY?: number }).dataBoxScaleY = Number(object.scaleY ?? 1)
     rotateAroundModelCenter(o, object, sc)
+    // 纯移动回写用：记录创建时的模型坐标与 fabric 落点，避免二维码/条码因渲染框
+    // 与模型框不一致而在每次保存/重开时重新推算中心、产生累积漂移。
+    ;(object as { dataModelX?: number }).dataModelX = o.x
+    ;(object as { dataModelY?: number }).dataModelY = o.y
+    ;(object as { dataBaseLeft?: number }).dataBaseLeft = Number(object.left ?? 0)
+    ;(object as { dataBaseTop?: number }).dataBaseTop = Number(object.top ?? 0)
+    ;(object as { dataBaseAngle?: number }).dataBaseAngle = Number(object.angle ?? 0)
   }
   return object
 }
@@ -600,9 +607,16 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
           const placement = barcodePlacement(o, sc, fragment.width, fragment.height, fragment.symbolHeight ?? fragment.height)
           // 矢量片段**不能**用 originY='top'：SVG 模式不带 width/height，fabric 会按 0 计算
           // 原点位移，整块图形会跑位（二维码直接消失、DM 偏上）。改回 center 并把 top 补半高。
-          const placedTop = placement.originY === 'top'
-            ? placement.top + fragment.height * placement.scaleY / 2
-            : placement.top
+          // 只有 SVG 模式的对象没有宽高，fabric 不会补半高，片段会从“框中心”往下画
+          // → 驱动打印的一维码/PDF417/DataMatrix 偏下半个码高。画布模式有宽高，
+          // 必须保持原来的 center 落位，否则编辑重绘时条码会被额外上移。
+          const halfHeight = fragment.height * placement.scaleY / 2
+          const placedTop = vectorMode === 'svg'
+            // SVG 片段没有宽高，fabric 直接把 top 当片段顶边：
+            // top 分支不能再加半高（Data Matrix 会下移半个码高），center 分支要减半高。
+            ? (placement.originY === 'top' ? placement.top : placement.top - halfHeight)
+            // 画布模式有宽高、originY=center：top 是中心，top 分支要补半高。
+            : (placement.originY === 'top' ? placement.top + halfHeight : placement.top)
           const object = new SvgFragmentObject(fragment.markup, {
             ...common,
             // 画布模式挂上自然尺寸：fabric 的命中框与选中框都按 width/height 算，

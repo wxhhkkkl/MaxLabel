@@ -31,6 +31,14 @@ describe('字体类别 → 字体清单', () => {
     expect(printerFontOptions('pgl')).toEqual(['OA', 'OB'])
   })
 
+  it('BPLA 驱动列出点阵 0–8 与字体 9 的 Courier/ASD 代号', () => {
+    expect(printerFontOptions('bpla')).toEqual([
+      '0', '1', '2', '3', '4', '5', '6', '7', '8',
+      '000', '001', '002', '003', '004', '005', '006', '007',
+      'P06', 'P08', 'P10', 'P12', 'P14', 'P18'
+    ])
+  })
+
   it('CPCL 驱动列出 Font0–Font7', () => {
     expect(printerFontOptions('cpcl')).toEqual([
       'Font0', 'Font1', 'Font2', 'Font3', 'Font4', 'Font5', 'Font6', 'Font7'

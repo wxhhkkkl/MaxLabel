@@ -1,5 +1,5 @@
 import type { CommandSet, PrinterConfig } from '../domain/printer'
-import { TWO_DIMENSIONAL_SYMBOLOGIES, type BarcodeObj, type LabelObject, type LineObj, type RectObj, type TableObj, type TextObj } from '../domain/objects'
+import { TWO_DIMENSIONAL_SYMBOLOGIES, type BarcodeObj, type EllipseObj, type LabelObject, type LineObj, type RectObj, type TableObj, type TextObj } from '../domain/objects'
 import { isPrimitiveFullyWithinLabel, type ResolvedPrintPrimitive, type ResolvedPrintScene } from './scene'
 import { rotatedObjectBounds } from './bounds'
 import { escposProfileFor } from './escposProfiles'
@@ -7,6 +7,9 @@ import { EPL_NATIVE_BARCODES, eplNativeBarcodeEligible, eplNativeTextEligible } 
 import { TPCL_NATIVE_BARCODES, tpclNativeBarcodeEligible, tpclNativeTextEligible } from './tpcl'
 import { SATO_NATIVE_BARCODES, SATO_NATIVE_FONTS, satoNativeBarcodeEligible, satoNativeTextEligible } from './sato'
 import { PGL_NATIVE_BARCODES, pglNativeBarcodeEligible, pglNativeTextEligible } from './pgl'
+import { BPLA_NATIVE_BARCODES, bplaNativeBarcodeEligible } from './bplaBarcodes'
+import { BPLA_NATIVE_FONTS, bplaNativeTextEligible } from './bplaFonts'
+import { bplaNativeEllipseEligible, bplaNativeLineEligible, bplaNativeRectEligible } from './bpla'
 import { escPos1DData } from './escpos'
 import { roundRectRadiusMm } from '../domain/paper'
 
@@ -62,6 +65,10 @@ export function printerCapabilities(printer: PrinterConfig): PrinterCapabilities
   if (printer.driver === 'pgl') {
     // PGL：偶数位纯数字 Code128 走原生 BARCODE，其余图元走 PCX LOGO。
     return { driver: 'pgl', profile: printer.profile ?? 'generic', coordinateDpi: printer.dpi, nativeBarcodes: PGL_NATIVE_BARCODES, supportsBitmap: true, supportsEllipse: false, supportsRfid: false, supportsTable: false, supportsRotation: false, supportsNativeChinese: false, maxCopies: 9999 }
+  }
+  if (printer.driver === 'bpla') {
+    // BPLA：原生文字/一维码/二维码/线框圆；中文、复杂样式与图片走位图。
+    return { driver: 'bpla', profile: printer.profile ?? 'generic', coordinateDpi: printer.dpi, nativeBarcodes: BPLA_NATIVE_BARCODES, supportsBitmap: true, supportsEllipse: true, supportsRfid: false, supportsTable: false, supportsRotation: true, supportsNativeChinese: false, maxCopies: 9999 }
   }
   return { driver: 'tspl', profile: printer.profile ?? 'generic', coordinateDpi: printer.dpi, nativeBarcodes: TSPL_NATIVE_BARCODES, supportsBitmap: true, supportsEllipse: false, supportsRfid: true, supportsTable: true, supportsRotation: true, supportsNativeChinese: false, maxCopies: 99999 }
 }
@@ -160,6 +167,7 @@ export function barcodePrinterFontValid(font: string | undefined, driver: Comman
   if (driver === 'epl') return /^[1-5]$/.test(font)
   if (driver === 'tpcl') return /^(?:[A-F]|K)$/.test(font)
   if (driver === 'sato') return SATO_NATIVE_FONTS.has(font)
+  if (driver === 'bpla') return BPLA_NATIVE_FONTS.has(font)
   return false
 }
 
@@ -208,8 +216,8 @@ export function barcodePrinterFontFallbackReason(bar: BarcodeObj, driver: Comman
 
 function barcodeHasCustomTextStyle(bar: BarcodeObj, driver: CommandSet): boolean {
   if (bar.showText !== true || bar.barcodeOptions?.humanPosition === 'none') return false
-  // SATO/PGL 的人读文字由画布位图单独叠加，条码柱体仍可保持原生/独立位图。
-  if (driver === 'sato' || driver === 'pgl') return false
+  // SATO/PGL/BPLA 的人读文字由画布位图单独叠加，条码柱体仍可保持原生/独立位图。
+  if (driver === 'sato' || driver === 'pgl' || driver === 'bpla') return false
   if (bar.printerFont) {
     // 目标驱动不认识该字库时按固件默认字库输出（适配器会给出 barcodePrinterFontFallbackReason），
     // 不要因为换了机型/指令族就把整条码位图化 —— LabelShop 也继续发原生条码。
@@ -254,6 +262,7 @@ export function textNeedsBitmap(text: TextObj, value: string, printer: PrinterCo
   if (printer.driver === 'tpcl') return !tpclNativeTextEligible(text, value)
   if (printer.driver === 'sato') return !satoNativeTextEligible(text, value)
   if (printer.driver === 'pgl') return !pglNativeTextEligible(text, value)
+  if (printer.driver === 'bpla') return !bplaNativeTextEligible(text, value)
   if (!textIsolatable(text)) return true
   if (/[\u0000-\u001f\u007f]/.test(value)) return true
   if (hasDynamicColor(text)) return true
@@ -333,6 +342,15 @@ export function primitiveNeedsRasterization(primitive: ResolvedPrintPrimitive, p
   if (printer.driver === 'pgl') {
     if (primitive.kind === 'text') return !pglNativeTextEligible(primitive.object as TextObj, primitive.value)
     if (primitive.kind === 'barcode') return !pglNativeBarcodeEligible(primitive.object as BarcodeObj, primitive.value)
+    return primitive.kind !== 'rfid'
+  }
+  // BPLA：原生文字/一维码/二维码/线框圆；其余（表格、图片、复杂样式）走位图。
+  if (printer.driver === 'bpla') {
+    if (primitive.kind === 'text') return !bplaNativeTextEligible(primitive.object as TextObj, primitive.value)
+    if (primitive.kind === 'barcode') return !bplaNativeBarcodeEligible(primitive.object as BarcodeObj, primitive.value)
+    if (primitive.kind === 'rect') return !bplaNativeRectEligible(primitive.object as RectObj)
+    if (primitive.kind === 'line') return !bplaNativeLineEligible(primitive.object as LineObj)
+    if (primitive.kind === 'ellipse') return !bplaNativeEllipseEligible(primitive.object as EllipseObj)
     return primitive.kind !== 'rfid'
   }
   if (primitive.kind === 'text') {
@@ -479,6 +497,8 @@ export function sceneHasRepeatedObjectInstances(scene: ResolvedPrintScene): bool
 }
 
 export function sceneNeedsPageBitmap(scene: ResolvedPrintScene, printer: PrinterConfig): boolean {
+  // TSPL 软件 180° 旋转：整页位图才能保证所有图元一起旋转，避免逐对象锚点误差。
+  if (printer.driver === 'tspl' && printer.rotate180 === true) return true
   // ESC/POS standard mode streams fields from the current position. An isolated
   // bitmap (or native barcode) carries neither the label X/Y nor field stacking.
   if (printer.driver === 'escpos' && (scene.primitives.length > 1 || scene.primitives.some((primitive) =>
@@ -538,6 +558,7 @@ export function printModeHint(scene: ResolvedPrintScene, printer: PrinterConfig)
   // 驱动端口由 Chromium 交给 Windows 驱动（会弹系统打印对话框），文件端口写指令文件（会弹保存对话框）。
   if (printer.port.type === 'driver') return { mode: 'driver', reason: null }
   if (printer.port.type === 'file') return { mode: 'file', reason: null }
+  if (printer.driver === 'tspl' && printer.rotate180 === true) return { mode: 'raster', reason: 'TSPL 180° 软件旋转需要整页位图' }
   // 只有整页位图才是「清晰度较低」；个别元素走对象位图时其余仍是原生指令。
   if (!sceneNeedsPageBitmap(scene, printer)) return { mode: sceneNeedsRasterization(scene, printer) ? 'mixed' : 'native', reason: null }
   const capabilities = printerCapabilities(printer)
@@ -558,7 +579,7 @@ export function printModeHint(scene: ResolvedPrintScene, printer: PrinterConfig)
       const text = primitive.object as TextObj
       if (!isBlack(text.color)) return { mode: 'raster', reason: '文字不是黑色' }
       if (text.printerFont) {
-        const validFont = printer.driver === 'tspl' ? /^Font[0-8]$/i.test(text.printerFont) : printer.driver === 'zpl' ? /^[A-Z0-9]$/i.test(text.printerFont) : printer.driver === 'cpcl' ? /^Font[0-7]$/i.test(text.printerFont) : printer.driver === 'epl' ? /^[1-5]$/.test(text.printerFont) : printer.driver === 'tpcl' ? /^(?:[A-F]|K)$/.test(text.printerFont) : printer.driver === 'sato' ? SATO_NATIVE_FONTS.has(text.printerFont) : printer.driver === 'pgl' ? true : false
+        const validFont = printer.driver === 'tspl' ? /^Font[0-8]$/i.test(text.printerFont) : printer.driver === 'zpl' ? /^[A-Z0-9]$/i.test(text.printerFont) : printer.driver === 'cpcl' ? /^Font[0-7]$/i.test(text.printerFont) : printer.driver === 'epl' ? /^[1-5]$/.test(text.printerFont) : printer.driver === 'tpcl' ? /^(?:[A-F]|K)$/.test(text.printerFont) : printer.driver === 'sato' ? SATO_NATIVE_FONTS.has(text.printerFont) : printer.driver === 'bpla' ? BPLA_NATIVE_FONTS.has(text.printerFont) : printer.driver === 'pgl' ? true : false
         if (!validFont) return { mode: 'raster', reason: `打印机字体「${text.printerFont}」当前驱动不支持` }
       }
       if (!rightAngle(object.rotation)) return { mode: 'raster', reason: '文字有非 90° 的旋转' }

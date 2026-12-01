@@ -532,7 +532,7 @@ function normalizePrinter(value: unknown): PrinterConfig {
   if (!isRecord(value)) return base
   const driver =
     value.driver === 'zpl' || value.driver === 'cpcl' || value.driver === 'escpos' || value.driver === 'epl' ||
-    value.driver === 'tpcl' || value.driver === 'pgl' || value.driver === 'sato'
+    value.driver === 'tpcl' || value.driver === 'pgl' || value.driver === 'sato' || value.driver === 'bpla'
       ? value.driver
       : 'tspl'
   const portValue = isRecord(value.port) ? value.port : {}
@@ -577,6 +577,9 @@ function normalizePrinter(value: unknown): PrinterConfig {
   const printerName = optionalString(value.printerName, 255, 'printer.printerName', true)
   if (value.mediaSensorSizeMm !== undefined) result.mediaSensorSizeMm = Math.max(0.1, Math.min(127, finite(value.mediaSensorSizeMm, 2)))
   if (value.mediaSensorOffsetMm !== undefined) result.mediaSensorOffsetMm = Math.max(0, Math.min(1000, finite(value.mediaSensorOffsetMm, 0)))
+  if (value.rotate180 === true) result.rotate180 = true
+  if (value.shiftXMm !== undefined) result.shiftXMm = Math.max(-50, Math.min(50, finite(value.shiftXMm, 0)))
+  if (value.shiftYMm !== undefined) result.shiftYMm = Math.max(-50, Math.min(50, finite(value.shiftYMm, 0)))
   if (printerName) result.printerName = printerName
   for (const key of ['preCmd', 'contentCmd', 'postCmd'] as const) {
     const command = optionalString(value[key], 4 * 1024 * 1024, `printer.${key}`)

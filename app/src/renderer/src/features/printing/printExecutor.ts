@@ -8,7 +8,8 @@ import { layoutCount } from '../../rendering/pageLayout'
 import { pageSizeMm } from '../../print/renderLabel'
 import { printLayoutOf, singleLabelLayout } from '../../../../shared/print/layout'
 import { renderDriverPage } from '../../print/driverPage'
-import { nativeTextPrintRequested } from '../../print/nativeText'
+import { nativeGdiPrintEnabled, nativeTextPrintRequested } from '../../print/nativeText'
+import { buildGdiPrintJob, type GdiScenePage } from '../../print/gdiJob'
 import { prepareBitmapsForPrintJob } from '../../print/bitmapSource'
 import { MAX_DRIVER_DATA_BYTES, MAX_DRIVER_PAGES } from '../../../../shared/print/limits'
 import { PrintLogSnapshot } from '../../../../shared/print/logSnapshot'
@@ -399,6 +400,8 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       attempted = true
       const pageSize = pageSizeMm(printDoc, layout)
       const driverPages: DriverPrintPage[] = []
+      const nativeGdi = nativeGdiPrintEnabled()
+      const gdiScenes: GdiScenePage[] = []
       let driverBytes = 0
       for (const [page] of executablePlan.pageBatches(1)) {
         const index = page.pageIndex
@@ -411,12 +414,19 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
           if (!test && !resolvedSnapshots.truncated) resolvedSnapshots.append(snapshotResolvedScene(resolvedJob.pages[0].scene))
           for (const warning of resolvedJob.pages[0].scene.warnings ?? []) sceneWarnings.add(warning)
         }
+        if (nativeGdi) {
+          if (resolvedJob.pages[0]) gdiScenes.push({ scene: resolvedJob.pages[0].scene, copies: page.copies })
+          deps.setStatus(tr('print.status.preparing', { page: index + 1, total: executablePlan.physicalPageCount }))
+          deps.setPrintProgress?.({ done: index + 1, total: executablePlan.physicalPageCount })
+          continue
+        }
         const rendered = await renderDriverPage(printDoc, {
           dpi: printer.dpi,
           layout,
           scene: resolvedJob.pages[0]?.scene,
           includeSuppressed: options.printNonPrintable,
           nativeText: nativeTextPrintRequested(),
+          rotate180: printer.rotate180 === true,
           onQualityWarning: reportQualityWarning
         })
         driverBytes += encodedBytes(rendered.kind === 'svg' ? rendered.svg : rendered.dataUrl) * page.copies
@@ -429,6 +439,26 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       }
       assertPrintActive(signal)
       attempted = true
+      if (nativeGdi) {
+        const job = await buildGdiPrintJob(gdiScenes, printer)
+        const gdiResult = await window.maxlabel.printGdiNative(job)
+        if (!gdiResult.ok) {
+          printJobJournal.finish(journalId, 'failed', gdiResult.message)
+          await logAttempt('failed', 0)
+          reportTerminal(tr('print.status.driverFailed', { message: gdiResult.message ?? tr('print.status.unknown') }))
+          return false
+        }
+        sentLabelCount = executablePlan.physicalLabelCount
+        sentLogicalCount = executablePlan.logicalLabelCount
+        printJobJournal.progress(journalId, { sentLogicalCount, sentPhysicalCount: sentLabelCount, batchIndex: 1 })
+        const serial = await commitKnownSerials()
+        printJobJournal.finish(journalId, 'submitted')
+        await logAttempt('submitted', sentLabelCount)
+        const allWarnings = [...new Set([...executablePlan.warnings, ...sceneWarnings])]
+        const planWarningText = allWarnings.slice(0, 3).join(tr('print.status.warningSeparator')) + (allWarnings.length > 3 ? tr('print.status.moreWarnings', { count: allWarnings.length - 3 }) : '')
+        reportTerminal(tr('print.status.driverSubmitted', { count: executablePlan.physicalLabelCount }) + (recordCount > 0 ? ' · ' + tr('print.status.databaseRecord') : '') + (allWarnings.length ? ' (' + planWarningText + ')' : '') + (!serial.ok ? ' · ' + tr('print.status.serialNotWritten', { message: serial.message ?? tr('print.status.unknown') }) : '') + (test ? ' · ' + tr('print.status.testNote') : ''))
+        return serial.ok && !signal?.aborted
+      }
       const result = await submit(() => window.maxlabel.printLabel(
         { pages: driverPages, widthMm: pageSize.widthMm, heightMm: pageSize.heightMm, printerName: printer.printerName },
         journalId,

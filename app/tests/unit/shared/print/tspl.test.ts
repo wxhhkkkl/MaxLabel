@@ -4,8 +4,10 @@ import { barcodeHumanTextBlockMm } from '@shared/domain/objects'
 import type { LabelDoc } from '@shared/domain/document'
 import type { PrinterConfig } from '@shared/domain/printer'
 import { buildCommands, buildResolvedCommands } from '@shared/print/engine'
-import { attachSceneBitmaps, resolvePrintScene } from '@shared/print/scene'
-import { dataCtx, printerConfig, sampleDoc } from '../../../helpers/factories'
+import { buildTSPL } from '@shared/print/tspl'
+import { sceneNeedsPageBitmap } from '@shared/print/capabilities'
+import { attachSceneBitmaps, attachScenePageBitmap, resolvePrintScene } from '@shared/print/scene'
+import { dataCtx, printerConfig, sampleDoc, tinyMono } from '../../../helpers/factories'
 
 function tspl(overrides: Partial<PrinterConfig> = {}, options: Record<string, unknown> = {}) {
   return buildCommands(sampleDoc(), printerConfig({ driver: 'tspl', port: { type: 'file', encoding: 'utf8' }, ...overrides }), {
@@ -246,7 +248,10 @@ describe('TSPL command output', () => {
         ...printerConfig({ speed: 6, density: 12, labelType: 'continuous', printMode: 'transfer', topOffsetMm: -2.5, mediaHandle: 'peel', backfeedMm: 3.5 }),
         saveAsDefault: true,
         mediaSensorSizeMm: 3.5,
-        mediaSensorOffsetMm: 1.2
+        mediaSensorOffsetMm: 1.2,
+        rotate180: true,
+        shiftXMm: 1.5,
+        shiftYMm: -2.5
       }
     })
     expect(document.printer?.speed).toBe(6)
@@ -259,5 +264,46 @@ describe('TSPL command output', () => {
     expect(document.printer?.saveAsDefault).toBe(true)
     expect(document.printer?.mediaSensorSizeMm).toBe(3.5)
     expect(document.printer?.mediaSensorOffsetMm).toBe(1.2)
+    expect(document.printer?.rotate180).toBe(true)
+    expect(document.printer?.shiftXMm).toBe(1.5)
+    expect(document.printer?.shiftYMm).toBe(-2.5)
+  })
+
+  it('180° 软件旋转：DIRECTION 0 + 整页位图占位符', () => {
+    const scene = attachScenePageBitmap(resolvePrintScene(sampleDoc(), dataCtx()), tinyMono(480, 320))
+    const text = buildTSPL(scene, printerConfig({ driver: 'tspl', rotate180: true, port: { type: 'file', encoding: 'utf8' } }), [], '0')
+    expect(text).toContain('DIRECTION 0')
+    expect(text).toContain('@@PAGE_RAW180:0@@')
+    expect(text).not.toContain('DIRECTION 1')
+    expect(sceneNeedsPageBitmap(resolvePrintScene(sampleDoc(), dataCtx()), printerConfig({ driver: 'tspl', rotate180: true }))).toBe(true)
+  })
+
+  it('engine 把 PAGE_RAW180 展开为旋转后的位图字节', () => {
+    const scene = attachScenePageBitmap(resolvePrintScene(sampleDoc(), dataCtx()), {
+      width: 3, height: 2, bytesPerRow: 1, bytes: Uint8Array.from([0x80, 0x40])
+    })
+    const result = buildResolvedCommands(printerConfig({ driver: 'tspl', rotate180: true, port: { type: 'file', encoding: 'utf8' } }), {
+      count: 1, copy: 1, title: '旋转', datasets: {}, resolvedPages: [scene]
+    })
+    const bin = result.segments.find((segment) => segment.type === 'bin')
+    expect(bin?.type).toBe('bin')
+    // 旋转后 0x40/0x20；TSPL BITMAP 需要 0=黑，因此再取反。
+    if (bin?.type === 'bin') expect(Array.from(bin.data)).toEqual([0xbf, 0xdf])
+  })
+
+  it('原生路径用 SHIFT 指令输出微调；整页位图路径不重复发 SHIFT', () => {
+    const native = buildTSPL(resolvePrintScene(sampleDoc(), dataCtx()), printerConfig({ driver: 'tspl', shiftXMm: 1, shiftYMm: -2, port: { type: 'file', encoding: 'utf8' } }), [], '0')
+    expect(native).toContain('SHIFT 8,-16')
+
+    const page = attachScenePageBitmap(resolvePrintScene(sampleDoc(), dataCtx()), tinyMono(480, 320))
+    const bitmap = buildTSPL(page, printerConfig({ driver: 'tspl', shiftXMm: 1, shiftYMm: -2, port: { type: 'file', encoding: 'utf8' } }), [], '0')
+    expect(bitmap).not.toContain('SHIFT 8,-16')
+  })
+
+  it('180° 软件旋转缺少整页位图时报错，不静默错位', () => {
+    const warnings: string[] = []
+    const text = buildTSPL(resolvePrintScene(sampleDoc(), dataCtx()), printerConfig({ driver: 'tspl', rotate180: true, port: { type: 'file', encoding: 'utf8' } }), warnings)
+    expect(warnings.some((warning) => warning.includes('整页预渲染位图'))).toBe(true)
+    expect(text).not.toContain('TEXT ')
   })
 })

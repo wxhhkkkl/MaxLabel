@@ -350,7 +350,7 @@ export async function textToMonoBitmap(text: string, obj: TextObj, dpi: number):
 }
 
 /** 任意图元的对象位图（旋转/斜线/椭圆/不支持的码制等原生还原不了的情况）。 */
-async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi: number, scene: ResolvedPrintScene, onQualityWarning?: (message: string) => void): Promise<MonoBitmap> {
+export async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi: number, scene: ResolvedPrintScene, onQualityWarning?: (message: string) => void): Promise<MonoBitmap> {
   const object = materializeScenePrimitive(primitive)
   const clip = primitive.clipCell
     ? { x: primitive.clipCell.x, y: primitive.clipCell.y, w: primitive.clipCell.widthMm, h: primitive.clipCell.heightMm }
@@ -619,7 +619,9 @@ export function imageOverlapsEarlierInk(
 
 /** 把最上层、无遮挡且原生可打印的条码标记为页位图上的原生叠加层。 */
 export async function markOverlayBarcodes(scene: ResolvedPrintScene, printer: PrinterConfig): Promise<ResolvedPrintScene> {
-  if (!new Set(['tspl', 'zpl', 'epl', 'cpcl', 'tpcl', 'pgl', 'sato']).has(printer.driver)) return scene
+  if (!new Set(['tspl', 'zpl', 'epl', 'cpcl', 'tpcl', 'pgl', 'sato', 'bpla']).has(printer.driver)) return scene
+  // 180° 软件旋转时整页位图会一起旋转，不能再让条码以未旋转的原生指令叠加。
+  if (printer.rotate180 === true) return scene
   const dpi = printerCapabilities(printer).coordinateDpi
   const primitives = scene.primitives
   const overlaps = (a: ReturnType<typeof rotatedObjectBounds>, b: ReturnType<typeof rotatedObjectBounds>): boolean =>
@@ -736,7 +738,7 @@ export async function prepareBitmapsForScene(scene: ResolvedPrintScene, printer:
   // TSPL 原生 BARCODE 的固件人读文字宽度因机型而异；把文字按画布字体单独位图化，
   // 柱体保持原生。整条已位图化的条码跳过（文字已经在对象位图里）。
   const humanText = new Map<string, SceneHumanTextBitmap>()
-  if (printer.driver === 'tspl' || printer.driver === 'epl' || printer.driver === 'zpl' || printer.driver === 'cpcl' || printer.driver === 'sato' || printer.driver === 'pgl') {
+  if (printer.driver === 'tspl' || printer.driver === 'epl' || printer.driver === 'zpl' || printer.driver === 'cpcl' || printer.driver === 'sato' || printer.driver === 'pgl' || printer.driver === 'bpla') {
     for (const primitive of scene.primitives) {
       if (primitive.kind !== 'barcode') continue
       const key = `${primitive.labelIndex}:${primitive.object.id}`

@@ -30,6 +30,8 @@ export interface RenderOptions {
   nativeText?: boolean
   monochromeImages?: boolean
   bitmapOriginDots?: { x: number; y: number }
+  /** 驱动打印的 180° 补偿：BTP-L630 等基础方向为 180° 的机型。 */
+  rotate180?: boolean
   onQualityWarning?: (message: string) => void
 }
 
@@ -216,6 +218,18 @@ export async function renderLabel(doc: LabelDoc, opts: RenderOptions): Promise<H
         g.restore()
       }
       g.restore()
+    }
+    if (opts.rotate180) {
+      const rotated = document.createElement('canvas')
+      rotated.width = result.width
+      rotated.height = result.height
+      const r = rotated.getContext('2d')
+      if (r) {
+        r.translate(rotated.width, rotated.height)
+        r.rotate(Math.PI)
+        r.drawImage(result, 0, 0)
+        return rotated
+      }
     }
     return result
   } finally {

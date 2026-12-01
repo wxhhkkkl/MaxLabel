@@ -497,6 +497,36 @@ describe('原版 .lsdx import', () => {
     })
   })
 
+  it('imports 直线/斜线 (drawline) without tilting straight lines', async () => {
+    // 现场 D:\王颖—稀土.lsdx 顶部横线：left=740 top=16 right=1820 bottom=46，way=1，linewidth=30。
+    // 原版把「线宽」算进包围盒高度（横线 h=线宽、竖线 w=线宽）；照搬包围盒会让
+    // 渲染器按 (x,y)→(x+w,y+h) 画成 0.3mm/10.8mm 的斜线（用户看到「横线是歪的」）。
+    // way：0=垂直、1=水平，2/3=斜线（斜线包围盒就是端点包围盒，保持现状）。
+    const xml = `<labelshopdocument><labelform>
+      <label width="4000" height="3000" rows="1" cols="1" rowgap="0" colgap="0"/>
+      <labelobjects>
+        <drawobj type="drawline" id="h" left="740" top="16" right="1820" bottom="46">
+          <line way="1" linewidth="30" linecolor="0,0,0"/>
+        </drawobj>
+        <drawobj type="drawline" id="v" left="1000" top="500" right="1030" bottom="2500">
+          <line way="0" linewidth="30" linecolor="0,0,0"/>
+        </drawobj>
+        <drawobj type="drawline" id="d" left="2000" top="500" right="3000" bottom="1500">
+          <line way="3" linewidth="30" linecolor="0,0,0"/>
+        </drawobj>
+      </labelobjects>
+    </labelform></labelshopdocument>`
+    const imported = await importLsdx(xml, 'lines.lsdx')
+    const [horizontal, vertical, diagonal] = imported.doc.objects
+    // 横线：模型用 h=0 表示水平，y 取包围盒中线（描边有厚度）。
+    expect(horizontal).toMatchObject({ type: 'line', x: 7.4, y: 0.31, w: 10.8, h: 0, rotation: 0, strokeWidth: 0.3 })
+    // 竖线：模型沿用编辑器约定「水平线 + 90° 旋转」，长度仍是 w。
+    expect(vertical).toMatchObject({ type: 'line', x: 0.15, y: 15, w: 20, h: 0, rotation: 90, strokeWidth: 0.3 })
+    // 斜线包围盒语义不同，本次不动。
+    expect(diagonal).toMatchObject({ type: 'line', x: 20, y: 5, w: 10, h: 10 })
+    expect(() => normalizeDocument(imported.doc)).not.toThrow()
+  })
+
   it('imports 方框/圆形 (rect type) and 对象名称标识 (drawobj name)', async () => {
     // 现场 test123.lsdx：圆形对象存成 <drawrect type="drawrect"><rect type="ellipse"/>，
     // 旧实现一律按矩形导入；真机「方框和圆形属性」的形状下拉正是矩形/圆角矩形/椭圆。
@@ -1031,7 +1061,7 @@ describe('原版 .lsdx import', () => {
       ['Zebra EZPL-N (203 dpi)', 'zpl', false],
       ['Gprinter GPLZ-N (203 dpi)', 'zpl', false],
       ['Argox PPLA-N (203 dpi)', 'tspl', false],
-      ['SNBC BPLA-U (203 dpi)', 'tspl', false],
+      ['SNBC BPLA-U (203 dpi)', 'bpla', false],
       ['Zebra EPL-N (203 dpi)', 'epl', false],
       ['Argox PPLB-N (203 dpi)', 'epl', false],
       ['SATO CLNX-N (203 dpi)', 'sato', false],

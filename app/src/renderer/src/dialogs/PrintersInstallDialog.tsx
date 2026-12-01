@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
-import { PRINTER_CATALOG, PRINTER_BRAND_FILTER, type PrinterCatalogEntry } from '../../../shared/domain/printerCatalog.generated'
+import { PRINTER_BRAND_FILTER, type PrinterCatalogEntry } from '../../../shared/domain/printerCatalog.generated'
+import { PRINTER_CATALOG_ALL } from '../../../shared/domain/printerCatalog.supplement'
 import Modal from './Modal'
 import { useI18n } from '../features/i18n/useI18n'
 import { localizePropertyLabel } from '../../../shared/i18n/property.en-US'
@@ -47,7 +48,7 @@ export default function PrintersInstallDialog({ installedIds, onInstall, onRemov
 
   const installedSet = useMemo(() => new Set(installedIds), [installedIds])
   const rows: PrinterCatalogEntry[] = useMemo(
-    () => (brandFilter === PRINTER_BRAND_FILTER[0] ? [...PRINTER_CATALOG] : PRINTER_CATALOG.filter((entry) => entry.brandLabel === brandFilter)),
+    () => (brandFilter === PRINTER_BRAND_FILTER[0] ? [...PRINTER_CATALOG_ALL] : PRINTER_CATALOG_ALL.filter((entry) => entry.brandLabel === brandFilter)),
     [brandFilter]
   )
 

@@ -48,7 +48,13 @@ export async function renderLabelSvg(doc: LabelDoc, opts: RenderOptions): Promis
     const shape = scene.labelShape ?? doc.layout?.shape ?? 'rect'
     const geometry = scene.paperGeometry ?? doc.layout ?? {}
     const devicePixels = fabricSvg.replaceAll('image-rendering="optimizeSpeed"', 'image-rendering="pixelated"')
-    return composePageSvg(devicePixels, outputCells(doc, scene, opts.layout), geometry, shape, pageWidthPx, pageHeightPx)
+    const pageSvg = composePageSvg(devicePixels, outputCells(doc, scene, opts.layout), geometry, shape, pageWidthPx, pageHeightPx)
+    if (!opts.rotate180) return pageSvg
+    // 驱动页 180° 补偿：与 TSPL 的软件旋转同一方向，避免驱动/固件基础方向叠加后反向。
+    const openEnd = pageSvg.indexOf('>')
+    const close = pageSvg.lastIndexOf('</svg>')
+    if (openEnd < 0 || close < 0) return pageSvg
+    return `${pageSvg.slice(0, openEnd + 1)}<g transform="rotate(180 ${pageWidthPx / 2} ${pageHeightPx / 2})">${pageSvg.slice(openEnd + 1, close)}</g></svg>`
   } finally {
     await canvas.dispose()
   }

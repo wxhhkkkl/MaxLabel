@@ -353,7 +353,7 @@ function paperShapeFromLsdx(form: Element | null): 'rect' | 'roundRect' | 'ellip
 }
 
 /**
- * 原版保存的打印机名 → 指令集。同族机型复用现有引擎（EZPL/GPLZ/BPLZ→ZPL、PPLA/BPLA→TSPL 等）；
+ * 原版保存的打印机名 → 指令集。同族机型复用现有引擎（EZPL/GPLZ/BPLZ→ZPL、PPLA→TSPL、BPLA→BPLA 等）；
  * 无法识别的私有指令集按 TSPL 绑定并告警，避免静默按错误协议打印。
  */
 function commandSetFromPrinterName(name: string, warnings: string[]): CommandSet {
@@ -1080,11 +1080,51 @@ async function convertDrawObj(
     }
     case 'drawline': {
       const lineEl = drawEl.querySelector('line')
+      const stroke = rgbToHex(lineEl?.getAttribute('linecolor'), '#000000')
+      const strokeWidth = lineEl ? Math.max(0.05, num(lineEl, 'linewidth', 30) / MM) : 0.3
+      // 原版把「线宽」算进包围盒：横线 h=线宽、竖线 w=线宽（2200 份语料里
+      // way=1 全部满足 h≈linewidth，way=0 全部满足 w≈linewidth）。
+      // 模型用 w/h 表达方向（水平 h=0），照搬包围盒会被渲染成对角线 ——
+      // 现场「王颖—稀土.lsdx」顶部横线看起来是歪的，就是 0.3mm/10.8mm 的斜线。
+      // way：0=竖线、1=横线、2/3=斜线（斜线的包围盒就是端点包围盒，保持现状）。
+      const way = lineEl?.getAttribute('way')
+      const boxW = Math.max(0.01, right - left)
+      const boxH = Math.max(0.01, bottom - top)
+      const cx = (left + right) / 2
+      const cy = (top + bottom) / 2
+      if (way === '1') {
+        const obj: LineObj = {
+          ...base,
+          x: round2(left),
+          y: round2(cy),
+          w: round2(boxW),
+          h: 0,
+          type: 'line',
+          stroke,
+          strokeWidth
+        }
+        return obj
+      }
+      if (way === '0') {
+        // 竖线沿用编辑器约定「水平线 + 90° 旋转」：长度仍落在 w，选中/改长度都照常。
+        const obj: LineObj = {
+          ...base,
+          x: round2(cx - boxH / 2),
+          y: round2(cy),
+          w: round2(boxH),
+          h: 0,
+          rotation: (base.rotation + 90) % 360,
+          type: 'line',
+          stroke,
+          strokeWidth
+        }
+        return obj
+      }
       const obj: LineObj = {
         ...base,
         type: 'line',
-        stroke: rgbToHex(lineEl?.getAttribute('linecolor'), '#000000'),
-        strokeWidth: lineEl ? Math.max(0.05, num(lineEl, 'linewidth', 30) / MM) : 0.3
+        stroke,
+        strokeWidth
       }
       return obj
     }

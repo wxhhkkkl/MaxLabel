@@ -1,4 +1,5 @@
-import { PRINTER_CATALOG, type PrinterCatalogEntry } from '../../../../shared/domain/printerCatalog.generated'
+import type { PrinterCatalogEntry } from '../../../../shared/domain/printerCatalog.generated'
+import { PRINTER_CATALOG_ALL, PRINTER_CATALOG_DEFAULTS } from '../../../../shared/domain/printerCatalog.supplement'
 import type { CommandSet, PrinterConfig } from '../../../../shared/domain/printer'
 import { commandSetForLanguageFamily, defaultPrinterConfig, printerLanguageFamily } from '../../../../shared/domain/printer'
 
@@ -24,7 +25,7 @@ export function parseBuiltInPrinterValue(value: string): string | null {
 }
 
 export function builtInPrinterById(id: string): PrinterCatalogEntry | undefined {
-  return PRINTER_CATALOG.find((entry) => entry.id === id)
+  return PRINTER_CATALOG_ALL.find((entry) => entry.id === id)
 }
 
 export function readInstalledPrinterIds(): string[] {
@@ -34,7 +35,7 @@ export function readInstalledPrinterIds(): string[] {
     const parsed = JSON.parse(raw) as unknown
     if (!Array.isArray(parsed)) return []
     // 目录换代后可能留下无效 id：读的时候顺手过滤，避免下拉出现空条目。
-    return parsed.filter((id): id is string => typeof id === 'string' && PRINTER_CATALOG.some((entry) => entry.id === id))
+    return parsed.filter((id): id is string => typeof id === 'string' && PRINTER_CATALOG_ALL.some((entry) => entry.id === id))
   } catch {
     return []
   }
@@ -103,6 +104,7 @@ export function commandSetOfCatalogEntry(entry: PrinterCatalogEntry): CommandSet
 export function configFromCatalogEntry(entry: PrinterCatalogEntry, base: PrinterConfig = defaultPrinterConfig(), usbPort?: string): PrinterConfig {
   return {
     ...base,
+    ...(PRINTER_CATALOG_DEFAULTS[entry.id] ?? {}),
     driver: commandSetOfCatalogEntry(entry),
     dpi: entry.dpi || base.dpi,
     model: entry.model,
@@ -110,8 +112,33 @@ export function configFromCatalogEntry(entry: PrinterCatalogEntry, base: Printer
     printerName: entry.name,
     // 真机默认端口 = USB 打印机端口（帮助 print_printer_cfg_port.html「打印输出端口类型默认为USB打印机端口」；
     // 真机 `Gprinter GPL-N (203 dpi) 属性 → 端口` 也确实是 类型=USB、端口(O)=USB001 (Gprinter GP-1324D)）。
-    port: usbPort ? { ...base.port, type: 'usb', usbPort } : { ...base.port, type: 'usb' }
+    // 没有明确传入端口时必须清空：否则会沿用上一台打印机的 USB001，把 BTP-L630 的作业
+    // 发进 Zenpert/HPRT 队列（现场「发送成功但打印机不动」）。
+    port: { ...base.port, type: 'usb', usbPort: usbPort ?? undefined }
   }
+}
+
+/**
+ * 在已枚举的打印队列里找与该机型匹配的 USB 端口。
+ * 例如 SNBC BTP-L630 → `BYUSBC_BTP-L630_1 (BTP-L630(U)1)`。
+ * 找不到就返回 undefined，由用户手动选，绝不拿列表第一项顶替。
+ */
+export function usbPortForCatalogEntry(entry: Pick<PrinterCatalogEntry, 'model' | 'name' | 'brand'>, ports: readonly string[]): string | undefined {
+  const lower = (value: string) => value.trim().toLowerCase()
+  const model = lower(entry.model)
+  const name = lower(entry.name)
+  const shortName = lower(entry.name.replace(/\s*\([^)]*\)\s*$/, ''))
+  const brand = lower(entry.brand)
+  let best: { port: string; score: number } | undefined
+  for (const port of ports) {
+    const value = port.toLowerCase()
+    const score = model && value.includes(model) ? 3
+      : (name && value.includes(name)) || (shortName && value.includes(shortName)) ? 2
+        : brand && value.includes(brand) ? 1
+          : 0
+    if (score > 0 && (!best || score > best.score)) best = { port, score }
+  }
+  return best?.port
 }
 
 /**

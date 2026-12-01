@@ -16,7 +16,7 @@ function inverseBarcodeScene() {
 
 describe('一维码反白', () => {
   it('所有驱动都强制走对象位图（原生 1D 命令不能反色）', () => {
-    const drivers: CommandSet[] = ['tspl', 'zpl', 'cpcl', 'escpos', 'epl', 'tpcl', 'pgl', 'sato']
+    const drivers: CommandSet[] = ['tspl', 'zpl', 'cpcl', 'escpos', 'epl', 'tpcl', 'pgl', 'sato', 'bpla']
     const scene = inverseBarcodeScene()
     const barcode = scene.primitives.find((primitive) => primitive.kind === 'barcode')!
     for (const driver of drivers) {

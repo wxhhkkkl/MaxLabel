@@ -127,18 +127,31 @@ export function buildTSPL(scene: ResolvedPrintScene, printer: PrinterConfig, war
   if (printer.printMode !== 'default') L.push(`SET RIBBON ${printer.printMode === 'transfer' ? 'ON' : 'OFF'}`)
   L.push(`DENSITY ${printer.density}`)
   L.push(`SPEED ${printer.speed}`)
-  L.push('DIRECTION 1')
+  // 克隆机（如 BTP-L630）的 DIRECTION 1 会空走纸；180° 由软件整页位图完成。
+  const rotate180 = printer.rotate180 === true
+  L.push(`DIRECTION ${rotate180 ? 0 : 1}`)
   L.push(`REFERENCE 0,${mm2dot(printer.topOffsetMm, d)}`)
+  const shiftX = printer.shiftXMm ?? 0
+  const shiftY = printer.shiftYMm ?? 0
+  // 整页位图的偏移由 engine 软件平移完成（部分克隆机忽略 SHIFT）；只有原生路径才发 SHIFT。
+  if ((shiftX !== 0 || shiftY !== 0) && !scene.pageBitmap) L.push(`SHIFT ${mm2dot(shiftX, d)},${mm2dot(shiftY, d)}`)
   if (printer.mediaHandle === 'tear') L.push('TEAR ON')
   else if (printer.mediaHandle === 'peel') L.push('PEEL ON')
   else if (printer.mediaHandle === 'cut') L.push('CUT ON')
   if (printer.backfeedMm > 0) L.push(`BACKFEED ${Math.max(1, mm2dot(printer.backfeedMm, d))}`)
   L.push('CLS')
+  if (rotate180 && !scene.pageBitmap) {
+    pushProtocolWarning(warnings, 'tspl-rotate180-missing-page-bitmap', 'TSPL 180° 软件旋转需要整页预渲染位图，当前场景缺少位图，已阻止输出以避免错位', 'error')
+  }
   if (scene.pageBitmap) {
-    L.push(`BITMAP 0,0,${scene.pageBitmap.bytesPerRow},${scene.pageBitmap.height},0,@@PAGE_RAW:${pageToken}@@`)
+    L.push(`BITMAP 0,0,${scene.pageBitmap.bytesPerRow},${scene.pageBitmap.height},0,@@${rotate180 ? 'PAGE_RAW180' : 'PAGE_RAW'}:${pageToken}@@`)
+  }
+  if (rotate180 && !scene.pageBitmap) {
+    L.push(`PRINT 1,${scene.copy}`)
+    return L.join('\n')
   }
   for (const primitive of scene.primitives) {
-    if (scene.pageBitmap && primitive.kind !== 'rfid' && !primitive.overlayNative) continue
+    if (scene.pageBitmap && primitive.kind !== 'rfid' && (rotate180 || !primitive.overlayNative)) continue
     // 对象位图：渲染层已单独裁好（文字/图片），按包围盒左上角落图；其余图元继续走原生指令。
     if (primitive.kind !== 'rfid' && 'bitmap' in primitive && primitive.bitmap) {
       const mono = primitive.bitmap
