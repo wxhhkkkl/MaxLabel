@@ -78,6 +78,25 @@ describe('singleLabelLayout：单标签打印/导出只出标签格', () => {
     expect(pageCells(doc, print)).toEqual([{ index: 0, x: 0, y: 0 }])
   })
 
+  it('卷筒单标签保留左空/上空作为打印偏移（柿饼模板 1mm）', () => {
+    const doc = label(60, 40)
+    const source = { rows: 1, cols: 1, rowGapMm: 3, colGapMm: 3, pageWidthMm: 62, pageHeightMm: 40, pageLeftMm: 1 }
+    const print = printLayoutOf(doc, source)
+    const single = singleLabelLayout(doc, print, source)!
+    expect(single.pageLeftMm).toBe(1)
+    expect(pageCells(doc, single)[0]).toMatchObject({ x: 1, y: 0 })
+    expect(pageSizeMm(doc, single)).toEqual({ widthMm: 60, heightMm: 40 })
+  })
+
+  it('卷筒页面比标签大时仍保留左空（例如 60mm 页面打 40mm 标签）', () => {
+    const doc = label(40, 30)
+    const source = { rows: 1, cols: 1, rowGapMm: 3, colGapMm: 3, pageWidthMm: 60, pageHeightMm: 30, pageLeftMm: 5 }
+    const single = singleLabelLayout(doc, printLayoutOf(doc, source), source)!
+    expect(single.pageLeftMm).toBe(5)
+    expect(pageCells(doc, single)[0]).toMatchObject({ x: 5, y: 0 })
+    expect(pageSizeMm(doc, single)).toEqual({ widthMm: 40, heightMm: 30 })
+  })
+
   it('卷筒 7 联格式也只出首枚标签', () => {
     const doc = label(192, 38)
     const layout = { rows: 7, cols: 1, rowGapMm: 0, colGapMm: 0, pageWidthMm: 210, pageHeightMm: 297 }

@@ -1,0 +1,214 @@
+// ---------- ResolvedPrintScene → 原生 GDI 打印作业 ----------
+//
+// 文字用 GDI 文字绘制，线/矩形/椭圆用 GDI 原生图形，条码/图片/表格用 1-bit 位图。
+// 坐标统一毫米；主进程按打印机 DPI 交给 Windows 打印栈。
+
+import type { PrinterConfig } from '../../../shared/domain/printer'
+import type { EllipseObj, LineObj, RectObj, TextObj } from '../../../shared/domain/objects'
+import type { MonoBitmap } from '../../../shared/domain/units'
+import type { GdiOp, GdiPrintJob, GdiPrintPage } from '../../../shared/print/gdiPrint'
+import { gdiFontFamily, nativeTextEligible } from '../../../shared/print/nativeText'
+import type { ResolvedPrintPrimitive, ResolvedPrintScene } from '../../../shared/print/scene'
+import { objectToMonoBitmap } from './bitmapSource'
+
+const MM_PER_INCH = 25.4
+
+function isPaperFill(value: string | undefined): boolean {
+  const color = (value ?? '').trim().toLowerCase()
+  return color === 'transparent' || color === 'none' || color === '' || color === '#fff' || color === '#ffffff' || color === 'white'
+}
+
+function isBlack(value: string | undefined): boolean {
+  const color = (value ?? '').trim().toLowerCase()
+  return color === '#000' || color === '#000000' || color === 'black' || color === 'rgb(0,0,0)'
+}
+
+function bitmapDataUrl(mono: MonoBitmap): string {
+  // GDI+ 要求 BMP 每行 4 字节对齐，并且我们的位图是自上而下（负高度）。
+  const rowBytes = Math.ceil(mono.width / 8)
+  const stride = (rowBytes + 3) & ~3
+  const dataOffset = 14 + 40 + 8
+  const fileSize = dataOffset + stride * mono.height
+  const bytes = new Uint8Array(fileSize)
+  const dv = new DataView(bytes.buffer)
+  bytes[0] = 0x42
+  bytes[1] = 0x4d
+  dv.setUint32(2, fileSize, true)
+  dv.setUint32(10, dataOffset, true)
+  dv.setUint32(14, 40, true)
+  dv.setInt32(18, mono.width, true)
+  dv.setInt32(22, -mono.height, true)
+  dv.setUint16(26, 1, true)
+  dv.setUint16(28, 1, true)
+  dv.setUint32(34, stride * mono.height, true)
+  dv.setUint32(46, 0, true)
+  dv.setUint32(50, 0, true)
+  dv.setUint32(54, 0x00ffffff, true) // 0 = white
+  dv.setUint32(58, 0x00000000, true) // 1 = black
+  for (let y = 0; y < mono.height; y++) {
+    const source = y * mono.bytesPerRow
+    const target = dataOffset + y * stride
+    bytes.set(mono.bytes.subarray(source, source + rowBytes), target)
+  }
+  let binary = ''
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i])
+  return `data:image/bmp;base64,${btoa(binary)}`
+}
+
+function imageOpFromBitmap(mono: MonoBitmap, dpi: number, fallback: { x: number; y: number }): GdiOp {
+  return {
+    kind: 'image',
+    dataUrl: bitmapDataUrl(mono),
+    xMm: mono.originXMm ?? fallback.x,
+    yMm: mono.originYMm ?? fallback.y,
+    wMm: (mono.width * MM_PER_INCH) / dpi,
+    hMm: (mono.height * MM_PER_INCH) / dpi
+  }
+}
+
+async function bitmapOp(primitive: ResolvedPrintPrimitive, scene: ResolvedPrintScene, dpi: number): Promise<GdiOp> {
+  const object = primitive.object
+  const mono = ('bitmap' in primitive ? primitive.bitmap : undefined) ??
+    await objectToMonoBitmap(primitive, dpi, scene)
+  return imageOpFromBitmap(mono, dpi, { x: object.x, y: object.y })
+}
+
+function textOp(text: TextObj, value: string): GdiOp {
+  return {
+    kind: 'text',
+    text: value,
+    xMm: text.x,
+    yMm: text.y,
+    wMm: Math.max(0.1, text.w),
+    hMm: Math.max(0.1, text.h),
+    fontFamily: gdiFontFamily(text.fontFamily, value),
+    fontSizePt: (text.fontSize * 72) / MM_PER_INCH,
+    bold: text.bold === true,
+    italic: text.italic === true,
+    underline: text.underline === true,
+    strikeout: text.strikeout === true,
+    align: text.align === 'center' ? 'center' : text.align === 'right' ? 'right' : 'left',
+    rotation: text.rotation,
+    color: text.color,
+    wrap: text.textType === 'multi' || text.lineWidth !== undefined || value.includes('\n')
+  }
+}
+
+function rectOp(rect: RectObj): GdiOp | null {
+  if (Math.abs(rect.rotation % 360) > 0.001) return null
+  if ((rect.shape ?? 'rect') !== 'rect' || (rect.cornerRadius ?? 0) > 0) return null
+  const filled = rect.fillEnabled === true && !isPaperFill(rect.fill)
+  if (!filled && !isBlack(rect.stroke)) return null
+  if (filled && !isBlack(rect.fill)) return null
+  return {
+    kind: 'rect',
+    xMm: rect.x,
+    yMm: rect.y,
+    wMm: Math.max(0.01, rect.w),
+    hMm: Math.max(0.01, rect.h),
+    strokeWidthMm: Math.max(0.01, rect.strokeWidth),
+    color: filled ? rect.fill : rect.stroke,
+    filled
+  }
+}
+
+function lineOp(line: LineObj): GdiOp | null {
+  if (Math.abs(line.rotation % 360) > 0.001 || !isBlack(line.stroke)) return null
+  return {
+    kind: 'line',
+    x1Mm: line.x,
+    y1Mm: line.y,
+    x2Mm: line.x + line.w,
+    y2Mm: line.y + line.h,
+    strokeWidthMm: Math.max(0.01, line.strokeWidth),
+    color: line.stroke
+  }
+}
+
+function ellipseOp(ellipse: EllipseObj): GdiOp | null {
+  if (Math.abs(ellipse.rotation % 360) > 0.001) return null
+  const filled = ellipse.fillEnabled === true && !isPaperFill(ellipse.fill)
+  if (!filled && !isBlack(ellipse.stroke)) return null
+  if (filled && !isBlack(ellipse.fill)) return null
+  return {
+    kind: 'ellipse',
+    xMm: ellipse.x,
+    yMm: ellipse.y,
+    wMm: Math.max(0.01, ellipse.w),
+    hMm: Math.max(0.01, ellipse.h),
+    strokeWidthMm: Math.max(0.01, ellipse.strokeWidth),
+    color: filled ? ellipse.fill : ellipse.stroke,
+    filled
+  }
+}
+
+async function buildPageOps(scene: ResolvedPrintScene, dpi: number): Promise<GdiOp[]> {
+  const ops: GdiOp[] = []
+  for (const primitive of scene.primitives) {
+    if (primitive.kind === 'rfid') continue
+    if (primitive.kind === 'text') {
+      const text = primitive.object as TextObj
+      if (!('bitmap' in primitive && primitive.bitmap) && primitive.value !== '' && nativeTextEligible(text)) {
+        ops.push(textOp(text, primitive.value))
+        continue
+      }
+      ops.push(await bitmapOp(primitive, scene, dpi))
+      continue
+    }
+    if (primitive.kind === 'barcode') {
+      // 条码柱体/人读文字统一走位图，避免 GDI 无法精确复刻码制（整条位图已含 HRI）
+      ops.push(await bitmapOp(primitive, scene, dpi))
+      continue
+    }
+    if (primitive.kind === 'rect') {
+      const op = rectOp(primitive.object as RectObj)
+      if (op) { ops.push(op); continue }
+      ops.push(await bitmapOp(primitive, scene, dpi))
+      continue
+    }
+    if (primitive.kind === 'line') {
+      const op = lineOp(primitive.object as LineObj)
+      if (op) { ops.push(op); continue }
+      ops.push(await bitmapOp(primitive, scene, dpi))
+      continue
+    }
+    if (primitive.kind === 'ellipse') {
+      const op = ellipseOp(primitive.object as EllipseObj)
+      if (op) { ops.push(op); continue }
+      ops.push(await bitmapOp(primitive, scene, dpi))
+      continue
+    }
+    // image / table / 其它复杂图元：统一位图
+    ops.push(await bitmapOp(primitive, scene, dpi))
+  }
+  return ops
+}
+
+export interface GdiScenePage {
+  scene: ResolvedPrintScene
+  copies: number
+}
+
+/** 把已解析的页面场景展开成原生 GDI 打印作业。 */
+export async function buildGdiPrintJob(pages: GdiScenePage[], printer: PrinterConfig): Promise<GdiPrintJob> {
+  if (!printer.printerName?.trim()) throw new Error('原生 GDI 打印需要指定 Windows 打印机')
+  const dpi = printer.dpi > 0 ? printer.dpi : 203
+  let widthMm = 0
+  let heightMm = 0
+  const gdiPages: GdiPrintPage[] = []
+  for (const page of pages) {
+    widthMm = page.scene.widthMm
+    heightMm = page.scene.heightMm
+    const ops = await buildPageOps(page.scene, dpi)
+    const copies = Math.max(1, Math.min(999, Math.round(page.copies || 1)))
+    for (let i = 0; i < copies; i++) gdiPages.push({ ops })
+  }
+  if (!gdiPages.length) throw new Error('没有可打印的页面')
+  return {
+    printerName: printer.printerName!.trim(),
+    widthMm,
+    heightMm,
+    rotate180: printer.rotate180 === true,
+    pages: gdiPages
+  }
+}

@@ -55,10 +55,11 @@ export interface AppOptions {
   labelShape: 'rect' | 'roundRect' | 'ellipse'
   // 打印参数
   defaultPrintMode: 'driver' | 'command'
-  defaultCommandSet: 'tspl' | 'zpl' | 'cpcl' | 'escpos' | 'epl' | 'tpcl' | 'pgl' | 'sato'
+  defaultCommandSet: 'tspl' | 'zpl' | 'cpcl' | 'escpos' | 'epl' | 'tpcl' | 'pgl' | 'sato' | 'bpla'
   defaultDpi: number
   /** 按打印分辨率使用 Windows GDI 渲染小字号文本，默认关闭。 */
   gdiText: boolean
+  nativeGdiPrint: boolean
   /** 原版“打印和数据库”中的默认多连接开关。 */
   useMultipleDatabaseConnections: boolean
   startWithWizard: boolean
@@ -109,6 +110,7 @@ export const DEFAULTS: AppOptions = {
   defaultCommandSet: 'tspl',
   defaultDpi: 203,
   gdiText: false,
+  nativeGdiPrint: false,
   useMultipleDatabaseConnections: false,
   startWithWizard: false,
   updateCheckOnStartup: true,
@@ -131,7 +133,7 @@ export function normalizeAppOptions(value: unknown): AppOptions {
   const commandSet =
     raw.defaultCommandSet === 'zpl' || raw.defaultCommandSet === 'cpcl' || raw.defaultCommandSet === 'escpos' ||
     raw.defaultCommandSet === 'epl' || raw.defaultCommandSet === 'tpcl' || raw.defaultCommandSet === 'pgl' ||
-    raw.defaultCommandSet === 'sato'
+    raw.defaultCommandSet === 'sato' || raw.defaultCommandSet === 'bpla'
       ? raw.defaultCommandSet
       : DEFAULTS.defaultCommandSet
   const printMode = raw.defaultPrintMode === 'driver' ? 'driver' : 'command'
@@ -177,6 +179,7 @@ export function normalizeAppOptions(value: unknown): AppOptions {
     autoRotateOutput: raw.autoRotateOutput === true,
     autoOpenObjectProps: raw.autoOpenObjectProps === true,
     gdiText: raw.gdiText === true,
+    nativeGdiPrint: raw.nativeGdiPrint === true,
     // 旧配置没有这个字段时按新默认值开启；只有显式存过 false 才关闭。
     dblClickBlankOpensLabelFormat: raw.dblClickBlankOpensLabelFormat !== false,
     tableKeepSizeOnResize: raw.tableKeepSizeOnResize === true,
@@ -409,35 +412,8 @@ export default function OptionsDialog({ options, onSave, onClose, onHelp }: Prop
                 </Row>
               </Group>
               <ExtGroup>
-                <Row label="默认打印方式">
-                  <select data-testid="default-print-mode" value={o.defaultPrintMode} onChange={(e) => set({ defaultPrintMode: e.target.value as AppOptions['defaultPrintMode'] })} style={field}>
-                    <option value="driver"><LText text="Windows 驱动打印"/></option>
-                    <option value="command"><LText text="指令直连打印"/></option>
-                  </select>
-                </Row>
-                <Row label="默认指令集">
-                  <select data-testid="default-command-set" value={o.defaultCommandSet} onChange={(e) => set({ defaultCommandSet: e.target.value as AppOptions['defaultCommandSet'] })} style={field}>
-                    <option value="tspl">TSPL</option>
-                    <option value="zpl">ZPL</option>
-                    <option value="cpcl">CPCL</option>
-                    <option value="escpos">ESC/POS</option>
-                    <option value="epl">EPL2</option>
-                    <option value="tpcl">TPCL</option>
-                    <option value="pgl">PGL</option>
-                    <option value="sato">SATO</option>
-                    <option value="pgl">PGL</option>
-                    <option value="sato">SATO</option>
-                  </select>
-                </Row>
-                <Row label="默认分辨率">
-                  <select data-testid="default-dpi" value={o.defaultDpi} onChange={(e) => set({ defaultDpi: parseInt(e.target.value, 10) })} style={field}>
-                    <option value={203}>203 dpi</option>
-                    <option value={300}>300 dpi</option>
-                    <option value={600}>600 dpi</option>
-                  </select>
-                </Row>
-                <Row label="小字清晰打印（GDI）" hint="在 Windows 上按打印分辨率渲染小字号中文、数字和英文，有助于保留细笔画。部分样式使用普通渲染，默认关闭">
-                  <input data-testid="gdi-text" type="checkbox" checked={o.gdiText} onChange={(e) => set({ gdiText: e.target.checked })} style={{ width: 16, height: 16, cursor: 'pointer' }} />
+                <Row label="原生GDI打印" hint="Windows 驱动端口改用主进程 GDI 直接画到打印机 DC：文字/线框/圆为原生绘制，条码/图片为位图；不再经过 Chromium 图片页。默认关闭">
+                  <input data-testid="gdi-text" type="checkbox" checked={o.nativeGdiPrint} onChange={(e) => set({ nativeGdiPrint: e.target.checked })} style={{ width: 16, height: 16, cursor: 'pointer' }} />
                 </Row>
               </ExtGroup>
             </>

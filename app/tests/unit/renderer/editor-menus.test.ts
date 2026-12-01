@@ -40,6 +40,18 @@ describe('editor menu structure', () => {
     expect(deps.requestNew).toHaveBeenCalledTimes(1)
     item(file.items, '标签格式设置(L)...').action?.()
     expect(deps.setModal).toHaveBeenCalledWith('labelFormat')
+    item(file.items, '安装直连打印机(I)...').action?.()
+    expect(deps.setModal).toHaveBeenCalledWith('printersMenu')
+  })
+
+  it('启用「导出打印机指令文件」并接到导出流程', () => {
+    const exportCommand = vi.fn()
+    const deps = menuDeps({ handleExportCommand: exportCommand })
+    const file = section(buildAppMenus(deps).sections, '文件(F)')
+    const entry = item(file.items, '导出打印机指令文件(E)')
+    expect(entry.disabled).toBeFalsy()
+    entry.action?.()
+    expect(exportCommand).toHaveBeenCalledTimes(1)
   })
 
   it('reflects save and busy availability, and lets built-in printers preview', () => {

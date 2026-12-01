@@ -4,7 +4,7 @@ import { composePageSvg } from '../../../shared/print/pageSvg'
 import { PX_PER_MM, type LabelDoc } from '../types'
 import { makeObject } from '../rendering/fabricObjects'
 import { pageSizeMm } from '../rendering/pageLayout'
-import { addPrintObject, nativePrintText, outputCells, resolveOutputScene, type RenderOptions } from './renderLabel'
+import { addPrintObject, nativePrintText, outputCells, reportQrClipped, resolveOutputScene, type RenderOptions } from './renderLabel'
 
 /** Vector page for driver printing; throws VectorUnsupportedError for unsafe primitives. */
 export async function renderLabelSvg(doc: LabelDoc, opts: RenderOptions): Promise<string> {
@@ -33,7 +33,10 @@ export async function renderLabelSvg(doc: LabelDoc, opts: RenderOptions): Promis
         barcodePrintDpi: opts.dpi,
         onPrintQualityWarning: opts.onQualityWarning
       })
-      if (object) addPrintObject(canvas, object, primitive.clipCell)
+      if (object) {
+        reportQrClipped(primitive, object, scene, opts.onQualityWarning)
+        addPrintObject(canvas, object, primitive.clipCell)
+      }
     }
     canvas.renderAll()
     const fabricSvg = canvas.toSVG({
@@ -45,7 +48,13 @@ export async function renderLabelSvg(doc: LabelDoc, opts: RenderOptions): Promis
     const shape = scene.labelShape ?? doc.layout?.shape ?? 'rect'
     const geometry = scene.paperGeometry ?? doc.layout ?? {}
     const devicePixels = fabricSvg.replaceAll('image-rendering="optimizeSpeed"', 'image-rendering="pixelated"')
-    return composePageSvg(devicePixels, outputCells(doc, scene, opts.layout), geometry, shape, pageWidthPx, pageHeightPx)
+    const pageSvg = composePageSvg(devicePixels, outputCells(doc, scene, opts.layout), geometry, shape, pageWidthPx, pageHeightPx)
+    if (!opts.rotate180) return pageSvg
+    // 驱动页 180° 补偿：与 TSPL 的软件旋转同一方向，避免驱动/固件基础方向叠加后反向。
+    const openEnd = pageSvg.indexOf('>')
+    const close = pageSvg.lastIndexOf('</svg>')
+    if (openEnd < 0 || close < 0) return pageSvg
+    return `${pageSvg.slice(0, openEnd + 1)}<g transform="rotate(180 ${pageWidthPx / 2} ${pageHeightPx / 2})">${pageSvg.slice(openEnd + 1, close)}</g></svg>`
   } finally {
     await canvas.dispose()
   }

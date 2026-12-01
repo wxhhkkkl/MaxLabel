@@ -1,5 +1,6 @@
 import type { CommandSet } from '../../../../shared/domain/printer'
 import { SATO_FONT_METRICS } from '../../../../shared/print/sato'
+import { BPLA_FONT_METRICS } from '../../../../shared/print/bplaFonts'
 
 /**
  * 打印机内建字库的近似预览。
@@ -105,6 +106,10 @@ export function printerFontMetrics(font: string | undefined, driver: CommandSet 
     return metrics ? { widthDots: metrics.width, heightDots: metrics.height } : null
   }
   if (driver === 'pgl') return PGL_METRICS[font.toUpperCase()] ?? null
+  if (driver === 'bpla') {
+    const metrics = BPLA_FONT_METRICS[font.toUpperCase()]
+    return metrics ? { widthDots: metrics.width, heightDots: metrics.height } : null
+  }
   return null
 }
 

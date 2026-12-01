@@ -60,6 +60,43 @@ export function monoToGfa(m: MonoBitmap): GfaData {
   return { totalBytes: m.bytes.length, bytesPerRow: m.bytesPerRow, hex }
 }
 
+/**
+ * 整页位图旋转 180°：用于 TSPL 克隆机（`DIRECTION 1` 空走纸）的软件方向补偿。
+ * 保持宽度/高度不变，按像素重排并重新按 8 位对齐。
+ */
+export function rotateMonoBitmap180(m: MonoBitmap): MonoBitmap {
+  const bytesPerRow = Math.ceil(m.width / 8)
+  const bytes = new Uint8Array(bytesPerRow * m.height)
+  for (let y = 0; y < m.height; y++) {
+    for (let x = 0; x < m.width; x++) {
+      const black = (m.bytes[y * m.bytesPerRow + (x >> 3)] >> (7 - (x & 7))) & 1
+      if (!black) continue
+      const nx = m.width - 1 - x
+      const ny = m.height - 1 - y
+      bytes[ny * bytesPerRow + (nx >> 3)] |= 0x80 >> (nx & 7)
+    }
+  }
+  return { ...m, bytesPerRow, bytes }
+}
+
+/** 整页位图平移（像素/点），空出的区域填白；用于打印原点偏差补偿。 */
+export function shiftMonoBitmap(m: MonoBitmap, dx: number, dy: number): MonoBitmap {
+  if (!dx && !dy) return m
+  const bytesPerRow = Math.ceil(m.width / 8)
+  const bytes = new Uint8Array(bytesPerRow * m.height)
+  for (let y = 0; y < m.height; y++) {
+    const sy = y - dy
+    if (sy < 0 || sy >= m.height) continue
+    for (let x = 0; x < m.width; x++) {
+      const sx = x - dx
+      if (sx < 0 || sx >= m.width) continue
+      const black = (m.bytes[sy * m.bytesPerRow + (sx >> 3)] >> (7 - (sx & 7))) & 1
+      if (black) bytes[y * bytesPerRow + (x >> 3)] |= 0x80 >> (x & 7)
+    }
+  }
+  return { ...m, bytesPerRow, bytes }
+}
+
 /** 生成完整 ZPL ^GFA 指令（含 ^FO 定位与 ^FS 结尾） */
 export function zplGfaCommand(x: number, y: number, m: MonoBitmap): string {
   const g = monoToGfa(m)

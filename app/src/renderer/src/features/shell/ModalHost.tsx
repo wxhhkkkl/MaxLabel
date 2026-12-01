@@ -17,7 +17,8 @@ import {
   builtInPrinterById,
   builtInPrinterValue,
   readInstalledPrinterIds,
-  removeBuiltInPrinter
+  removeBuiltInPrinter,
+  usbPortForCatalogEntry
 } from './installedPrinters'
 import DataPanel from '../../dialogs/DataPanel'
 import ExportModal from '../../dialogs/ExportModal'
@@ -179,9 +180,15 @@ export default function ModalHost(props: ModalHostProps) {
     }
   }, [props.modal])
   const [installedPrinterIds, setInstalledPrinterIds] = useState<string[]>(() => readInstalledPrinterIds())
-  /** 「安装打印机」的返回目标：新建标签 / 标签格式设置 / 打印机设置页。 */
-  const [installReturn, setInstallReturn] = useState<'new' | 'printer' | 'labelFormat'>('new')
+  /** 「安装打印机」的返回目标：新建标签 / 标签格式设置 / 打印机设置页 / 编辑器（文件菜单入口）。 */
+  const [installReturn, setInstallReturn] = useState<'new' | 'printer' | 'labelFormat' | 'editor'>('new')
   const close = () => props.setModal(null)
+  useEffect(() => {
+    if (props.modal !== 'printersMenu') return
+    // 文件菜单入口：打开前刷新已安装列表，关闭后回到编辑器，不弹「新建标签」。
+    setInstalledPrinterIds(readInstalledPrinterIds())
+    setInstallReturn('editor')
+  }, [props.modal])
   const openPrinterInstall = (returnTo: 'new' | 'printer' | 'labelFormat') => {
     // 真机的「安装」对话框内容与当前选中的打印机无关（它是可安装打印机目录），
     // 因此这里只需要把最新的已安装列表读进来。
@@ -192,6 +199,7 @@ export default function ModalHost(props: ModalHostProps) {
   const closePrinterInstall = () => {
     // 从「打印机设置」里的安装入口进来时回到设置页；从「标签格式设置」进来时回到该对话框
     // （回错成「选择标签格式」的话，用户在格式设置里点确定会变成新建标签）。
+    if (installReturn === 'editor') { props.setModal(null); return }
     props.setModal(installReturn === 'printer' ? 'printer' : installReturn === 'labelFormat' ? 'labelFormat' : 'new')
   }
   /** 安装/移除 内置驱动打印机：只动「已安装打印机」这条偏好，装机结果与真机一致。 */
@@ -199,18 +207,23 @@ export default function ModalHost(props: ModalHostProps) {
     setInstalledPrinterIds(installBuiltInPrinter(id))
     const entry = builtInPrinterById(id)
     if (!entry) return
-    // 真机把新装的打印机默认配成「USB 打印机端口 + 端口(O) 里排第一的设备」；
-    // 复刻版在这里把枚举到的 USB 端口一起带上。
+    // 优先按机型匹配已安装的打印队列（如 BTP-L630 → BYUSBC_BTP-L630_1）。
+    // 只有「整机只有一个 USB 端口且没有匹配」时才退回第一项；多端口时留空让用户手选，
+    // 绝不把别的打印机队列（Zenpert/HPRT）当成新机型的目标。
     let usbPort: string | undefined
+    let matchedExisting = false
     try {
       const ports = await window.maxlabel.listPorts()
-      usbPort = (ports.usbPrinterPorts ?? [])[0]
+      const list = ports.usbPrinterPorts ?? []
+      usbPort = usbPortForCatalogEntry(entry, list)
+      matchedExisting = Boolean(usbPort)
+      if (!usbPort && list.length === 1) usbPort = list[0]
     } catch {
       usbPort = undefined
     }
     const installed = configFromCatalogEntry(entry, undefined, usbPort)
     props.onPrinterInstall(installed)
-    if (usbPort) {
+    if (usbPort && !matchedExisting) {
       void window.maxlabel.ensurePrinterQueue(usbPort, entry.name)
         .then((result) => {
           if (!result.ok) {
@@ -289,7 +302,7 @@ export default function ModalHost(props: ModalHostProps) {
       {props.modal === 'license' && <LicenseDialog onClose={close} />}
       {props.modal === 'tpllib' && <TemplateLibDialog onClose={() => { close(); props.onRefreshLibrary() }} onOpen={props.onOpenLib} docName={props.activeDoc?.name} docJson={props.activeDoc ? JSON.stringify(props.activeDoc) : undefined} onOpenJson={props.onOpenJson} onSaveCurrent={props.onSaveCurrent} onMsg={props.onMsg} />}
       {props.modal === 'options' && <OptionsDialog options={props.options} onSave={props.onOptionsSave} onClose={close} onHelp={() => props.onHelp('start')} />}
-      {props.modal === 'props' && props.activeDoc && props.selectedObj && <ObjectPropsDialog obj={props.selectedObj} datasets={props.activeDoc.datasets ?? {}} connections={props.activeDoc.connections ?? {}} allowMultipleDatabaseConnections={props.options.useMultipleDatabaseConnections} onPatch={props.onUpdateObject} onCommit={props.onObjectCommit} onClose={close} initialTab={props.propsTab} colorIndexTable={props.activeDoc.colorIndexTable} onPatchDoc={props.onPatchDoc} labelWidthMm={props.activeDoc.widthMm} labelHeightMm={props.activeDoc.heightMm} printerSupportsColor={printerSupportsVariableColor(props.printer)} printerDriver={props.printer.driver} printerPortType={props.printer.port.type} docSharedNames={sharedNamesOf(props.activeDoc)} layers={props.activeDoc.layers ?? []} docKeyboardLabels={collectKeyboardLabels(props.activeDoc)} onHelp={() => props.onHelp('object')} />}
+      {props.modal === 'props' && props.activeDoc && props.selectedObj && <ObjectPropsDialog obj={props.selectedObj} datasets={props.activeDoc.datasets ?? {}} connections={props.activeDoc.connections ?? {}} allowMultipleDatabaseConnections={props.options.useMultipleDatabaseConnections} onPatch={props.onUpdateObject} onCommit={props.onObjectCommit} onClose={close} initialTab={props.propsTab} colorIndexTable={props.activeDoc.colorIndexTable} onPatchDoc={props.onPatchDoc} labelWidthMm={props.activeDoc.widthMm} labelHeightMm={props.activeDoc.heightMm} printerSupportsColor={printerSupportsVariableColor(props.printer)} printerDriver={props.printer.driver} printerDpi={props.printer.dpi} printerPortType={props.printer.port.type} docSharedNames={sharedNamesOf(props.activeDoc)} layers={props.activeDoc.layers ?? []} docKeyboardLabels={collectKeyboardLabels(props.activeDoc)} onHelp={() => props.onHelp('object')} />}
       {props.modal === 'changedata' && props.selectedObj && <ChangeDataDialog obj={props.selectedObj} onPatch={props.onUpdateObject} onClose={close} />}
       {props.modal === 'feedback' && <FeedbackDialog onClose={close} />}
       {props.modal === 'importwarn' && <ImportWarningDialog warnings={props.importWarnings} onClose={close} />}
@@ -301,7 +314,7 @@ export default function ModalHost(props: ModalHostProps) {
       {props.modal === 'keyorder' && props.activeDoc && <KeyInputOrderDialog doc={props.activeDoc} onSave={props.onKeyOrderSave} onClose={close} />}
       {props.modal === 'locate' && <LocateRecordDialog total={props.dbRecordCount} dsCols={props.dbCols} dsRows={props.dbRows} currentIndex={props.dbCurrentIndex} onLocate={props.onLocate} onClose={close} />}
       {props.modal === 'weigh' && <WeighDialog onClose={close} />}
-      {props.modal === 'printers' && <PrintersInstallDialog installedIds={installedPrinterIds} onInstall={installCatalogPrinter} onRemove={removeCatalogPrinter} onHelp={() => props.onHelp('installprinter')} onClose={closePrinterInstall} />}
+      {(props.modal === 'printers' || props.modal === 'printersMenu') && <PrintersInstallDialog installedIds={installedPrinterIds} onInstall={installCatalogPrinter} onRemove={removeCatalogPrinter} onHelp={() => props.onHelp('installprinter')} onClose={closePrinterInstall} />}
       {props.modal === 'about' && <AboutDialog onClose={close} />}
       {props.modal === 'help' && <HelpDialog onClose={close} />}
     </>

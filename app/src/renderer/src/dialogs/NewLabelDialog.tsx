@@ -23,7 +23,8 @@ import {
   builtInPrinterById,
   builtInPrinterValue,
   parseBuiltInPrinterValue,
-  pickInitialPrinterValue
+  pickInitialPrinterValue,
+  usbPortForCatalogEntry
 } from '../features/shell/installedPrinters'
 import { localizePropertyLabel } from '../../../shared/i18n/property.en-US'
 import { useI18n } from '../features/i18n/useI18n'
@@ -682,16 +683,19 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
   }
 
   /** USB 端口枚举比打开对话框慢时，确认前补一次，避免把「USB + 空端口」写进偏好。 */
-  const resolveUsbPort = async (): Promise<string | undefined> => {
-    if (usbPorts[0]) return usbPorts[0]
-    try {
-      const result = await window.maxlabel.listPorts()
-      const ports = result.usbPrinterPorts ?? []
-      if (ports.length) setUsbPorts(ports)
-      return ports[0]
-    } catch {
-      return undefined
+  const resolveUsbPort = async (entry?: { model: string; name: string; brand: string }): Promise<string | undefined> => {
+    let ports = usbPorts
+    if (!ports.length) {
+      try {
+        const result = await window.maxlabel.listPorts()
+        ports = result.usbPrinterPorts ?? []
+        if (ports.length) setUsbPorts(ports)
+      } catch {
+        return undefined
+      }
     }
+    // 内置打印机按型号匹配真实队列（BYUSBC_* 等），匹配不到就留空让用户手选。
+    return entry ? usbPortForCatalogEntry(entry, ports) : ports[0]
   }
 
   const confirm = async () => {
@@ -746,7 +750,7 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
         // 同一台软件打印机已经配置过（速度/浓度/端口等）时保留那些设置，只更新随打印机走的字段。
         const saved = readDefaultPrinter()
         const base = parseBuiltInPrinterValue(saved.printerName ?? '') === catalogId ? saved : undefined
-        writeDefaultPrinter(configFromCatalogEntry(entry, base, await resolveUsbPort()))
+        writeDefaultPrinter(configFromCatalogEntry(entry, base, await resolveUsbPort(entry)))
       }
       const printerNameArg = entry ? entry.name : (printer && printer !== CONFIGURED_PRINTER_VALUE ? printer : undefined)
       // 系统打印队列：同样写回共享的打印机偏好，让右侧打印面板和下次新建标签都跟着走。

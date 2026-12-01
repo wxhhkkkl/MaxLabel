@@ -106,7 +106,12 @@ export default function PrintDock(props: Props) {
     }
   }
   const changePrinter = (value: string): void => {
-    const next = applyPrinterSelection(activePrinter ?? defaultPrinterConfig(), value, builtInPrinters)
+    // 直连机型按型号匹配真实队列端口（如 BTP-L630 → BYUSBC_BTP-L630_1），
+    // 匹配不到才留空，避免沿用 USB001 把作业发到别的打印机。
+    const usbPorts = installedPrinters
+      .filter((printer) => printer.port && printer.hasQueue !== false)
+      .map((printer) => `${printer.port} (${printer.name})`)
+    const next = applyPrinterSelection(activePrinter ?? defaultPrinterConfig(), value, builtInPrinters, usbPorts)
     props.onPrinterChange?.(next)
   }
   useEffect(() => { void loadPrinters() /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [])

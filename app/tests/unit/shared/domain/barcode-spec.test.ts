@@ -16,6 +16,8 @@ import {
   validateBarcodeContent
 } from '@shared/domain/barcodeCharset'
 import { resolveBarcode, toBwipOptions } from '@/editor/barcode'
+import { barcodeHumanTextBlockMm } from '@shared/domain/objects'
+import { normalizeDocument } from '@shared/domain/document'
 import { createLabelObject } from '@/features/editor/objectFactory'
 import { BARCODE_TYPES, DM_VERSION_OPTIONS, dmVersionToSize } from '@/editor/barcodeTypes'
 import {
@@ -310,10 +312,36 @@ check('B-134b 新建条码的码高默认为真机 10.00 毫米、X 尺寸默认
   const barcode = createLabelObject('barcode', 4, 4)
   if (!barcode) throw new Error('barcode was not created')
   assert.strictEqual(barcode.type, 'barcode')
-  assert.strictEqual((barcode as { h: number }).h, 10, '真机 `码  高(&H):` 默认 10.00（probe-45-barcode-props-p3.txt）')
-  const options = (barcode as { barcodeOptions?: { xSizeMil?: number; xSizeMm?: number } }).barcodeOptions
+  const options = (barcode as { barcodeOptions?: { xSizeMil?: number; xSizeMm?: number; humanPosition?: string; humanAlign?: string; humanOffsetMm?: number } }).barcodeOptions
+  // 真机「码高 10.00」是柱体高度；对象框还要给 8pt 人读文字让出文字块。
+  const textBlock = barcodeHumanTextBlockMm({ fontSize: (8 * 25.4) / 72 }, { humanOffsetMm: 0 })
+  assert.ok(Math.abs((barcode as { h: number }).h - textBlock - 10) < 1e-9, '柱体高度 = 码高 10.00mm')
+  // 真机条码对象「水平」默认左齐（probe-45-barcode-props-p3.txt）。
+  assert.strictEqual((barcode as { barcodeAlign?: string }).barcodeAlign, 'left')
   assert.strictEqual(options?.xSizeMil, DEFAULT_X_SIZE_MIL)
   assert.ok(Math.abs((options?.xSizeMm ?? 0) - 0.254) < 1e-9)
+  // 真机「供人识读字符」默认：Arial 六号(8pt)、条码下方、居中、垂直偏移 0.00
+  // （probe-45-barcode-props-p3/p4）。之前复刻版在这里多给了 1mm 偏移。
+  assert.strictEqual((barcode as { fontFamily?: string }).fontFamily, 'Arial')
+  assert.ok(Math.abs(((barcode as { fontSize?: number }).fontSize ?? 0) - (8 * 25.4) / 72) < 1e-9)
+  assert.strictEqual(options?.humanPosition, 'below')
+  assert.strictEqual(options?.humanAlign, 'center')
+  assert.strictEqual(options?.humanOffsetMm, 0)
+})
+
+check('B-134c 一维码连续拉伸标记随文档保存/读取', () => {
+  const doc = normalizeDocument({
+    version: 3,
+    name: 'stretch',
+    widthMm: 40,
+    heightMm: 30,
+    objects: [{
+      id: 'b', type: 'barcode', x: 2, y: 2, w: 20, h: 10, rotation: 0,
+      symbology: 'code128', showText: false, barcodeStretch: true,
+      source: { kind: 'constant', value: 'ABC123' }
+    }]
+  })
+  assert.strictEqual((doc.objects[0] as { barcodeStretch?: boolean }).barcodeStretch, true)
 })
 
 // —— B-135 QR Code 特殊选项 ——

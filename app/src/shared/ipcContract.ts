@@ -3,13 +3,14 @@ import type { Edition, EntitlementState } from './domain/entitlement'
 import type { IpcErrorFields } from './i18n/types'
 import type { ScaleReadRequest, ScaleReadResult, ScaleTestRequest, ScaleTestResult } from './scale/types'
 import type { NativeTextLayout, NativeTextRequest } from './print/nativeText'
+import type { GdiPrintJob, GdiPrintResult } from './print/gdiPrint'
 
 export type { DongleState, Edition, EntitlementState, FeatureKey, FeatureSet } from './domain/entitlement'
 
 /** Single source of truth for privileged IPC channel names. Keep channel
  * naming out of feature code so preload and main cannot silently drift. */
 export const IPC_CHANNELS = Object.freeze({
-  printLabel: 'print-label', previewOpen: 'preview:open', printCommand: 'print:command', printCommandFile: 'command:send-file', printerQuery: 'printer:query', printerDriverSettings: 'printer:driver-settings', printCancel: 'print:cancel', printStage: 'print:stage', printRecovery: 'print:recovery',
+  printLabel: 'print-label', previewOpen: 'preview:open', printCommand: 'print:command', printCommandFile: 'command:send-file', printGdi: 'print:gdi', printerQuery: 'printer:query', printerDriverSettings: 'printer:driver-settings', printCancel: 'print:cancel', printStage: 'print:stage', printRecovery: 'print:recovery',
   nativeTextRasterize: 'native-text:rasterize',
   exportBarcodes: 'export:barcodes', barcodeCopy: 'barcode:copy', portsList: 'ports:list', printersList: 'printers:list', printersEnsureQueue: 'printers:ensure-queue', fontsList: 'fonts:list',
   cloudRegister: 'cloud:register', cloudLogin: 'cloud:login', cloudLogout: 'cloud:logout', cloudSave: 'cloud:save', cloudList: 'cloud:list', cloudLoad: 'cloud:load', cloudDelete: 'cloud:delete', cloudOpen: 'cloud:open', cloudDatabases: 'cloud:databases', cloudDatabaseTables: 'cloud:database-tables', cloudDatabaseRows: 'cloud:database-rows',
@@ -433,6 +434,8 @@ export interface MaxLabelAPI {
   nativeTextRasterize(payload: NativeTextRequest): Promise<NativeTextRasterResult>
   previewOpen(payload: { dataUrl?: string; pages?: string[]; widthMm: number; heightMm: number; truncated?: boolean; language?: 'zh-CN' | 'en-US' }): Promise<{ ok: boolean; message?: string; printRequested?: boolean }>
   printCommand(payload: CommandPayload, jobId?: string, receipt?: PrintBatchReceipt): Promise<PrintTransportResult>
+  /** Windows 原生 GDI 打印：直接画到打印机 DC，不经过 Chromium 图片页。 */
+  printGdiNative(payload: GdiPrintJob): Promise<GdiPrintResult>
   stagePrintCommand(jobId: string, batch?: { index: number; final: boolean; payload: CommandPayload }): Promise<void>
   printRecovery(action?: string[] | { jobId: string; discard: boolean }): Promise<PrintRecoveryResult>
   /** 打印机「工具」页：把磁盘上的文件（指令/固件）原样发给打印机。 */

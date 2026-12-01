@@ -75,6 +75,35 @@ describe('打印机下拉选择落地', () => {
     expect(next.port.type).toBe('tcp')
   })
 
+  it('选直连机型时按型号自动匹配真实 USB 队列端口', () => {
+    const btp: PrinterCatalogEntry = {
+      id: 'ml-snbc-btp-l630-203',
+      name: 'SNBC BTP-L630 (203 dpi)',
+      brand: 'SNBC',
+      brandLabel: '新北洋 (SNBC)',
+      model: 'BTP-L630',
+      commandSet: 'N',
+      dpi: 203
+    }
+    const next = applyPrinterSelection(
+      printer('usb', '旧打印机'),
+      builtInPrinterValue(btp.id),
+      [btp],
+      ['USB001 (Zenpert 4T530)', 'BYUSBC_BTP-L630_1 (BTP-L630(U)1)']
+    )
+    expect(next.port).toMatchObject({ type: 'usb', usbPort: 'BYUSBC_BTP-L630_1 (BTP-L630(U)1)' })
+  })
+
+  it('同一台内置打印机但 USB 端口属于别的队列时清空端口，不沿用', () => {
+    const current = {
+      ...printer('usb', builtIn.name),
+      port: { type: 'usb' as const, encoding: 'utf8' as const, usbPort: 'USB001 (Zenpert 4T530)' }
+    }
+    const next = applyPrinterSelection(current, builtInPrinterValue(builtIn.id), [builtIn])
+    expect(next.port.type).toBe('usb')
+    expect(next.port.usbPort).toBeUndefined()
+  })
+
   it('选当前直连项时保持配置不变', () => {
     const current = printer('com', '串口打印机')
     const next = applyPrinterSelection(current, CURRENT_DIRECT_PRINTER_VALUE, [builtIn])

@@ -8,6 +8,7 @@ const api: MaxLabelAPI = {
   previewOpen: (payload: { dataUrl?: string; pages?: string[]; widthMm: number; heightMm: number; truncated?: boolean; language?: 'zh-CN' | 'en-US' }) =>
     ipcRenderer.invoke(IPC_CHANNELS.previewOpen, payload),
   printCommand: (payload, jobId, receipt) => ipcRenderer.invoke(IPC_CHANNELS.printCommand, payload, jobId, receipt),
+  printGdiNative: (payload) => ipcRenderer.invoke(IPC_CHANNELS.printGdi, payload),
   stagePrintCommand: (jobId, batch) => ipcRenderer.invoke(IPC_CHANNELS.printStage, jobId, batch),
   printRecovery: (reviewedIds) => ipcRenderer.invoke(IPC_CHANNELS.printRecovery, reviewedIds),
   queryPrinter: (payload: PrinterQueryPayload) => ipcRenderer.invoke(IPC_CHANNELS.printerQuery, payload),

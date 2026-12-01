@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultNewLabelPort, defaultPrinterConfig, formatUsbPrinterPort } from '@shared/domain/printer'
+import { defaultNewLabelPort, defaultPrinterConfig, formatUsbPrinterPort, isRawPrinterPortName } from '@shared/domain/printer'
 
 const savedPort = (patch: Record<string, unknown> = {}) => ({ ...defaultPrinterConfig().port, ...patch })
 
@@ -33,5 +33,22 @@ describe('新建标签的默认端口', () => {
   it('直连模式没有 USB 队列时退回指令文件', () => {
     const port = defaultNewLabelPort('command', savedPort({ type: 'driver' }), { systemPrinterName: 'HP LaserJet', queuePort: 'WSD-1' })
     expect(port.type).toBe('file')
+  })
+
+  it('厂商自注册 USB 端口（BYUSBC_*）也默认走 USB RAW', () => {
+    const port = defaultNewLabelPort('command', savedPort({ type: 'driver' }), {
+      systemPrinterName: 'BTP-L630(U)1',
+      queuePort: 'BYUSBC_BTP-L630_1'
+    })
+    expect(port).toMatchObject({ type: 'usb', usbPort: 'BYUSBC_BTP-L630_1 (BTP-L630(U)1)' })
+  })
+
+  it('只接受可 RAW 直连的队列端口名', () => {
+    expect(isRawPrinterPortName('USB003')).toBe(true)
+    expect(isRawPrinterPortName('BYUSBC_BTP-L630_1')).toBe(true)
+    expect(isRawPrinterPortName('PORTPROMPT:')).toBe(false)
+    expect(isRawPrinterPortName('COM3:')).toBe(false)
+    expect(isRawPrinterPortName('WSD-ab37c7ee')).toBe(false)
+    expect(isRawPrinterPortName('')).toBe(false)
   })
 })

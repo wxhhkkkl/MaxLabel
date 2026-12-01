@@ -34,6 +34,18 @@ export function nativeTextPrintEnabled(): boolean {
   return nativeTextPrintRequested() && nativeTextAvailable()
 }
 
+/** 新的「原生GDI打印」开关：仅驱动端口走主进程 GDI 打印，不影响旧的 GDI 小字增强。 */
+export function nativeGdiPrintEnabled(): boolean {
+  if (typeof window === 'undefined' || typeof window.maxlabel?.printGdiNative !== 'function') return false
+  try {
+    const raw = window.localStorage.getItem(OPTIONS_STORAGE_KEY)
+    if (!raw) return false
+    return (JSON.parse(raw) as { nativeGdiPrint?: unknown }).nativeGdiPrint === true
+  } catch {
+    return false
+  }
+}
+
 /** 与 fabricObjects 的 lineHeight 口径一致。 */
 export function nativeTextLineHeightFactor(obj: TextObj): number {
   if (obj.lineSpacingMm !== undefined) {

@@ -3,7 +3,8 @@ import type { PrinterCatalogEntry } from '../../../../shared/domain/printerCatal
 import {
   builtInPrinterValue,
   configFromCatalogEntry,
-  parseBuiltInPrinterValue
+  parseBuiltInPrinterValue,
+  usbPortForCatalogEntry
 } from '../shell/installedPrinters'
 
 /** 当前模板的打印机是自定义直连端口（不是下拉里的内置打印机）时使用的占位值。 */
@@ -39,7 +40,8 @@ export function printerSelectionValue(
 export function applyPrinterSelection(
   current: PrinterConfig | undefined,
   value: string,
-  builtInPrinters: readonly PrinterCatalogEntry[]
+  builtInPrinters: readonly PrinterCatalogEntry[],
+  usbPorts: readonly string[] = []
 ): PrinterConfig {
   const base = current ?? defaultPrinterConfig()
   if (value === CURRENT_DIRECT_PRINTER_VALUE) return base
@@ -49,8 +51,13 @@ export function applyPrinterSelection(
     const entry = builtInPrinters.find((item) => item.id === builtInId)
     if (!entry) return base
     // 同一台内置打印机已经配置过 TCP/COM 等端口时，不要切回默认 USB。
-    if (base.printerName === entry.name && base.port.type !== 'driver') return base
-    return configFromCatalogEntry(entry, base)
+    // USB 端口只有在确实属于该机型时才保留；否则沿用上一台的 USB001 会把作业发错队列。
+    if (base.printerName === entry.name && base.port.type !== 'driver' && base.port.type !== 'usb') return base
+    if (base.printerName === entry.name && base.port.type === 'usb' && base.port.usbPort &&
+      usbPortForCatalogEntry(entry, [base.port.usbPort]) === base.port.usbPort) return base
+    // 从当前安装队列里按机型找端口（BYUSBC_* 等厂商端口也能匹配）；找不到就留空。
+    const matchedPort = usbPortForCatalogEntry(entry, usbPorts)
+    return configFromCatalogEntry(entry, base, matchedPort)
   }
 
   return {

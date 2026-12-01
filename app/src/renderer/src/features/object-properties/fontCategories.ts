@@ -23,6 +23,12 @@ const SATO_PRINTER_FONTS = ['U', 'S', 'M', 'WB', 'WL', 'XB', 'XL', 'XM', 'XS', '
 
 /** PGL 内建字库：LabelShop 只提供 Printronix OCR-A/OCR-B（ALPHA 命令 C10A/C10B）。 */
 const PGL_PRINTER_FONTS = ['OA', 'OB']
+/** BPLA 内建字库：点阵 0–8；字体 9 的 Courier 000–007 与 ASD P06–P18。 */
+const BPLA_PRINTER_FONTS = [
+  '0', '1', '2', '3', '4', '5', '6', '7', '8',
+  '000', '001', '002', '003', '004', '005', '006', '007',
+  'P06', 'P08', 'P10', 'P12', 'P14', 'P18'
+]
 
 /** 当前驱动可选的打印机内建字库标识；ESC-POS 没有内建字库，返回空数组。 */
 export function printerFontOptions(driver: CommandSet | undefined): string[] {
@@ -33,6 +39,7 @@ export function printerFontOptions(driver: CommandSet | undefined): string[] {
   if (driver === 'tpcl') return [...TPCL_PRINTER_FONTS]
   if (driver === 'sato') return [...SATO_PRINTER_FONTS]
   if (driver === 'pgl') return [...PGL_PRINTER_FONTS]
+  if (driver === 'bpla') return [...BPLA_PRINTER_FONTS]
   return []
 }
 

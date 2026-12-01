@@ -1,13 +1,14 @@
-export type CommandSet = 'tspl' | 'zpl' | 'cpcl' | 'escpos' | 'epl' | 'tpcl' | 'pgl' | 'sato'
+export type CommandSet = 'tspl' | 'zpl' | 'cpcl' | 'escpos' | 'epl' | 'tpcl' | 'pgl' | 'sato' | 'bpla'
 
 /** 原版 LabelShop 支持的语言族；同族机型复用对应引擎。 */
-export type PrinterLanguageFamily = 'tspl' | 'zpl' | 'cpcl' | 'escpos' | 'epl' | 'tpcl' | 'pgl' | 'sato' | 'other'
+export type PrinterLanguageFamily = 'tspl' | 'zpl' | 'cpcl' | 'escpos' | 'epl' | 'tpcl' | 'pgl' | 'sato' | 'bpla' | 'other'
 
 /**
  * 从机型名/型号段识别原版指令语言族。
  * 同族兼容关系（用于复用现有适配器）：
  *   ZPL 系：ZPL、GPLZ（佳博）、BPLZ（新北洋）、APLZ（雷丹）、SPLZ（实达）、JPL（济强）、EZPL（科诚）
- *   TSPL 系：TSPL、GPL、PPLA（立象）、BPLA（新北洋）、APL（雷丹）、MTPL（美松）、CLP（映美）、AMD
+ *   TSPL 系：TSPL、GPL、PPLA（立象）、APL（雷丹）、MTPL（美松）、CLP（映美）、AMD
+ *   BPLA：新北洋 BPLA（独立指令语言，不是 TSPL；记录/坐标/条码代号均不同）
  *   EPL 系：EPL、PPLB（立象）、BPLE（新北洋）、PPLE（博思得）
  *   ESC/POS：ESCPOS、POS-58/80
  *   TPCL：TPCL（东芝泰格）
@@ -23,7 +24,11 @@ export function printerLanguageFamily(text: string): PrinterLanguageFamily {
   if (/\bTPCL\b/.test(token)) return 'tpcl'
   if (/\bPGL\b/.test(token)) return 'pgl'
   if (/\b(SATO|CLNX|SBPL)\b/.test(token)) return 'sato'
-  if (/\b(TSPL|GPL|PPLA|BPLA|APL|MTPL|CLP|AMD|RFID|FINGERPRINT)\b/.test(token)) return 'tspl'
+  // 新北洋 BPLA 是独立指令语言；不能再按 TSPL 输出（记录格式/坐标/条码代号都不同）。
+  if (/\bBPLA\b/.test(token)) return 'bpla'
+  // 新北洋 BTP-L630 是 TSPL/CPCL 机型（官方资料与经销商规格均列 TSPL/CPCL，不支持 BPLA）。
+  if (/\bBTP-?L630\b/.test(token)) return 'tspl'
+  if (/\b(TSPL|GPL|PPLA|APL|MTPL|CLP|AMD|RFID|FINGERPRINT)\b/.test(token)) return 'tspl'
   // 只写品牌、不带指令集型号的打印机名（现场模板常见）：Zenpert/TSC 都是 TSPL 系。
   if (/\b(ZENPERT|TSC)\b/.test(token)) return 'tspl'
   return 'other'
@@ -105,6 +110,21 @@ export function usbPortName(label: string | undefined): string {
   return matched ? matched[1].toUpperCase() : ''
 }
 
+/**
+ * Windows 上可用于 RAW 直连的打印队列端口名。
+ *
+ * 除 USB001 外，部分厂商驱动会注册自己的 USB 端口（例如新北洋 BTP-L630 的
+ * `BYUSBC_BTP-L630_1`）。这类端口同样能按 PortName 找到打印队列并 RAW 写入；
+ * 带冒号的保留端口（COM1: / LPT1: / FILE: / PORTPROMPT:）与 WSD 网络端口排除。
+ */
+export function isRawPrinterPortName(value: string | undefined): boolean {
+  const name = (value ?? '').trim()
+  if (!name || /^WSD-/i.test(name)) return false
+  // 串口/并口端口不是 USB RAW 队列端口；带冒号或不带冒号都排除。
+  if (/^(?:COM|LPT)\d+$/i.test(name)) return false
+  return /^[A-Za-z0-9_.-]+$/.test(name)
+}
+
 export interface PortConfig {
   type: PortType
   /** Parallel printer device, e.g. LPT1. */
@@ -147,7 +167,8 @@ export function defaultNewLabelPort(
   if (!systemName) return savedPort
   if (mode === 'driver') return { ...savedPort, type: 'driver' }
   const queuePort = source.queuePort?.trim() ?? ''
-  const usbPort = /^USB[0-9]+$/i.test(queuePort) ? formatUsbPrinterPort(queuePort, systemName) : ''
+  // 厂商自注册的 USB 端口（BYUSBC_*）与 USB001 一样可用于 RAW 直连。
+  const usbPort = /^(?:USB[0-9]+|BYUSB[A-Za-z0-9_.-]*)$/i.test(queuePort) ? formatUsbPrinterPort(queuePort, systemName) : ''
   if (usbPort && (savedPort.type === 'driver' || savedPort.type === 'file' || savedPort.type === 'usb')) {
     return { ...savedPort, type: 'usb', usbPort }
   }
@@ -203,6 +224,14 @@ export interface PrinterConfig {
   /** Gap or black mark size and extra feed distance used by TSPL. */
   mediaSensorSizeMm?: number
   mediaSensorOffsetMm?: number
+  /**
+   * TSPL 软件 180° 旋转：部分克隆机（如 BTP-L630）`DIRECTION 1` 会空走纸，
+   * 只能用 `DIRECTION 0` + 整页位图旋转 180° 补偿。
+   */
+  rotate180?: boolean
+  /** TSPL 整页水平/垂直微调（毫米），通过 SHIFT 指令发送；用于补偿纸路/打印头原点偏差。 */
+  shiftXMm?: number
+  shiftYMm?: number
   topOffsetMm: number
   mediaHandle: 'tear' | 'peel' | 'cut' | 'none'
   backfeedMm: number

@@ -155,6 +155,86 @@ test('双击无法绘制的图片（缺图/云图未下载）打开对象属性�
   }
 })
 
+test('双击二维码打开条码属性，而不是标签格式设置', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    await createLabel(w)
+    await w.locator('[data-tool="barcode"]').click()
+    const canvas = w.locator('canvas.upper-canvas').first()
+    const canvasBox = await canvas.boundingBox()
+    if (!canvasBox) throw new Error('canvas has no bounding box')
+    await w.mouse.click(canvasBox.x + 300, canvasBox.y + 240)
+    await expect(w.locator('[data-active-fabric-transform]')).toBeVisible({ timeout: 10_000 })
+    await w.keyboard.press('Alt+Enter')
+    await expect(w.locator('[data-testid="object-props-dialog"]')).toBeVisible({ timeout: 10_000 })
+    await w.locator('[data-testid="object-props-tab-barcode"]').click()
+    await w.locator('[data-testid="barcode-symbology"]').selectOption('qrcode')
+    await w.locator('[data-testid="object-props-ok"]').click()
+    await w.waitForTimeout(500)
+
+    const raw = await w.locator('[data-active-fabric-transform]').first().getAttribute('data-active-fabric-transform')
+    const t = JSON.parse(raw ?? '{}') as { left: number; top: number; width: number; height: number; scaleX?: number; scaleY?: number; zoom?: number; originX?: string; originY?: string }
+    const zoom = t.zoom ?? 1
+    const widthPx = t.width * (t.scaleX ?? 1)
+    const heightPx = t.height * (t.scaleY ?? 1)
+    const offX = t.originX === 'center' ? 0 : t.originX === 'right' ? -widthPx / 2 : widthPx / 2
+    const offY = t.originY === 'center' || t.originY === 'middle' ? 0 : t.originY === 'bottom' ? -heightPx / 2 : heightPx / 2
+    await w.mouse.dblclick(canvasBox.x + (t.left + offX) * zoom, canvasBox.y + (t.top + offY) * zoom)
+
+    await expect(w.locator('[data-testid="object-props-dialog"]')).toBeVisible({ timeout: 10_000 })
+    await expect(w.locator('[data-testid="new-label-dialog"]')).toHaveCount(0)
+  } finally {
+    await launched.close()
+  }
+})
+
+test('二维码码区超出对象框时，双击可见码区仍打开条码属性', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'maxlabel-qr-dblclick-'))
+  const path = join(dir, 'qr-overflow.msdx')
+  await writeFile(path, JSON.stringify({
+    format: 'maxlabel-msdx',
+    version: 3,
+    app: 'MaxLabel',
+    doc: {
+      version: 3,
+      name: '二维码溢出',
+      widthMm: 40,
+      heightMm: 30,
+      objects: [
+        { id: 'anchor', type: 'rect', x: 1, y: 1, w: 2, h: 2, rotation: 0, fill: '#ffffff', stroke: '#000000', strokeWidth: 0.3 },
+        {
+          id: 'qr-overflow', type: 'barcode', x: 10, y: 10, w: 5.33, h: 5.33, rotation: 0,
+          symbology: 'qrcode', showText: false, color: '#000000', fontFamily: 'Arial', fontSize: 2.822,
+          source: { kind: 'constant', value: '1234567890' },
+          barcodeOptions: { xSizeMil: 19.69, xSizeMm: 0.5, humanPosition: 'below', humanAlign: 'center' }
+        }
+      ]
+    }
+  }, null, 2), 'utf8')
+
+  const launched = await launchApp({ MAXLABEL_OPEN_PATH: path })
+  const w = launched.window
+  try {
+    await w.getByText('文件(F)', { exact: true }).first().click()
+    await w.locator('[data-menu-item="打开(Q)..."]').click()
+    await expect(w.locator('[data-object-id="qr-overflow"]')).toBeVisible({ timeout: 10_000 })
+    await w.locator('[data-object-id="anchor"]').click()
+    const before = await snapshot(w)
+    const canvas = w.locator('canvas.upper-canvas').first()
+    const box = await canvas.boundingBox()
+    if (!box) throw new Error('canvas has no bounding box')
+    // 21 模组 × 0.5mm ≈ 10.5mm，居中后码区约 7.47–17.86mm；x=16mm 在可见码区里，
+    // 但已超出 10–15.33mm 的对象框。
+    await w.mouse.dblclick(box.x + 16 * 10 * before.zoom, box.y + 12.6 * 10 * before.zoom)
+
+    await expect(w.locator('[data-testid="object-props-dialog"]')).toBeVisible({ timeout: 10_000 })
+    await expect(w.locator('[data-testid="new-label-dialog"]')).toHaveCount(0)
+  } finally {
+    await launched.close()
+  }
+})
+
 test('双击画布空白处打开标签格式设置（默认开启，系统设置可关闭）', async () => {
   const launched = await launchApp()
   const w = launched.window

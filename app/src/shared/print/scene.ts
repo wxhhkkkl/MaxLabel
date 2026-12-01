@@ -468,6 +468,27 @@ export function attachSceneHumanTextBitmaps(
   }) as ResolvedPrintPrimitive[], scene.pageBitmap, scene.labelShape, scene.labelCells, scene.colorIndexTable, scene.paperGeometry, scene.warnings)
 }
 
+/** 对象框中心落在哪个标签单元；单标签时就是整张标签。 */
+export function labelCellContaining(
+  scene: ResolvedPrintScene,
+  object: { x: number; y: number; w: number; h: number }
+): { x: number; y: number; widthMm: number; heightMm: number } {
+  const cells = scene.labelCells?.length
+    ? scene.labelCells
+    : [{ x: 0, y: 0, widthMm: scene.widthMm, heightMm: scene.heightMm }]
+  const centerX = object.x + object.w / 2
+  const centerY = object.y + object.h / 2
+  return cells.find((cell) =>
+    centerX >= cell.x - 0.01 && centerX <= cell.x + cell.widthMm + 0.01 &&
+    centerY >= cell.y - 0.01 && centerY <= cell.y + cell.heightMm + 0.01
+  ) ?? cells[0]
+}
+
+/** 二维码按 X 尺寸超出标签/单元可打印范围的统一提示（不悄悄缩小）。 */
+export function qrOutsideLabelWarning(overflowMm: number, multiCell: boolean): string {
+  return `二维码超出${multiCell ? '标签单元' : '标签'}可打印范围 ${overflowMm.toFixed(2)} mm，打印时会被裁切；请调小 X 尺寸或移动对象`
+}
+
 export function attachScenePageBitmap(scene: ResolvedPrintScene, pageBitmap: MonoBitmap): ResolvedPrintScene {
   return immutableScene(scene.widthMm, scene.heightMm, scene.labelIndex, scene.copy, [...scene.primitives], pageBitmap, scene.labelShape, scene.labelCells, scene.colorIndexTable, scene.paperGeometry, scene.warnings)
 }

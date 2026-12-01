@@ -215,9 +215,10 @@ function editorMenus(deps: AppMenuDeps): MenuSection[] {
       { divider: true, label: '' },
       { label: '打印(P)...', shortcut: 'Ctrl+P', action: () => deps.handlePrint(false), disabled: deps.isStart || deps.busy },
       { label: '打印预览(V)', action: () => void deps.handlePreview(), disabled: deps.isStart || deps.busy },
-      { label: '导出打印机指令文件(E)', action: () => void deps.handleExportCommand(), disabled: true },
+      { label: '导出打印机指令文件(E)', action: () => void deps.handleExportCommand(), disabled: deps.isStart || deps.busy },
       { divider: true, label: '' },
       edit({ label: '标签格式设置(L)...', action: () => deps.setModal(LABEL_FORMAT_SETTINGS_MODAL), disabled: deps.isStart }),
+      { label: '安装直连打印机(I)...', action: () => deps.setModal('printersMenu') },
       { divider: true, label: '' },
       ...(deps.recents.length
         ? [{ label: '最近的文件', children: deps.recents.map((item) => ({ label: item.name, action: () => void deps.handleOpenRecent(item) })) }]

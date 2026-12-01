@@ -16,6 +16,7 @@ import { assertPathAccess } from './pathAccess'
 import { readBoundedFile } from './validation'
 import { MAX_COMMAND_FILE_BYTES } from '../../shared/print/limits'
 import { buildDriverPrintHtml } from '../printing/driverPrintHtml'
+import { printGdiJob } from '../printing/gdiPrint'
 import { runDriverPrint, type DriverPrintAttempt } from '../printing/driverPrintFlow'
 import { printReceipts, processExists, validateBatchReceipt } from '../printing/printReceipts'
 import type { PrintTransportResult } from '../../shared/ipcContract'
@@ -472,6 +473,9 @@ export function registerPrintIpc(getWindow: () => BrowserWindow | null): void {
       if (controller.signal.aborted) return canceledResult()
       return { ok: false, status: 'failed', message: String((error as { message?: string }).message ?? error) }
     } finally { if (activePrintJobs.get(jobId) === active) activePrintJobs.delete(jobId) }
+  })
+  ipcMain.handle(IPC_CHANNELS.printGdi, async (_event, rawPayload: unknown) => {
+    return printGdiJob(rawPayload as import('../../shared/print/gdiPrint').GdiPrintJob)
   })
   ipcMain.handle('printer:query', async (_event, rawPayload: unknown) => {
     let payload: ReturnType<typeof validateCommandPayload>

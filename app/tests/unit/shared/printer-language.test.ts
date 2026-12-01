@@ -7,7 +7,6 @@ describe('printer language families', () => {
       'TSC TSPL-N (203 dpi)',
       'HPRT TSPL-N (203 dpi)',
       'Argox PPLA-N (203 dpi)',
-      'SNBC BPLA-U (203 dpi)',
       'Leden APL-N (203 dpi)',
       'MASUNG MTPL-N (203 dpi)',
       'Jolimark CLP-180-N (203 dpi)',
@@ -15,6 +14,18 @@ describe('printer language families', () => {
     ]) {
       expect(printerLanguageFamily(name), name).toBe('tspl')
     }
+  })
+
+  it('recognises SNBC BPLA as its own command set, not TSPL', () => {
+    for (const name of ['SNBC BPLA-U (203 dpi)', 'SNBC BPLA-L (300 dpi)', 'SNBC BPLA-E (203 dpi)']) {
+      expect(printerLanguageFamily(name), name).toBe('bpla')
+    }
+    expect(commandSetForLanguageFamily('bpla')).toBe('bpla')
+  })
+
+  it('recognises SNBC BTP-L630 as TSPL/CPCL, not BPLA', () => {
+    expect(printerLanguageFamily('SNBC BTP-L630')).toBe('tspl')
+    expect(printerLanguageFamily('BTP-L630')).toBe('tspl')
   })
 
   it('recognises brand-only TSPL names', () => {

@@ -10,6 +10,9 @@ import { buildEPL } from './epl'
 import { buildTPCL } from './tpcl'
 import { buildPGL } from './pgl'
 import { buildSATO } from './sato'
+import { buildBPLA } from './bpla'
+import { bplaImagePayload } from './bplaCommands'
+import { rotateMonoBitmap180, shiftMonoBitmap } from './bitmap'
 import { encodePcx } from './pcx'
 import { buildEscPosParts } from './escpos'
 import { escposProfileFor } from './escposProfiles'
@@ -70,7 +73,7 @@ export interface BuildResult {
  * 二进制段占位标记：对象位图或整页位图。
  * RAW 直接写 1=墨点的位图；PCX 先编码成 1-bit PCX（PGL/SATO 的内联图形格式）。
  */
-const BIN_RE = /@@RAW:(\d+):([\w-]+)(?::(body|tail))?@@|@@PAGE_RAW:(\d+)@@|@@PCX:(\d+):([\w-]+)@@|@@PAGE_PCX:(\d+)@@/g
+const BIN_RE = /@@RAW:(\d+):([\w-]+)(?::(body|tail))?@@|@@PAGE_RAW:(\d+)@@|@@PCX:(\d+):([\w-]+)@@|@@PAGE_PCX:(\d+)@@|@@BPLA_RAW:(\d+):([\w-]+)@@|@@BPLA_PAGE_RAW:(\d+)@@|@@PAGE_RAW180:(\d+)@@/g
 // 可选的第一个捕获组是补零宽度（SATO 要求 5 位长度）。
 const PCX_LEN_RE = /@@PCX_LEN(\d*):(\d+):([\w-]+)@@|@@PAGE_PCX_LEN(\d*):(\d+)@@/g
 
@@ -95,7 +98,7 @@ function invertBytes(bytes: Uint8Array): Uint8Array {
   return inverted
 }
 
-function textToSegments(text: string, imagesByLabel: Array<Record<string, MonoBitmap>>, images: Record<string, MonoBitmap>, pageBitmaps: Array<MonoBitmap | undefined>, invertBitmapBytes = false): CommandSegment[] {
+function textToSegments(text: string, imagesByLabel: Array<Record<string, MonoBitmap>>, images: Record<string, MonoBitmap>, pageBitmaps: Array<MonoBitmap | undefined>, invertBitmapBytes = false, pageShift?: { x: number; y: number }): CommandSegment[] {
   const bitmapOf = (label: string, id: string, page: string): MonoBitmap | undefined =>
     page
       ? pageBitmaps[parseInt(page, 10)]
@@ -128,12 +131,24 @@ function textToSegments(text: string, imagesByLabel: Array<Record<string, MonoBi
   BIN_RE.lastIndex = 0
   while ((m = BIN_RE.exec(expanded))) {
     if (m.index > last) segs.push({ type: 'text', str: expanded.slice(last, m.index) })
-    if (m[5] || m[7]) {
+    if (m[11]) {
+      const mono = bitmapOf('', '', m[11])
+      if (mono) {
+        const rotated = shiftMonoBitmap(rotateMonoBitmap180(mono), pageShift?.x ?? 0, pageShift?.y ?? 0)
+        segs.push({ type: 'bin', data: invertBitmapBytes ? invertBytes(rotated.bytes) : rotated.bytes })
+      }
+    } else if (m[8] || m[10]) {
+      const mono = bitmapOf(m[8] ?? '', m[9] ?? '', m[10])
+      if (mono) segs.push({ type: 'bin', data: bplaImagePayload(mono.width, mono.height, mono.bytes) })
+    } else if (m[5] || m[7]) {
       const mono = bitmapOf(m[5], m[6], m[7])
       if (mono) segs.push({ type: 'bin', data: pcxOf(m[0], mono) })
     } else {
       const mono = bitmapOf(m[1], m[2], m[4])
-      if (mono) segs.push({ type: 'bin', data: invertBitmapBytes ? invertBytes(tsplBitmapPart(mono, m[3])) : mono.bytes })
+      if (mono) {
+        const shifted = m[4] && pageShift ? shiftMonoBitmap(mono, pageShift.x, pageShift.y) : mono
+        segs.push({ type: 'bin', data: invertBitmapBytes ? invertBytes(tsplBitmapPart(shifted, m[3])) : shifted.bytes })
+      }
     }
     last = m.index + m[0].length
   }
@@ -227,6 +242,7 @@ export function buildResolvedCommands(printer: PrinterConfig, job: PrintJobOptio
     else if (printer.driver === 'tpcl') blocks.push(buildTPCL(resolvedScene, printer, warningCollector, String(i)))
     else if (printer.driver === 'pgl') blocks.push(buildPGL(resolvedScene, printer, warningCollector, String(i)))
     else if (printer.driver === 'sato') blocks.push(buildSATO(resolvedScene, printer, warningCollector, String(i)))
+    else if (printer.driver === 'bpla') blocks.push(buildBPLA(resolvedScene, printer, warningCollector, String(i)))
     else blocks.push(buildCPCL(resolvedScene, printer, warningCollector))
   }
   // 打印后处理命令：作业结束后发送（如切纸/回退），放在最后
@@ -236,12 +252,15 @@ export function buildResolvedCommands(printer: PrinterConfig, job: PrintJobOptio
   // CPCL 规范以 CRLF 终止命令与二维条码数据段；统一转换，避免蓝牙/串口固件漏解析。
   if (printer.driver === 'cpcl') rawText = rawText.replace(/\r?\n/g, '\r\n')
   // TSPL BITMAP uses 0=black, while MonoBitmap uses 1=black.
+  const pageShift = printer.driver === 'tspl' && ((printer.shiftXMm ?? 0) !== 0 || (printer.shiftYMm ?? 0) !== 0)
+    ? { x: mm2dot(printer.shiftXMm ?? 0, capabilities.coordinateDpi), y: mm2dot(printer.shiftYMm ?? 0, capabilities.coordinateDpi) }
+    : undefined
   const invalidWidth = warningCollector.entries.some((warning) => warning.code === 'escpos-print-width')
   const segments = invalidWidth ? [] : printer.driver === 'escpos'
     ? escPosParts.flatMap((part): CommandSegment[] => typeof part === 'string'
       ? textToSegments(part, resolvedImagesByLabel, images, pageBitmaps)
       : [{ type: 'bin', data: part }])
-    : textToSegments(rawText, resolvedImagesByLabel, images, pageBitmaps, printer.driver === 'tspl')
+    : textToSegments(rawText, resolvedImagesByLabel, images, pageBitmaps, printer.driver === 'tspl', pageShift)
   const text = segments.map((s) => (s.type === 'text' ? s.str : `[BIN:${s.data.length}B]`)).join('')
   return {
     segments,
@@ -295,7 +314,7 @@ function buildLegacyCommands(doc: LabelDoc, printer: PrinterConfig, job: PrintJo
   return buildResolvedCommands(printer, { ...job, resolvedPages })
 }
 
-const DRIVER_LABEL: Record<string, string> = { tspl: 'TSPL', zpl: 'ZPL', cpcl: 'CPCL', escpos: 'ESC/POS' }
+const DRIVER_LABEL: Record<string, string> = { tspl: 'TSPL', zpl: 'ZPL', cpcl: 'CPCL', escpos: 'ESC/POS', bpla: 'BPLA' }
 
 export function printerNameOf(p: PrinterConfig): string {
   const target = p.printerName ? ` · ${p.printerName}` : ''

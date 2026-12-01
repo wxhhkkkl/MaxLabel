@@ -668,7 +668,11 @@ export default function App() {
         const placed = doc ? clampObjectToLabel(created, doc.widthMm, doc.heightMm) : created
         addObject(placed)
         // 实测条宽回来后再把默认框收正；只改「用户还没动过」的那一个对象。
-        void measureBarcodeFrameMm(created, resolveObjectText(created)).then((size) => {
+        void measureBarcodeFrameMm(
+          created,
+          resolveObjectText(created),
+          doc?.printer?.dpi && doc.printer.dpi > 0 ? doc.printer.dpi : 203
+        ).then((size) => {
           if (!size) return
           const w = round2(size.widthMm)
           const h = round2(size.heightMm)

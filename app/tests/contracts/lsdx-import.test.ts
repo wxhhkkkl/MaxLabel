@@ -338,9 +338,14 @@ describe('原版 .lsdx import', () => {
     const bar = withText.doc.objects[0] as { y: number; h: number; showText?: boolean }
     expect(bar.showText).toBe(true)
     expect(bar.h).toBeCloseTo(3.52 + barcodeHumanTextBlockMm({}), 2)
-    // 框高按更大的人读文字块算，原框贴底时会把条码推出标签；此时只上移溢出的那一点，
+    // 1.1× 行高下这个框仍在 20mm 标签内，不移动。
+    expect(bar.y).toBeCloseTo(12.5, 2)
+    // 框高按人读文字块算，贴底时会推出标签；此时只上移溢出的那一点，
     // 否则整页会被逼成位图（直连打印慢一个数量级）。
-    expect(bar.y).toBeCloseTo(20 - bar.h, 2)
+    const overflowXml = xml(3).replace('top="1250"', 'top="1600"')
+    const overflow = await importLsdx(overflowXml, 'high-overflow.lsdx')
+    const overflowBar = overflow.doc.objects[0] as { y: number; h: number }
+    expect(overflowBar.y).toBeCloseTo(20 - overflowBar.h, 2)
     // 原框本来就在标签外（用户故意放的）时不要移动。
     const outsideXml = xml(3).replace('top="1250"', 'top="1600"').replace('bottom="1890"', 'bottom="2400"')
     const outside = await importLsdx(outsideXml, 'high-outside.lsdx')
@@ -353,6 +358,37 @@ describe('原版 .lsdx import', () => {
     const qrXml = xml(3).replace('btype="2"', 'btype="11"')
     const qr = await importLsdx(qrXml, 'high-qr.lsdx')
     expect((qr.doc.objects[0] as { h: number }).h).toBeCloseTo(6.4, 2)
+  })
+
+  it('includes the HRI vertical offset in the barcode frame so the bar keeps LabelShop code height', async () => {
+    const xml = `<labelshopdocument><labelform>
+      <label width="10000" height="7000" rows="1" cols="1" rowgap="0" colgap="0"/>
+      <labelobjects><drawobj type="drawbarcode" id="1" left="500" top="1250" right="2600" bottom="6000">
+        <barcode btype="2" barwidth="667" high="352" readable="3" ralign="2" ready="100"/>
+        <font facename="Arial" height="800" style="0"/><text type="1" str="12345678"/>
+      </drawobj></labelobjects>
+    </labelform></labelshopdocument>`
+    const imported = await importLsdx(xml, 'offset.lsdx')
+    const bar = imported.doc.objects[0] as BarcodeObj
+    expect(bar.showText).toBe(true)
+    expect(bar.barcodeOptions?.humanOffsetMm).toBe(1)
+    expect(bar.h).toBeCloseTo(3.52 + barcodeHumanTextBlockMm(bar, bar.barcodeOptions), 2)
+    // 渲染/打印按同一个文字块扣高度 → 柱高 = LabelShop 的 high。
+    expect(bar.h - barcodeHumanTextBlockMm(bar, bar.barcodeOptions)).toBeCloseTo(3.52, 2)
+  })
+
+  it('keeps 2D HRI options for when the user enables human-readable text', async () => {
+    const xml = `<labelshopdocument><labelform>
+      <label width="6000" height="4000" rows="1" cols="1" rowgap="0" colgap="0"/>
+      <labelobjects><drawobj type="drawbarcode" id="1" left="500" top="500" right="3000" bottom="3000">
+        <barcode btype="11" barwidth="1500" high="2500" readable="3" ralign="2" ready="100"/>
+        <font facename="Arial" height="800" style="0"/>
+      </drawobj></labelobjects>
+    </labelform></labelshopdocument>`
+    const imported = await importLsdx(xml, 'qr-hri.lsdx')
+    const bar = imported.doc.objects[0] as BarcodeObj
+    expect(bar.showText).toBe(false)
+    expect(bar.barcodeOptions).toMatchObject({ humanPosition: 'below', humanAlign: 'center', humanOffsetMm: 1 })
   })
 
   it('imports barcode human-readable font (facename/height/style/width)', async () => {
@@ -459,6 +495,36 @@ describe('原版 .lsdx import', () => {
       offsetXMm: 0.3,
       offsetYMm: 0.4
     })
+  })
+
+  it('imports 直线/斜线 (drawline) without tilting straight lines', async () => {
+    // 现场 D:\王颖—稀土.lsdx 顶部横线：left=740 top=16 right=1820 bottom=46，way=1，linewidth=30。
+    // 原版把「线宽」算进包围盒高度（横线 h=线宽、竖线 w=线宽）；照搬包围盒会让
+    // 渲染器按 (x,y)→(x+w,y+h) 画成 0.3mm/10.8mm 的斜线（用户看到「横线是歪的」）。
+    // way：0=垂直、1=水平，2/3=斜线（斜线包围盒就是端点包围盒，保持现状）。
+    const xml = `<labelshopdocument><labelform>
+      <label width="4000" height="3000" rows="1" cols="1" rowgap="0" colgap="0"/>
+      <labelobjects>
+        <drawobj type="drawline" id="h" left="740" top="16" right="1820" bottom="46">
+          <line way="1" linewidth="30" linecolor="0,0,0"/>
+        </drawobj>
+        <drawobj type="drawline" id="v" left="1000" top="500" right="1030" bottom="2500">
+          <line way="0" linewidth="30" linecolor="0,0,0"/>
+        </drawobj>
+        <drawobj type="drawline" id="d" left="2000" top="500" right="3000" bottom="1500">
+          <line way="3" linewidth="30" linecolor="0,0,0"/>
+        </drawobj>
+      </labelobjects>
+    </labelform></labelshopdocument>`
+    const imported = await importLsdx(xml, 'lines.lsdx')
+    const [horizontal, vertical, diagonal] = imported.doc.objects
+    // 横线：模型用 h=0 表示水平，y 取包围盒中线（描边有厚度）。
+    expect(horizontal).toMatchObject({ type: 'line', x: 7.4, y: 0.31, w: 10.8, h: 0, rotation: 0, strokeWidth: 0.3 })
+    // 竖线：模型沿用编辑器约定「水平线 + 90° 旋转」，长度仍是 w。
+    expect(vertical).toMatchObject({ type: 'line', x: 0.15, y: 15, w: 20, h: 0, rotation: 90, strokeWidth: 0.3 })
+    // 斜线包围盒语义不同，本次不动。
+    expect(diagonal).toMatchObject({ type: 'line', x: 20, y: 5, w: 10, h: 10 })
+    expect(() => normalizeDocument(imported.doc)).not.toThrow()
   })
 
   it('imports 方框/圆形 (rect type) and 对象名称标识 (drawobj name)', async () => {
@@ -995,7 +1061,7 @@ describe('原版 .lsdx import', () => {
       ['Zebra EZPL-N (203 dpi)', 'zpl', false],
       ['Gprinter GPLZ-N (203 dpi)', 'zpl', false],
       ['Argox PPLA-N (203 dpi)', 'tspl', false],
-      ['SNBC BPLA-U (203 dpi)', 'tspl', false],
+      ['SNBC BPLA-U (203 dpi)', 'bpla', false],
       ['Zebra EPL-N (203 dpi)', 'epl', false],
       ['Argox PPLB-N (203 dpi)', 'epl', false],
       ['SATO CLNX-N (203 dpi)', 'sato', false],

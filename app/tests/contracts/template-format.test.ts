@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import type { LabelDoc } from '@shared/domain/document'
+import { normalizeDocument, type LabelDoc } from '@shared/domain/document'
 import { fromDocJson, MSDX_FORMAT, MSDX_VERSION, toMsdx } from '@/io/msdx'
 import { redactTemplateJson, validateTemplateJson, validateTemplatePath } from '@main/ipc/validation'
-import { sampleDoc } from '../helpers/factories'
+import { printerConfig, sampleDoc } from '../helpers/factories'
 
 function withPassword(): LabelDoc {
   return {
@@ -28,6 +28,12 @@ describe('.msdx envelope', () => {
   it('rejects future envelope versions and malformed JSON', () => {
     expect(() => fromDocJson(JSON.stringify({ format: MSDX_FORMAT, version: 99, app: 'MaxLabel', doc: sampleDoc() }))).toThrow(/版本不受支持/)
     expect(() => fromDocJson('{bad json')).toThrow()
+  })
+
+  it('keeps the BPLA command set through normalization', () => {
+    const doc = sampleDoc({ printer: printerConfig({ driver: 'bpla' }) })
+    const normalized = normalizeDocument(fromDocJson(toMsdx(doc)))
+    expect(normalized.printer?.driver).toBe('bpla')
   })
 
   it('redacts connection passwords on serialization', () => {

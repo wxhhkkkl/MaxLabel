@@ -46,15 +46,23 @@ function printer(driver: PrinterConfig['driver']): PrinterConfig {
   }
 }
 
-for (const driver of ['tspl', 'zpl', 'cpcl', 'escpos'] as const) {
+for (const driver of ['tspl', 'zpl', 'cpcl', 'escpos', 'bpla'] as const) {
   // CPCL's capability profile deliberately rasterizes right-angle rotation;
   // the fixture generator has no browser canvas, so use the native subset for
   // the textual CPCL fixture and keep rotation covered by the renderer tests.
+  const bplaDoc = {
+    ...doc,
+    objects: doc.objects.map((object) =>
+      object.type === 'text' ? { ...object, printerFont: '2', align: 'left' as const } : object
+    )
+  }
   const fixtureDoc = driver === 'cpcl'
     ? { ...doc, objects: doc.objects.filter((object) => object.id !== 'rot') }
     : driver === 'escpos'
       ? { ...doc, objects: doc.objects.filter((object) => ['title', 'c128', 'qr', 'img', 'footer'].includes(object.id)) }
-      : doc
+      : driver === 'bpla'
+        ? bplaDoc
+        : doc
   const fixturePrinter = driver === 'escpos'
     ? { ...printer(driver), escposProfile: 'epson-tm-t88', escposCut: 'full' as const }
     : printer(driver)

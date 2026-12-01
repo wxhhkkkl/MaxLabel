@@ -3,11 +3,11 @@
 import { PX_PER_MM, type DataCtx, type ImageObj, type LabelDoc, type LabelObject, type MonoBitmap, type PrinterConfig, type TextObj } from '../types'
 import { alignedSymbolLeftMm, makeObject, resolveImageSource } from '../rendering/fabricObjects'
 import { TWO_DIMENSIONAL_SYMBOLOGIES, type BarcodeObj } from '../../../shared/domain/objects'
-import { renderBarcodeCanvasAtDpi } from '../editor/barcode'
+import { oneDimHumanTextOrigin, renderBarcodeCanvasAtDpi } from '../editor/barcode'
 import { renderLabel } from './renderLabel'
 import { GDI_RENDER_FALLBACK, nativeTextPrintEnabled, nativeTextPrintRequested, rasterizeTextMonoForPrint } from './nativeText'
 import { isSmallPrintText, nativeTextAppliesSmall } from '../../../shared/print/nativeText'
-import { attachSceneBitmaps, attachSceneHumanTextBitmaps, attachScenePageBitmap, isPrimitiveFullyWithinLabel, materializeScenePrimitive, type ResolvedPrintJob, type ResolvedPrintPrimitive, type ResolvedPrintScene, type SceneHumanTextBitmap } from '../../../shared/print/scene'
+import { attachSceneBitmaps, attachSceneHumanTextBitmaps, attachScenePageBitmap, isPrimitiveFullyWithinLabel, labelCellContaining, materializeScenePrimitive, qrOutsideLabelWarning, type ResolvedPrintJob, type ResolvedPrintPrimitive, type ResolvedPrintScene, type SceneHumanTextBitmap } from '../../../shared/print/scene'
 import { primitiveIsolatable, primitiveNeedsRasterization, printerCapabilities, sceneHasRepeatedObjectInstances, sceneNeedsPageBitmap, textNeedsBitmap } from '../../../shared/print/capabilities'
 import { centeredObjectBounds, rotatedObjectBounds } from '../../../shared/print/bounds'
 import { paperPath } from '../../../shared/domain/paper'
@@ -350,7 +350,7 @@ export async function textToMonoBitmap(text: string, obj: TextObj, dpi: number):
 }
 
 /** 任意图元的对象位图（旋转/斜线/椭圆/不支持的码制等原生还原不了的情况）。 */
-async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi: number, scene: ResolvedPrintScene, onQualityWarning?: (message: string) => void): Promise<MonoBitmap> {
+export async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi: number, scene: ResolvedPrintScene, onQualityWarning?: (message: string) => void): Promise<MonoBitmap> {
   const object = materializeScenePrimitive(primitive)
   const clip = primitive.clipCell
     ? { x: primitive.clipCell.x, y: primitive.clipCell.y, w: primitive.clipCell.widthMm, h: primitive.clipCell.heightMm }
@@ -373,6 +373,26 @@ async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi: number
     const symbolLeftMm = bar.symbology === 'qrcode' ? alignedSymbolLeftMm(bar, symbolWidthMm) : bar.x + (bar.w - symbolWidthMm) / 2
     const originXmm = snap(symbolLeftMm) - rendered.symbolLeftPx / dpm
     const originYmm = snap(bar.y - rendered.symbolTopPx / dpm)
+    // 显式 X 尺寸按 LabelShop 照打；码区超出标签/单元时会被裁切，必须明确告警，
+    // 不能悄悄缩小（旧版按对象框回退，实际打印出来的码比 X 尺寸小）。
+    if (bar.symbology === 'qrcode') {
+      const cell = primitive.clipCell
+        ? { x: primitive.clipCell.x, y: primitive.clipCell.y, widthMm: primitive.clipCell.widthMm, heightMm: primitive.clipCell.heightMm }
+        : labelCellContaining(scene, bar)
+      const codeLeft = originXmm + rendered.symbolLeftPx / dpm
+      const codeTop = originYmm + rendered.symbolTopPx / dpm
+      const codeRight = codeLeft + symbolWidthMm
+      const codeBottom = codeTop + rendered.symbolHeightPx / dpm
+      const overflow = Math.max(
+        cell.x - codeLeft,
+        cell.y - codeTop,
+        codeRight - (cell.x + cell.widthMm),
+        codeBottom - (cell.y + cell.heightMm)
+      )
+      if (overflow > 0.05) {
+        onQualityWarning?.(qrOutsideLabelWarning(overflow, (scene.labelCells?.length ?? 0) > 1))
+      }
+    }
     applyPrintableMask(rendered.canvas, {
       x: originXmm,
       y: originYmm,
@@ -434,15 +454,27 @@ async function humanTextBitmapFor(
   const dpm = dpi / 25.4
   const imageWidthMm = rendered.canvas.width / dpm
   const imageHeightMm = rendered.canvas.height / dpm
-  // 与 barcodePlacement 的一维码规则一致：整张图（柱体+文字）按 barcodeAlign 落位，
-  // 图片在对象框内水平对齐、垂直居中。
-  const align = bar.barcodeAlign ?? 'center'
-  const imageLeftMm = align === 'left'
-    ? bar.x
-    : align === 'right'
-      ? bar.x + bar.w - imageWidthMm
-      : bar.x + (bar.w - imageWidthMm) / 2
-  const imageTopMm = bar.y + bar.h / 2 - imageHeightMm / 2
+  // 一维码：HRI 原点直接取「原生柱体底部 + 偏移」，横向居中/对齐在条码区
+  // （对象左边缘起、宽 = 模块数 × 模块点数），不再按整张栅格图居中推算。
+  // 方形二维码仍按图片整体落位（文字在码区外，属于框外扩展）。
+  let originXMm: number
+  let originYMm: number
+  if (!TWO_DIMENSIONAL_SYMBOLOGIES.has(bar.symbology)) {
+    const origin = oneDimHumanTextOrigin(bar, rendered.symbolWidthPx / dpm, human.width / dpm)
+    originXMm = origin.xMm
+    originYMm = origin.yMm
+  } else {
+    // 与 barcodePlacement 的规则一致：整张图按 barcodeAlign 落位，垂直居中。
+    const align = bar.barcodeAlign ?? 'center'
+    const imageLeftMm = align === 'left'
+      ? bar.x
+      : align === 'right'
+        ? bar.x + bar.w - imageWidthMm
+        : bar.x + (bar.w - imageWidthMm) / 2
+    const imageTopMm = bar.y + bar.h / 2 - imageHeightMm / 2
+    originXMm = imageLeftMm + Math.max(0, Math.floor(human.left)) / dpm
+    originYMm = imageTopMm + Math.max(0, Math.floor(human.top)) / dpm
+  }
   const cropX = Math.max(0, Math.floor(human.left))
   const cropY = Math.max(0, Math.floor(human.top))
   const cropW = Math.min(rendered.canvas.width - cropX, Math.ceil(human.width))
@@ -457,8 +489,8 @@ async function humanTextBitmapFor(
   return {
     bitmap: {
       ...monoFromImageData(context.getImageData(0, 0, cropW, cropH)),
-      originXMm: imageLeftMm + cropX / dpm,
-      originYMm: imageTopMm + cropY / dpm
+      originXMm,
+      originYMm
     }
   }
 }
@@ -587,7 +619,9 @@ export function imageOverlapsEarlierInk(
 
 /** 把最上层、无遮挡且原生可打印的条码标记为页位图上的原生叠加层。 */
 export async function markOverlayBarcodes(scene: ResolvedPrintScene, printer: PrinterConfig): Promise<ResolvedPrintScene> {
-  if (!new Set(['tspl', 'zpl', 'epl', 'cpcl', 'tpcl', 'pgl', 'sato']).has(printer.driver)) return scene
+  if (!new Set(['tspl', 'zpl', 'epl', 'cpcl', 'tpcl', 'pgl', 'sato', 'bpla']).has(printer.driver)) return scene
+  // 180° 软件旋转时整页位图会一起旋转，不能再让条码以未旋转的原生指令叠加。
+  if (printer.rotate180 === true) return scene
   const dpi = printerCapabilities(printer).coordinateDpi
   const primitives = scene.primitives
   const overlaps = (a: ReturnType<typeof rotatedObjectBounds>, b: ReturnType<typeof rotatedObjectBounds>): boolean =>
@@ -704,7 +738,7 @@ export async function prepareBitmapsForScene(scene: ResolvedPrintScene, printer:
   // TSPL 原生 BARCODE 的固件人读文字宽度因机型而异；把文字按画布字体单独位图化，
   // 柱体保持原生。整条已位图化的条码跳过（文字已经在对象位图里）。
   const humanText = new Map<string, SceneHumanTextBitmap>()
-  if (printer.driver === 'tspl' || printer.driver === 'epl' || printer.driver === 'zpl' || printer.driver === 'cpcl' || printer.driver === 'sato' || printer.driver === 'pgl') {
+  if (printer.driver === 'tspl' || printer.driver === 'epl' || printer.driver === 'zpl' || printer.driver === 'cpcl' || printer.driver === 'sato' || printer.driver === 'pgl' || printer.driver === 'bpla') {
     for (const primitive of scene.primitives) {
       if (primitive.kind !== 'barcode') continue
       const key = `${primitive.labelIndex}:${primitive.object.id}`

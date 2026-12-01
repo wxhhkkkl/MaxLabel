@@ -1,5 +1,6 @@
 import type { LabelObject, ObjType } from '../../types'
 import { uid } from '../../types'
+import { barcodeHumanTextBlockMm } from '../../../../shared/domain/objects'
 
 export type CreatableObjectType = ObjType | 'diagonal' | 'data'
 
@@ -69,12 +70,17 @@ export function createLabelObject(type: CreatableObjectType, x: number, y: numbe
       const frame = measureTextFrameMm('数据字段', 4, '微软雅黑') ?? { widthMm: 44, heightMm: 8 }
       return { ...base, w: frame.widthMm, h: frame.heightMm, type: 'text', fontFamily: '微软雅黑', fontSize: 4, bold: false, align: 'center', color: '#000000', fontWidthScale: 1, charSpacing: 0, textType: 'single', backgroundTransparent: true, source: { kind: 'constant', value: '数据字段' } }
     }
-    case 'barcode':
+    case 'barcode': {
       // 真机条码页「背景(&B)」默认是「透明」（Probe-ProbeCombos：sel=1 / 共 2 项）
       // 高度 10：真机新建条码的 `码  高(&H):` 默认是 `10.00`（毫米）
       // （`parity/reference/labelshop/probe-45-barcode-props-p3.txt`：`Edit label='码  高(&H):' value='10.00'`）；
       // 复刻版此前写 12，与真机默认不符。
-      return { ...base, type: 'barcode', w: 44, h: 10, symbology: 'code128', showText: true, fontFamily: 'Arial', fontSize: 8 * 25.4 / 72, bold: false, italic: false, underline: false, strikeout: false, reverse: false, fontWidthScale: 1, charSpacing: 0, color: '#000000', backgroundTransparent: true, barcodeOptions: { xSizeMil: 10, xSizeMm: 0.254, w2n: 2, humanPosition: 'below', humanAlign: 'center', humanOffsetMm: 0 }, source: { kind: 'constant', value: '1234567890' } }
+      // 对象框高 = 码高 + 人读文字块；否则柱体会被压到 6.9mm，8pt 文字显得过大。
+      const fontSize = 8 * 25.4 / 72
+      const textBlock = barcodeHumanTextBlockMm({ fontSize }, { humanOffsetMm: 0 })
+      // 真机条码对象「水平」默认左齐（probe-45-barcode-props-p3.txt）。
+      return { ...base, type: 'barcode', w: 44, h: 10 + textBlock, symbology: 'code128', showText: true, fontFamily: 'Arial', fontSize, bold: false, italic: false, underline: false, strikeout: false, reverse: false, fontWidthScale: 1, charSpacing: 0, color: '#000000', backgroundTransparent: true, barcodeAlign: 'left', barcodeOptions: { xSizeMil: 10, xSizeMm: 0.254, w2n: 2, humanPosition: 'below', humanAlign: 'center', humanOffsetMm: 0 }, source: { kind: 'constant', value: '1234567890' } }
+    }
     case 'rfid':
       return { ...base, type: 'rfid', w: 44, h: 10, bank: 'EPC', source: { kind: 'serial', prefix: 'E2', start: 1, step: 1, digits: 8, current: 1 }, lock: false, dataType: 'hex', accessPwd: '00000000', killPwd: '00000000' }
     case 'rect':

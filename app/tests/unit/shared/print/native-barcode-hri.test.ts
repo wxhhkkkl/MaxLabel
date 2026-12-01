@@ -81,6 +81,15 @@ describe('原生条码人读文字选项', () => {
     expect(commands.text).not.toContain('"abc123"')
   })
 
+  it('横向连续拉伸的一维码必须走对象位图，原生 BARCODE 无法表达非整数码宽', () => {
+    const stretched = barcodePrimitive({ barcodeStretch: true })
+    expect(primitiveNeedsRasterization(stretched, printerConfig({ driver: 'tspl' }))).toBe(true)
+    expect(primitiveNeedsRasterization(stretched, printerConfig({ driver: 'zpl' }))).toBe(true)
+    // 「固定宽度」同样由对象框决定，原生 BARCODE 没有该参数。
+    const fixed = barcodePrimitive({ barcodeOptions: { xSizeFixed: true } })
+    expect(primitiveNeedsRasterization(fixed, printerConfig({ driver: 'tspl' }))).toBe(true)
+  })
+
   it('没有打印机字体时，默认特殊选项仍保持原生', () => {
     const barcode = barcodePrimitive({ printerFont: undefined, fontFamily: 'Arial' })
     expect(primitiveNeedsRasterization(barcode, printerConfig({ driver: 'tspl' }))).toBe(false)

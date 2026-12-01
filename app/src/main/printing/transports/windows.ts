@@ -5,7 +5,7 @@ import { open, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { promisify } from 'util'
-import { formatUsbPrinterPort, SERIAL_DEFAULT_BAUD_RATE, usbPortName, type PortConfig } from '../../../shared/domain/printer'
+import { formatUsbPrinterPort, isRawPrinterPortName, SERIAL_DEFAULT_BAUD_RATE, usbPortName, type PortConfig } from '../../../shared/domain/printer'
 import type { PrintTransportResult } from '../../../shared/ipcContract'
 import type { PlatformTransportAdapter, PrinterFacts, PrinterQueryOptions, PrinterQueryResult, SerialDevice } from './types'
 import { queryTcp } from './tcpQuery'
@@ -304,20 +304,32 @@ export async function listWindowsPrinterDevices(): Promise<WindowsPrinterDevice[
  */
 export async function listWindowsUsbPrinterPorts(): Promise<string[]> {
   if (process.platform !== 'win32') return []
+  // 以「已安装打印队列」为准：RAW 直连最终要按 PortName 找到队列。
+  // 只列 PnP 设备会把「有 USB 设备但没有队列」的端口也列出来（例如厂商驱动
+  // 把队列挂在自注册端口 BYUSBC_* 上时，USB003 上另有一个空队列，选了就丢数据）。
   const script = [
     "$ErrorActionPreference='Stop'",
-    "Get-WmiObject Win32_PnPEntity | Where-Object { $_.DeviceID -like 'USBPRINT\\*' } | ForEach-Object {",
-    "  $m = [regex]::Match($_.DeviceID, '&(USB\\d+)$')",
-    "  if ($m.Success) { $m.Groups[1].Value + [char]9 + $_.Name }",
-    "}"
+    // Win7 没有 Get-Printer/ConvertTo-Json：用 WMI 枚举已安装队列的 PortName 与队列名。
+    "Get-WmiObject Win32_Printer | Where-Object { $_.PortName } | ForEach-Object { $_.PortName + [char]9 + $_.Name }"
   ].join('; ')
   try {
     const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { timeout: 15000, windowsHide: true, maxBuffer: 1024 * 1024 })
-    return stdout.split(/\r?\n/).flatMap((line) => {
+    const seen = new Set<string>()
+    const ports = stdout.split(/\r?\n/).flatMap((line) => {
       const [portRaw, deviceRaw] = line.split('\t')
       const portName = String(portRaw ?? '').trim()
-      if (!portName) return []
-      return [formatUsbPrinterPort(portName, String(deviceRaw ?? '').trim())]
+      const deviceName = String(deviceRaw ?? '').trim()
+      if (!isRawPrinterPortName(portName)) return []
+      const label = formatUsbPrinterPort(portName, deviceName)
+      if (seen.has(label)) return []
+      seen.add(label)
+      return [label]
+    })
+    // USBxxx 排在前面；厂商端口（BYUSBC_*）紧随其后。
+    return ports.sort((a, b) => {
+      const au = /^USB\d+/i.test(a) ? 0 : 1
+      const bu = /^USB\d+/i.test(b) ? 0 : 1
+      return au - bu || a.localeCompare(b)
     })
   } catch { return [] }
 }
@@ -337,7 +349,7 @@ async function writeRawToWindowsQueue(portName: string, data: Buffer, signal?: A
   if (!portName) {
     return { ok: false, status: 'failed', message: 'USB 打印端口未选择：请到「打印机设置 → 端口」选择 USB 打印机端口（例如 USB001）' }
   }
-  if (!/^USB[0-9]+$/i.test(portName)) return { ok: false, status: 'failed', message: `USB 端口名无效：${portName}（应形如 USB001，请到「打印机设置 → 端口」重新选择）` }
+  if (!isRawPrinterPortName(portName)) return { ok: false, status: 'failed', message: `打印队列端口名无效：${portName}（应为 USB001 或厂商 USB 端口，如 BYUSBC_BTP-L630_1）` }
   const temporaryFile = join(tmpdir(), `maxlabel-usb-${randomUUID()}.bin`)
   await writeFile(temporaryFile, data)
   const ps = (value: string) => value.replace(/'/g, "''")

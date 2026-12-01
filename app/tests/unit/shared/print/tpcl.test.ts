@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MonoBitmap } from '@shared/domain/units'
-import type { TextObj } from '@shared/domain/objects'
+import { barcodeHumanTextBlockMm, type TextObj } from '@shared/domain/objects'
 import { attachSceneBitmaps, attachScenePageBitmap, resolvePrintScene } from '@shared/print/scene'
 import { buildTPCL } from '@shared/print/tpcl'
 import { printerCapabilities, primitiveNeedsRasterization, textNeedsBitmap } from '@shared/print/capabilities'
@@ -38,8 +38,9 @@ describe('TPCL command output', () => {
 
   it('uses native XB commands for supported 1D barcodes', () => {
     const text = buildTPCL(sceneWithObjectBitmaps(), printer, [])
-    // code128 → type A；模块宽度 2 dots；高度约 98（0.1mm）；数据内联
-    expect(text).toContain(FRAME('XB00;0080,0130,A,1,02,0,0098,+0000000000,000,0,00=SN-1001'))
+    // code128 → type A；模块宽度 2 dots；高度按 14mm 框扣 HRI 行高（0.1mm）；数据内联
+    const height01 = String(Math.round((14 - barcodeHumanTextBlockMm({})) * 10)).padStart(4, '0')
+    expect(text).toContain(FRAME(`XB00;0080,0130,A,1,02,0,${height01},+0000000000,000,0,00=SN-1001`))
     expect(text).not.toContain('RB00;')
   })
 
