@@ -1,10 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ShareSpaceOverview } from '@shared/ipcContract'
 import {
-  cloudUploadName,
-  shouldPromptCloudUpload
-} from '@/features/cloud/cloudUploadPrompt'
-import {
+  cloudTemplateName,
   createTemplateDestination,
   destinationKey,
   validateTemplateDestination
@@ -42,14 +39,11 @@ function deps(overrides: Partial<BatchTemplateUploadDeps> = {}): BatchTemplateUp
 }
 
 describe('template library helpers', () => {
-  it('normalizes last open source and upload prompt rules', () => {
+  it('normalizes last open source and cloud filenames', () => {
     expect(normalizeOpenTemplateSource('enterprise')).toBe('enterprise')
     expect(normalizeOpenTemplateSource('bad')).toBe('local')
     expect(openTemplateSourceLabelKey('personal')).toBe('start.personalSpace')
-    expect(shouldPromptCloudUpload({ disabled: false, cloudOrigin: false, localFileSaved: true })).toBe(true)
-    expect(shouldPromptCloudUpload({ disabled: true, cloudOrigin: false, localFileSaved: true })).toBe(false)
-    expect(shouldPromptCloudUpload({ disabled: false, cloudOrigin: true, localFileSaved: true })).toBe(false)
-    expect(cloudUploadName('demo.msdx', '/tmp/real.lsdx')).toBe('real.msdx')
+    expect(cloudTemplateName('demo.msdx', '/tmp/real.lsdx')).toBe('real.msdx')
   })
 
   it('validates destination scopes and personal root', () => {

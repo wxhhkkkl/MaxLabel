@@ -140,6 +140,7 @@ export function shortcutActions(overrides: Partial<AppShortcutActions> = {}): Ap
     hasSelection: false,
     canvasActive: true,
     save: vi.fn(noop),
+    saveAs: vi.fn(noop),
     create: vi.fn(noop),
     open: vi.fn(noop),
     print: vi.fn(noop),

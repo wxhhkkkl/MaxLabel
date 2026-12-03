@@ -56,7 +56,7 @@ describe('editor menu structure', () => {
 
   it('reflects save and busy availability, and lets built-in printers preview', () => {
     const clean = section(buildAppMenus(menuDeps()).sections, '文件(F)')
-    expect(item(clean.items, '保存(S)').disabled).toBe(true)
+    expect(item(clean.items, '保存(S)').disabled).toBe(false)
     const dirty = section(buildAppMenus(menuDeps({ activeTab: docTab({ dirty: true }) })).sections, '文件(F)')
     expect(item(dirty.items, '保存(S)').disabled).toBe(false)
 

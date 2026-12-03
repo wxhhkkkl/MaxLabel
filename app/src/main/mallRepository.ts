@@ -515,8 +515,14 @@ export async function createShareContent(
   context: MallContext, token: string,
   payload: { scope: number; folderId?: number | null; contentType: number; name: string; content: string; widthMm?: number; heightMm?: number; category?: string; keywords?: string }
 ): Promise<number> {
-  const data = await requestMall<{ id?: number }>(context, token, 'POST', '/member/share-content/create', payload)
-  return Number(data?.id ?? 0)
+  const data = await requestMall<unknown>(context, token, 'POST', '/member/share-content/create', payload)
+  return shareContentResponseId(data)
+}
+
+function shareContentResponseId(data: unknown): number {
+  const raw = data && typeof data === 'object' && 'id' in data ? data.id : data
+  const id = typeof raw === 'string' && /^\d+$/.test(raw.trim()) ? Number(raw) : raw
+  return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? id : 0
 }
 
 export async function updateShareContent(
@@ -555,8 +561,7 @@ export async function uploadShareContent(
     60000,
     32 * 1024 * 1024
   )
-  const envelope = parseUploadEnvelope<{ id?: number }>(response.status, response.body)
-  return Number(envelope?.id ?? 0)
+  return shareContentResponseId(parseUploadEnvelope<unknown>(response.status, response.body))
 }
 
 function positiveId(value: unknown): number | null {

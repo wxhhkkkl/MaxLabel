@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { findShareTemplateByName, fetchShareTemplates } from '@/features/cloud/shareLibrary'
+import { findCreatedShareTemplateId, findShareTemplateByName, fetchShareTemplates } from '@/features/cloud/shareLibrary'
 
 const context = { baseUrl: 'https://mall.test', tenantId: 1 }
 
@@ -47,5 +47,19 @@ describe('share library helpers', () => {
     const page = vi.fn(async () => ({ ok: true, items: [{ id: 1, scope: 1, contentType: 1, name: 'a.msdx' }], total: 1 }))
     vi.stubGlobal('window', { maxlabel: { share: { content: { page } } } })
     expect(await findShareTemplateByName(context, 1, 0, 'missing.msdx', 2)).toBeUndefined()
+  })
+
+  it('confirms only an exact match for a create with no ID', async () => {
+    const item = { id: 12, scope: 1, folderId: 0, contentType: 1, name: 'label.msdx', content: 'saved' }
+    const page = vi.fn(async () => ({ ok: true, items: [item], total: 1 }))
+    const get = vi.fn()
+      .mockResolvedValueOnce({ ok: true, item: { ...item, content: 'different' } })
+      .mockResolvedValueOnce({ ok: true, item: { ...item, folderId: 9 } })
+      .mockResolvedValueOnce({ ok: true, item })
+    vi.stubGlobal('window', { maxlabel: { share: { content: { page, get } } } })
+    const confirm = () => findCreatedShareTemplateId(context, 1, null, item.name, 'saved')
+    await expect(confirm()).resolves.toBeUndefined()
+    await expect(confirm()).resolves.toBeUndefined()
+    await expect(confirm()).resolves.toBe(12)
   })
 })

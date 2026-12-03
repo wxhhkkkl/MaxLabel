@@ -59,8 +59,26 @@ export async function findShareTemplateByName(
   const rootOnly = scope === 1 && folderId == null
   for (let pageNo = 1; ; pageNo++) {
     const page = await fetchShareTemplates(context, scope, folderId, pageNo, pageSize)
-    const found = page.items.find((item) => item.name === target && (!rootOnly || item.folderId == null))
+    const found = page.items.find((item) => item.name === target && (!rootOnly || item.folderId == null || item.folderId === 0))
     if (found) return found
     if (page.items.length < pageSize || page.total <= pageNo * pageSize) return undefined
   }
+}
+
+/** Resolve an acknowledged create without an ID by checking the saved copy itself. */
+export async function findCreatedShareTemplateId(
+  context: MallContext,
+  scope: ShareLibraryScope,
+  folderId: number | null,
+  name: string,
+  content: string
+): Promise<number | undefined> {
+  const candidate = await findShareTemplateByName(context, scope, folderId, name)
+  if (!candidate || !Number.isSafeInteger(candidate.id) || candidate.id <= 0) return undefined
+  const { ok, item } = await window.maxlabel.share.content.get(context, candidate.id)
+  if (ok && item && item.id === candidate.id && item.scope === scope && (item.folderId ?? 0) === (folderId ?? 0) &&
+    item.contentType === 1 && item.name === name && item.content === content) {
+    return candidate.id
+  }
+  return undefined
 }

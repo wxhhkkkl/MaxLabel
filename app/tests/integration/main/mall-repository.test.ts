@@ -7,6 +7,7 @@ import {
   abandonMallWechatScan,
   completeMallWechatProfile,
   createMallWechatScan,
+  createShareContent,
   createShareFolder,
   deleteMallTemplate,
   fetchMallCaptcha,
@@ -46,6 +47,18 @@ function ok<T>(data: T): { status: number; body: string } {
 beforeEach(() => request.mockReset())
 
 describe('mall repository', () => {
+  it.each([
+    [42, 42], ['42', 42], [{ id: 42 }, 42], [{ id: '42' }, 42],
+    [true, 0], [{ id: '1e2' }, 0], [null, 0], [Number.MAX_SAFE_INTEGER + 1, 0]
+  ])('parses the shared template create response %j as %d', async (response, id) => {
+    request.mockResolvedValue(ok(response))
+    await expect(createShareContent(context, 'access-1', {
+      scope: 1, contentType: 1, name: '标签.msdx', content: '{}'
+    })).resolves.toBe(id)
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request.mock.calls[0][0]).toContain('/member/share-content/create')
+  })
+
   it('sends tenant, terminal and bearer headers', async () => {
     request.mockResolvedValue(ok({ id: 9 }))
     await saveMallTemplate(context, 'access-1', {

@@ -30,8 +30,7 @@ import { renewalChannel } from './pages/start/profile'
 import { MALL_ENTERPRISE_CENTER_PATH } from '../../shared/config'
 import ObjectInfoPopup from './dialogs/ObjectInfoPopup'
 import OpenTemplateDialog from './dialogs/OpenTemplateDialog'
-import CloudUploadPromptDialog from './dialogs/CloudUploadPromptDialog'
-import ImportedTemplateSaveDialog from './dialogs/ImportedTemplateSaveDialog'
+import TemplateSaveDialog, { type TemplateSaveChoice } from './dialogs/TemplateSaveDialog'
 import { useBarcodePreflightDialog } from './dialogs/BarcodePreflightDialog'
 import { FIXED_SERVER_URL, loadOptions, saveOptions, type AppOptions, type ToolbarGroupKey } from './dialogs/OptionsDialog'
 import { collectKeyboardLabels, mergeKeyboardOrder } from './dialogs/KeyInputOrderDialog'
@@ -43,7 +42,8 @@ import { useDocumentWorkspace, WORKSPACE_START_KEY as START, type CloudOrigin, t
 import { useDocumentHistory, type DocumentMutation, type DocumentMutationOptions } from './features/workspace/useDocumentHistory'
 import { assertDocumentSavePathAvailable, canonicalDocumentPath, confirmDocumentClosures, DocumentSaveQueue, savedTemplatePath } from './features/workspace/documentPersistence'
 import { useRecentTemplates } from './features/workspace/useRecentTemplates'
-import { cloudUploadName, shouldPromptCloudUpload } from './features/cloud/cloudUploadPrompt'
+import { fetchShareOverview, findCreatedShareTemplateId, findShareTemplateByName, shareContext } from './features/cloud/shareLibrary'
+import { cloudTemplateName, validateTemplateDestination } from './features/cloud/templateDestination'
 import { useViewPreferences } from './features/shell/useViewPreferences'
 import { useAsyncOperation, type AsyncOperation } from './features/shell/useAsyncOperation'
 import { useLicenseStartup } from './features/shell/useLicenseStartup'
@@ -123,10 +123,6 @@ function openCloud(language: Language, onError?: (message: string) => void): voi
   }).catch((error) => onError?.(translate(language, 'status.cloudWindowOpenFailedDetail', { message: localizeErrorText(language, error instanceof Error ? error.message : String(error)) })))
 }
 
-/** 云空间模板保存：覆盖云端 / 存到本地 / 取消。 */
-type CloudSaveChoice = 'overwrite' | 'local' | 'cancel'
-type ImportedSaveChoice = { kind: 'local' } | { kind: 'cancel' } | { kind: 'cloud'; origin: CloudOrigin }
-
 /** 打开 MaxLabelMall 门面站窗口（设置里未配置商城地址时给出可见提示）。 */
 /**
  * 打开模板时：原模板绑定的打印机在本机不存在 → 丢掉整份打印机配置，改用当前默认打印机。
@@ -195,17 +191,11 @@ export default function App() {
   const [contextHelp, setContextHelp] = useState<HelpKey | null>(null)
   const [layerDialog, setLayerDialog] = useState<{ mode: 'rename' | 'properties'; layer: Layer } | null>(null)
   const [importWarnings, setImportWarnings] = useState<string[]>([])
-  /** 云空间模板保存时询问覆盖云端（保存对话框之外的三选一确认）。 */
-  const [cloudSaveRequest, setCloudSaveRequest] = useState<{ origin: CloudOrigin; choose: (choice: CloudSaveChoice) => void } | null>(null)
-  /** 本机保存成功后的云上传提示；null = 不显示。 */
-  const [cloudUploadRequest, setCloudUploadRequest] = useState<{ docName: string; content: string; widthMm: number; heightMm: number } | null>(null)
-  /** 本机导入的 .lsdx 首次保存：选择云端或本地路径。 */
-  const [importedSaveRequest, setImportedSaveRequest] = useState<{
-    docName: string
-    content: string
-    widthMm: number
-    heightMm: number
-    resolve: (choice: ImportedSaveChoice) => void
+  const [saveRequest, setSaveRequest] = useState<{
+    tab: DocTab
+    saveAs: boolean
+    commit: (choice: TemplateSaveChoice) => Promise<boolean>
+    cancel: () => void
   } | null>(null)
   /** 企业版点击「购买/续费」时的提示弹窗（续费由管理员办理）。 */
   const [renewNotice, setRenewNotice] = useState(false)
@@ -882,7 +872,7 @@ export default function App() {
     await settled
   }, [options.language, tr])
 
-  const openDoc = useCallback((d: LabelDoc, title?: string, path?: string, cloudOrigin?: CloudOrigin, importedFrom?: 'lsdx') => {
+  const openDoc = useCallback((d: LabelDoc, title?: string, path?: string, cloudOrigin?: CloudOrigin) => {
     const pendingOwner = path && pendingSavePathsRef.current.get(canonicalDocumentPath(path))
     if (pendingOwner && tabsRef.current.some((tab) => tab.key === pendingOwner)) {
       setActive(pendingOwner)
@@ -901,7 +891,7 @@ export default function App() {
     const name = title ?? safeDocument.name ?? tr('common.untitledLabel')
     // 打印对话框的「打印数量」默认一页的枚数（真机 8 = A4 2×4），停靠面板的「打印数量」默认 1，两处独立。
     const pageLabels = Math.max(1, (safeDocument.layout?.rows ?? 1) * (safeDocument.layout?.cols ?? 1))
-    setTabs((ts) => [...ts, { key, title: name, doc: safeDocument, selectedId: null, count: 1, printCount: pageLabels, copies: 1, datasetName: '', zoom: 1, tool: 'select', recordIdx: 0, startLabel: 1, path, ...(cloudOrigin ? { cloudOrigin } : {}), ...(importedFrom ? { importedFrom } : {}), dirty: false, revision: 0 }])
+    setTabs((ts) => [...ts, { key, title: name, doc: safeDocument, selectedId: null, count: 1, printCount: pageLabels, copies: 1, datasetName: '', zoom: 1, tool: 'select', recordIdx: 0, startLabel: 1, path, ...(cloudOrigin ? { cloudOrigin } : {}), dirty: false, revision: 0 }])
     setActive(key)
     setSelectedIn(key, null)
     // 原版 的“最近的文件”只记录已打开/保存的文件；新建的未命名文档不进入该列表。
@@ -1027,9 +1017,7 @@ export default function App() {
       openDoc(
         ready,
         ready.name,
-        isLsdx ? undefined : filePath,
-        undefined,
-        isLsdx ? 'lsdx' : undefined
+        isLsdx ? undefined : filePath
       )
       if (isLsdx && filePath) addRecent(ready.name ?? tr('common.untitledLabel'), filePath)
       setStatus(tr('status.opened', { path: filePath }) + (warnings.length ? tr('status.openWarningsInline', { count: warnings.length }) : ''))
@@ -1045,37 +1033,8 @@ export default function App() {
   /** 文件/起始页「打开」：先进入统一打开页，由本机文件入口再调用原生选择器。 */
   const handleOpen = async () => { setModal('openTemplate') }
 
-  const askCloudSave = useCallback((origin: CloudOrigin): Promise<CloudSaveChoice> => new Promise((resolve) => {
-    let settled = false
-    setCloudSaveRequest({
-      origin,
-      choose: (choice) => {
-        if (settled) return
-        settled = true
-        setCloudSaveRequest(null)
-        resolve(choice)
-      }
-    })
-  }), [])
-
-  const askImportedTemplateSave = useCallback((current: DocTab): Promise<ImportedSaveChoice> => new Promise((resolve) => {
-    let settled = false
-    setImportedSaveRequest({
-      docName: cloudUploadName(current.doc.name),
-      content: toMsdx(current.doc),
-      widthMm: current.doc.widthMm,
-      heightMm: current.doc.heightMm,
-      resolve: (choice) => {
-        if (settled) return
-        settled = true
-        setImportedSaveRequest(null)
-        resolve(choice)
-      }
-    })
-  }), [])
-
   /** 覆盖云端模板；原文件是 .lsdx 时按需求删除旧文件，新建同名 .msdx。 */
-  const overwriteCloudTemplate = useCallback(async (tab: DocTab, origin: CloudOrigin): Promise<boolean> => {
+  const overwriteCloudTemplate = useCallback(async (tab: DocTab, origin: CloudOrigin): Promise<void> => {
     try {
       const { context } = origin
       const content = toMsdx(tab.doc)
@@ -1092,13 +1051,11 @@ export default function App() {
           heightMm: tab.doc.heightMm
         })
         if (!created.ok) {
-          setStatus(tr('status.cloudSaveFailed', { message: created.error || '' }))
-          return false
+          throw new Error(created.error || tr('templateLibrary.save.failed'))
         }
         const id = created.id
         if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || id === origin.id) {
-          setStatus(tr('status.cloudSaveFailed', { message: tr('status.cloudSaveMissingId') }))
-          return false
+          throw new Error(tr('status.cloudSaveMissingId'))
         }
         nextOrigin = { ...origin, id, name, pendingLsdxDeleteId: origin.id }
         // 新模板已保存。把待删除的旧文件 ID 和新保存目标一起留给后续重试。
@@ -1114,8 +1071,7 @@ export default function App() {
           heightMm: tab.doc.heightMm
         })
         if (!updated.ok) {
-          setStatus(tr('status.cloudSaveFailed', { message: updated.error || '' }))
-          return false
+          throw new Error(updated.error || tr('templateLibrary.save.failed'))
         }
       }
       const oldId = nextOrigin.pendingLsdxDeleteId
@@ -1128,8 +1084,7 @@ export default function App() {
           cleanupError = localizedError(error)
         }
         if (cleanupError !== undefined) {
-          setStatus(tr('status.cloudSaveCleanupPending', { name: nextOrigin.name, message: cleanupError }))
-          return false
+          throw new Error(tr('status.cloudSaveCleanupPending', { name: nextOrigin.name, message: cleanupError }))
         }
         nextOrigin = { ...nextOrigin, pendingLsdxDeleteId: undefined }
       }
@@ -1137,119 +1092,148 @@ export default function App() {
         ? { ...latest, cloudOrigin: nextOrigin, dirty: false }
         : { ...latest, cloudOrigin: nextOrigin })
       setStatus(tr('status.cloudSaved', { name: nextOrigin.name }))
-      return true
     } catch (err) {
-      setStatus(tr('status.cloudSaveFailed', { message: localizedError(err) }))
-      return false
+      const message = localizedError(err)
+      setStatus(tr('status.cloudSaveFailed', { message }))
+      throw new Error(message)
     }
   }, [localizedError, patchTab, tr])
 
-  const saveTab = useCallback(async (tab: DocTab, forceDialog = false): Promise<boolean> => {
+  const saveTab = useCallback(async (tab: DocTab, saveAs = false): Promise<boolean> => {
     if (!entitlement.editable) {
       setStatus(tr('entitlement.readOnly'))
       return false
     }
     return saveQueuesRef.current.run(tab.key, () => saveQueuesRef.current.run('workspace-save-path', async () => {
-      const current = tabsRef.current.find((item) => item.key === tab.key)
-      if (!current) return false
-      try {
-        // 同一标签页的保存严格串行，并在队列真正执行时读取最新快照，
-        // 防止连续 Ctrl+S 让旧快照晚到并覆盖新内容。
-        let targetPath = current.path
-        let newDestination = false
-        if (!targetPath || forceDialog) {
-          // 云空间打开的模板：每次「保存」都先确认覆盖云端还是存本地；
-          // 「另存为」是用户明确选择本地保存，不再询问。
-          if (current.cloudOrigin && !forceDialog) {
-            const choice = await askCloudSave(current.cloudOrigin)
-            if (choice === 'cancel') return false
-            if (choice === 'overwrite') return await overwriteCloudTemplate(current, current.cloudOrigin)
-          }
-          if (!current.cloudOrigin && current.importedFrom === 'lsdx') {
-            const choice = await askImportedTemplateSave(current)
-            if (choice.kind === 'cancel') return false
-            if (choice.kind === 'cloud') {
-              patchTab(current.key, (latest) => ({ ...latest, cloudOrigin: choice.origin, dirty: false }))
-              setStatus(tr('status.cloudUploaded', { name: choice.origin.name }))
-              return true
+      const initial = tabsRef.current.find((item) => item.key === tab.key)
+      if (!initial) return false
+      const unconfirmedCloudSaves = new Map<string, { content: string; revision: number }>()
+
+      const commit = async (choice: TemplateSaveChoice): Promise<boolean> => {
+        // Read the latest snapshot when confirming, including any pending legacy cloud cleanup.
+        const current = tabsRef.current.find((item) => item.key === tab.key)
+        if (!current) return false
+        if (choice.kind === 'update-cloud') {
+          if (saveAs || !current.cloudOrigin) return false
+          await overwriteCloudTemplate(current, current.cloudOrigin)
+          return true
+        }
+        if (choice.kind === 'new-cloud') {
+          const { destination, name } = choice
+          const { scope, folderId } = destination
+          const context = shareContext(options)
+          const key = JSON.stringify([scope, folderId, name])
+          let pending = unconfirmedCloudSaves.get(key)
+          let id: number | undefined
+          if (!pending) {
+            const overview = await fetchShareOverview(context)
+            const invalid = validateTemplateDestination(destination, overview)
+            if (invalid) throw new Error(tr(invalid))
+            if (await findShareTemplateByName(context, scope, folderId, name)) {
+              throw new Error(tr('templateLibrary.save.nameExists'))
             }
-          }
-          const selected = savedTemplatePath(await window.maxlabel.selectTemplateSavePath(current.doc.name, options.language))
-          if (!selected) return false
-          targetPath = selected
-          newDestination = true
-        }
-        let cloudImageLinks = current.cloudImageLinks
-        if (newDestination) {
-          const cloudImages = collectCloudImages(current.doc.objects)
-          if (cloudImages.length) {
-            const exported = await window.maxlabel.exportImagesToDirectory({
-              items: cloudImages.map(({ fileName, dataUrl }) => ({ fileName, dataUrl })),
-              suggestedDir: suggestCloudImageDir(targetPath)
-            })
-            if (exported.canceled) {
-              setStatus(tr('status.cloudImageExportCanceled'))
-              return false
-            }
-            if (!exported.ok || !exported.files) {
-              throw new Error(exported.message || tr('status.cloudImageExportFailed'))
-            }
-            cloudImageLinks = buildCloudImageLinks(cloudImages, exported.files, targetPath)
-            patchTab(current.key, (latest) => ({ ...latest, cloudImageLinks }))
-          }
-        }
-        const write = (path: string) => {
-          if (!tabsRef.current.some((item) => item.key === current.key)) return undefined
-          assertDocumentSavePathAvailable(tabsRef.current, current.key, path)
-          pendingSavePathsRef.current.set(canonicalDocumentPath(path), current.key)
-          return window.maxlabel.saveTemplateTo(path, toMsdxForLocalSave(current.doc, { targetPath: path, cloudImageLinks }))
-        }
-        let r = await write(targetPath)
-        // Older profiles only recorded read access for templates opened from disk.
-        if (r?.messageKey === 'error.fileAccess' && current.path && !forceDialog) {
-          const selected = savedTemplatePath(await window.maxlabel.selectTemplateSavePath(current.doc.name, options.language))
-          if (!selected) return false
-          r = await write(selected)
-        }
-        if (!r) return false
-        const fp = savedTemplatePath(r)
-        if (fp) {
-          addRecent(current.doc.name, fp)
-          patchTab(current.key, (latest) => latest.revision === current.revision
-            ? { ...latest, path: fp, dirty: false }
-            : { ...latest, path: fp })
-          setStatus(tr('status.saved', { path: fp }))
-          if (shouldPromptCloudUpload({
-            disabled: options.cloudUploadPromptDisabled,
-            cloudOrigin: Boolean(current.cloudOrigin),
-            localFileSaved: true
-          })) {
-            setCloudUploadRequest({
-              docName: cloudUploadName(current.doc.name, fp),
-              content: toMsdx(current.doc),
+            pending = { content: toMsdx(current.doc), revision: current.revision }
+            const created = await window.maxlabel.share.content.create(context, {
+              scope,
+              folderId: folderId ?? undefined,
+              contentType: 1,
+              name,
+              content: pending.content,
               widthMm: current.doc.widthMm,
               heightMm: current.doc.heightMm
             })
+            if (!created.ok) throw new Error(created.error || tr('templateLibrary.save.failed'))
+            if (typeof created.id === 'number' && Number.isSafeInteger(created.id) && created.id > 0) id = created.id
+            else unconfirmedCloudSaves.set(key, pending)
           }
+          // A retry after an acknowledged create checks the existing copy without writing it again.
+          id ??= await findCreatedShareTemplateId(context, scope, folderId, name, pending.content).catch(() => undefined)
+          if (!id) throw new Error(tr('templateLibrary.save.missingId'))
+          const cloudOrigin = { id, name, context, scope, folderId }
+          const savedRevision = pending.revision
+          patchTab(current.key, (latest) => ({
+            ...latest, path: undefined, cloudImageLinks: undefined, cloudOrigin,
+            dirty: latest.revision === savedRevision ? false : latest.dirty
+          }))
+          setStatus(tr('templateLibrary.save.savedToCloud', { name }))
           return true
         }
-        return false
-      } catch (err) {
-        setStatus(tr('status.saveFailed', { message: localizedError(err) }))
-        return false
-      } finally {
-        for (const [path, owner] of pendingSavePathsRef.current) {
-          if (owner === current.key) pendingSavePathsRef.current.delete(path)
+
+        const chooseLocalPath = async () => savedTemplatePath(
+          await window.maxlabel.selectTemplateSavePath(current.doc.name, options.language)
+        )
+        const target = choice.choosePath || saveAs || !current.path ? await chooseLocalPath() : current.path
+        if (!target) return false
+        const write = async (path: string, sameLocation: boolean) => {
+          assertDocumentSavePathAvailable(tabsRef.current, current.key, path)
+          pendingSavePathsRef.current.set(canonicalDocumentPath(path), current.key)
+          let cloudImageLinks = sameLocation ? current.cloudImageLinks : undefined
+          if (!sameLocation) {
+            const cloudImages = collectCloudImages(current.doc.objects)
+            if (cloudImages.length) {
+              const exported = await window.maxlabel.exportImagesToDirectory({
+                items: cloudImages.map(({ fileName, dataUrl }) => ({ fileName, dataUrl })),
+                suggestedDir: suggestCloudImageDir(path)
+              })
+              if (exported.canceled) return false
+              if (!exported.ok || !exported.files) throw new Error(exported.message || tr('status.cloudImageExportFailed'))
+              cloudImageLinks = buildCloudImageLinks(cloudImages, exported.files, path)
+            }
+          }
+          if (!tabsRef.current.some((item) => item.key === current.key)) return false
+          const result = await window.maxlabel.saveTemplateTo(path, toMsdxForLocalSave(current.doc, { targetPath: path, cloudImageLinks }))
+          if (result.messageKey === 'error.fileAccess' && sameLocation) return 'reauthorize'
+          const fp = savedTemplatePath(result)
+          if (!fp) return false
+          addRecent(current.doc.name, fp)
+          patchTab(current.key, (latest) => ({
+            ...latest, path: fp, cloudOrigin: undefined, cloudImageLinks,
+            dirty: latest.revision === current.revision ? false : latest.dirty
+          }))
+          setStatus(tr('status.saved', { path: fp }))
+          return true
+        }
+        try {
+          const sameLocation = !choice.choosePath && !saveAs && target === current.path
+          const result = await write(target, sameLocation)
+          if (result !== 'reauthorize') return result
+          // Older profiles may have recorded read access only for files opened from disk.
+          const authorized = await chooseLocalPath()
+          return authorized ? await write(authorized, false) === true : false
+        } finally {
+          for (const [path, owner] of pendingSavePathsRef.current) {
+            if (owner === current.key) pendingSavePathsRef.current.delete(path)
+          }
         }
       }
+
+      return new Promise<boolean>((resolve) => {
+        const finish = (saved: boolean) => {
+          setSaveRequest(null)
+          resolve(saved)
+        }
+        setSaveRequest({
+          tab: initial,
+          saveAs,
+          cancel: () => finish(false),
+          commit: async (choice) => {
+            try {
+              const saved = await commit(choice)
+              if (saved) finish(true)
+              return saved
+            } catch (error) {
+              throw new Error(localizedError(error))
+            }
+          }
+        })
+      })
     }))
-  }, [addRecent, askCloudSave, askImportedTemplateSave, entitlement.editable, options.cloudUploadPromptDisabled, options.language, overwriteCloudTemplate, patchTab, tabsRef, tr])
+  }, [addRecent, entitlement.editable, localizedError, options, overwriteCloudTemplate, patchTab, tabsRef, tr])
 
   const handleSave = async () => {
     if (activeTab) await saveTab(activeTab)
   }
 
-  /** 另存为：总是弹出保存对话框（与原版一致） */
   const handleSaveAs = async () => {
     if (activeTab) await saveTab(activeTab, true)
   }
@@ -1292,9 +1276,7 @@ export default function App() {
       openDoc(
         ready,
         ready.name ?? item.name,
-        isLsdx ? undefined : filePath,
-        undefined,
-        isLsdx ? 'lsdx' : undefined
+        isLsdx ? undefined : filePath
       )
       if (isLsdx && filePath) addRecent(ready.name ?? item.name, filePath)
       setStatus(tr('status.recentOpened', { path: filePath }) + (warnings.length ? tr('status.recentWarningsInline', { count: warnings.length }) : ''))
@@ -1378,6 +1360,7 @@ export default function App() {
 
   /** 关闭所有标签（保留起始页） */
   const closeAll = useCallback(async (): Promise<boolean> => {
+    if (saveRequest) return false
     const closingKeys = await confirmDocumentClosures(tabsRef.current.map((tab) => tab.key), () => tabsRef.current, mayCloseTab)
     if (!closingKeys) return false
     if (closingIncludesTrackedTab(activeOperationTabRef.current, closingKeys)) {
@@ -1388,7 +1371,7 @@ export default function App() {
     setTabs((latest) => latest.filter((tab) => !closingKeys.has(tab.key)))
     setActive(START)
     return tabsRef.current.length === 0
-  }, [cancelCurrentOperation, forgetDocument, mayCloseTab])
+  }, [cancelCurrentOperation, forgetDocument, mayCloseTab, saveRequest])
 
   /** 更新下载完成后准备安装：先确认没有打印/预览/导出，再走现有未保存确认。 */
   const prepareUpdateInstall = useCallback(async (): Promise<boolean> => {
@@ -1918,6 +1901,7 @@ export default function App() {
     hasSelection: !!selectedObj,
     canvasActive: !isStart && !modal,
     save: () => { void handleSave() },
+    saveAs: () => { void handleSaveAs() },
     create: requestNew,
     open: () => { void handleOpen() },
     print: () => openPrintDialog(),
@@ -1948,7 +1932,7 @@ export default function App() {
     selectNext: selectNextObject,
     tool: handleTool,
     move: (dx, dy) => guardEdit(entitlement, tr, setStatus, () => moveSelectedBy(dx, dy))
-  })
+  }, Boolean(saveRequest))
 
   // ---------- 渲染 ----------
   const startHint = () => setStatus(translate(options.language, 'status.createOrOpenFirst'))
@@ -2407,63 +2391,21 @@ export default function App() {
         />
       )}
 
-      {importedSaveRequest && (
-        <ImportedTemplateSaveDialog
+      {saveRequest && (
+        <TemplateSaveDialog
+          key={saveRequest.tab.key}
           options={options}
           member={mallMember}
-          docName={importedSaveRequest.docName}
-          content={importedSaveRequest.content}
-          widthMm={importedSaveRequest.widthMm}
-          heightMm={importedSaveRequest.heightMm}
-          onLocalSave={() => importedSaveRequest.resolve({ kind: 'local' })}
-          onCloudSaved={(origin) => importedSaveRequest.resolve({ kind: 'cloud', origin })}
-          onCancel={() => importedSaveRequest.resolve({ kind: 'cancel' })}
+          name={cloudTemplateName(saveRequest.tab.doc.name, saveRequest.tab.path ?? saveRequest.tab.cloudOrigin?.name)}
+          localPath={saveRequest.saveAs ? undefined : saveRequest.tab.path}
+          origin={tabs.find((tab) => tab.key === saveRequest.tab.key)?.cloudOrigin}
+          startInCloud={Boolean(saveRequest.tab.cloudOrigin && !saveRequest.tab.path)}
+          saveAs={saveRequest.saveAs}
+          onCommit={saveRequest.commit}
+          onClose={saveRequest.cancel}
           onLogin={() => setModal('mallLogin')}
+          loginOpen={modal === 'mallLogin'}
         />
-      )}
-
-      {cloudUploadRequest && (
-        <CloudUploadPromptDialog
-          options={options}
-          member={mallMember}
-          docName={cloudUploadRequest.docName}
-          content={cloudUploadRequest.content}
-          widthMm={cloudUploadRequest.widthMm}
-          heightMm={cloudUploadRequest.heightMm}
-          onClose={() => setCloudUploadRequest(null)}
-          onDisablePrompt={() => {
-            const next = { ...options, cloudUploadPromptDisabled: true }
-            setOptions(next)
-            saveOptions(next)
-          }}
-          onUploaded={(name) => setStatus(tr('status.cloudUploaded', { name }))}
-          onLogin={() => { setCloudUploadRequest(null); setModal('mallLogin') }}
-        />
-      )}
-
-      {cloudSaveRequest && (
-        <Modal
-          title={tr('cloudSave.title')}
-          onClose={() => cloudSaveRequest.choose('cancel')}
-          width={440}
-          testId="cloud-save-dialog"
-          footer={(
-            <>
-              <button type="button" data-testid="cloud-save-cancel" style={{ padding: '6px 14px', borderRadius: 6, border: '1px solid #D5D4CD', background: '#fff', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13 }} onClick={() => cloudSaveRequest.choose('cancel')}>
-                {tr('common.cancel')}
-              </button>
-              <button type="button" data-testid="cloud-save-local" style={{ padding: '6px 14px', borderRadius: 6, border: '1px solid #D5D4CD', background: '#fff', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13 }} onClick={() => cloudSaveRequest.choose('local')}>
-                {tr('cloudSave.local')}
-              </button>
-              <button type="button" data-testid="cloud-save-overwrite" style={{ padding: '6px 14px', borderRadius: 6, border: '1px solid #2E6E93', background: '#2E6E93', color: '#fff', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13 }} onClick={() => cloudSaveRequest.choose('overwrite')}>
-                {tr('cloudSave.overwrite')}
-              </button>
-            </>
-          )}
-        >
-          <div style={{ fontSize: 13, lineHeight: 1.7 }}>{tr('cloudSave.message', { name: cloudSaveRequest.origin.name })}</div>
-          <div style={{ marginTop: 8, fontSize: 12, color: '#6B7280' }}>{tr('cloudSave.hint')}</div>
-        </Modal>
       )}
 
       {barcodePreflightDialog}

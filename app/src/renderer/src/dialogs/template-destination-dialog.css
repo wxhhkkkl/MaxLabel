@@ -1,0 +1,160 @@
+.template-dialog {
+  display: grid;
+  gap: 14px;
+  color: #172b40;
+}
+
+.template-dialog-file, .template-save-local {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 11px 12px;
+  border-radius: 8px;
+  background: #f2f7fc;
+  color: #325777;
+  font-size: 13px;
+}
+
+.template-dialog-file { font-weight: 600; }
+.template-dialog-file svg { flex: none; }
+.template-dialog-file span, .template-save-path, .template-save-current {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.template-save-local { flex-wrap: wrap; }
+.template-save-local .template-dialog-button { margin-inline-start: auto; }
+
+.template-save-sources {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.template-save-sources button {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 47px;
+  padding: 8px 12px;
+  border: 1px solid #cbd9ea;
+  border-radius: 8px;
+  background: #fff;
+  color: #274763;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+.template-save-sources button svg { flex: none; color: #195aad; }
+
+.template-dialog-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 5px 14px;
+  border: 1px solid #cfdae6;
+  border-radius: 7px;
+  background: #fff;
+  color: #314e6b;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.template-dialog-button:hover, .template-save-sources button:hover { background: #f1f6fc; }
+.template-dialog-button[aria-pressed='true'], .template-save-sources button[aria-pressed='true'] {
+  border-color: #8eb5e7;
+  background: #eaf3ff;
+  color: #1756a5;
+}
+.template-dialog-button.is-primary { min-width: 88px; background: #195aad; border-color: #195aad; color: #fff; }
+.template-dialog-button.is-primary:hover { background: #134983; }
+.template-dialog button:disabled, .template-dialog-button:disabled { opacity: .55; cursor: default; }
+
+.template-save-browser {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid #dce6f1;
+  border-radius: 9px;
+}
+.template-save-scopes { display: flex; flex-wrap: wrap; gap: 8px; }
+.template-save-browser input {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid #cbd9ea;
+  border-radius: 7px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+}
+.template-save-folder-list {
+  height: 156px;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid #e0e9f2;
+  border-radius: 7px;
+  background: #f8fbff;
+}
+.template-save-folder-list > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 35px;
+  padding: 5px 9px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: #274763;
+  font: inherit;
+  font-size: 13px;
+  text-align: start;
+  cursor: pointer;
+}
+.template-save-folder-list > button:hover { background: #f0f6ff; }
+.template-save-folder-list > button[aria-pressed='true'] {
+  border-color: #b7d1f2;
+  background: #e2efff;
+  color: #1756a5;
+  font-weight: 600;
+}
+.template-save-folder-list > button svg { flex: none; }
+.template-save-folder-list > button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.template-save-list-state {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 9px;
+  color: #526b83;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.template-save-current, .template-dialog-login { color: #526b83; font-size: 13px; }
+.template-dialog-login { margin: 0; }
+.template-save-name { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; font-size: 13px; }
+.template-dialog-error {
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: 7px;
+  background: #fff1ef;
+  color: #a12525;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.template-dialog button:focus-visible, .template-dialog input:focus-visible, .template-dialog-button:focus-visible {
+  outline: 2px solid #246acc;
+  outline-offset: 1px;
+}
+@media (max-width: 480px) {
+  .template-save-name { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+}

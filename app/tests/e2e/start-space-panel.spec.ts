@@ -326,11 +326,11 @@ test('saving a cloud-opened template asks before overwriting the cloud copy', as
     await openPersonalItem(w, '默认模板.msdx')
 
     await w.keyboard.press('Control+s')
-    const dialog = w.locator('[data-testid="cloud-save-dialog"]')
+    const dialog = w.locator('[data-testid="template-save-dialog"]')
     await expect(dialog).toBeVisible()
     await expect(dialog).toContainText('默认模板.msdx')
 
-    await w.locator('[data-testid="cloud-save-overwrite"]').click()
+    await w.locator('[data-testid="template-save-cloud"]').click()
     await expect(dialog).toHaveCount(0)
     await expect(w.locator('[data-testid="status-message"]')).toContainText('已覆盖云端模板')
 
@@ -345,7 +345,7 @@ test('saving a cloud-opened template asks before overwriting the cloud copy', as
     // 每次保存都再次询问；取消不产生云端写入。
     await w.keyboard.press('Control+s')
     await expect(dialog).toBeVisible()
-    await w.locator('[data-testid="cloud-save-cancel"]').click()
+    await w.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
     calls = await shareCalls(launched.app)
     expect(calls).toHaveLength(1)
@@ -368,8 +368,9 @@ test('declining the cloud overwrite saves the template locally', async () => {
     await openPersonalItem(w, '默认模板.msdx')
 
     await w.keyboard.press('Control+s')
-    await expect(w.locator('[data-testid="cloud-save-dialog"]')).toBeVisible()
-    await w.locator('[data-testid="cloud-save-local"]').click()
+    await expect(w.locator('[data-testid="template-save-dialog"]')).toBeVisible()
+    await w.getByTestId('template-save-source-local').click()
+    await w.getByTestId('template-save-local').click()
 
     await expect.poll(async () => {
       try { return (await readFile(localPath, 'utf8')).length } catch { return 0 }
@@ -377,10 +378,11 @@ test('declining the cloud overwrite saves the template locally', async () => {
     expect(await readFile(localPath, 'utf8')).toContain('maxlabel-msdx')
     expect(await shareCalls(launched.app)).toHaveLength(0)
 
-    // 已保存到本地后，再次保存不再询问云端。
+    // 已保存到本机后，统一弹窗的默认位置切换到本机。
     await w.keyboard.press('Control+s')
-    await expect(w.locator('[data-testid="cloud-save-dialog"]')).toHaveCount(0)
-    await w.waitForTimeout(300)
+    await expect(w.getByTestId('template-save-source-local')).toHaveAttribute('aria-pressed', 'true')
+    await w.getByTestId('template-save-local').click()
+    await expect(w.getByTestId('template-save-dialog')).toHaveCount(0)
     expect(await shareCalls(launched.app)).toHaveLength(0)
   } finally {
     await launched.close()
@@ -397,8 +399,8 @@ test('overwriting a cloud .lsdx replaces it with an .msdx item', async () => {
     await openPersonalItem(w, '默认模板.lsdx')
 
     await w.keyboard.press('Control+s')
-    await expect(w.locator('[data-testid="cloud-save-dialog"]')).toBeVisible()
-    await w.locator('[data-testid="cloud-save-overwrite"]').click()
+    await expect(w.locator('[data-testid="template-save-dialog"]')).toBeVisible()
+    await w.locator('[data-testid="template-save-cloud"]').click()
     await expect(w.locator('[data-testid="status-message"]')).toContainText('已覆盖云端模板')
 
     let calls = await shareCalls(launched.app)
@@ -409,8 +411,8 @@ test('overwriting a cloud .lsdx replaces it with an .msdx item', async () => {
 
     // 新 msdx 模板成为后续保存的目标。
     await w.keyboard.press('Control+s')
-    await expect(w.locator('[data-testid="cloud-save-dialog"]')).toBeVisible()
-    await w.locator('[data-testid="cloud-save-overwrite"]').click()
+    await expect(w.locator('[data-testid="template-save-dialog"]')).toBeVisible()
+    await w.locator('[data-testid="template-save-cloud"]').click()
     calls = await shareCalls(launched.app)
     expect(calls.map((call) => call.channel)).toEqual(['create', 'delete', 'update'])
     expect(calls[2].input?.id).toBe(99)
@@ -428,7 +430,7 @@ test('overwriting a cloud .lsdx keeps the original when the new ID is invalid', 
     await stubShareIpc(launched.app, { lsdxContent, createdId: 0 })
     await openPersonalItem(w, '默认模板.lsdx')
     await w.keyboard.press('Control+s')
-    await w.getByTestId('cloud-save-overwrite').click()
+    await w.getByTestId('template-save-cloud').click()
     await expect(w.getByTestId('status-message')).toContainText('原文件已保留')
     expect((await shareCalls(launched.app)).map((call) => call.channel)).toEqual(['create'])
   } finally {
@@ -446,12 +448,12 @@ test('retrying cloud save reuses the replacement and finishes removing the origi
 
     const overwrite = async () => {
       await w.keyboard.press('Control+s')
-      await w.getByTestId('cloud-save-overwrite').click()
+      await w.getByTestId('template-save-cloud').click()
     }
     const status = w.getByTestId('status-message')
     await overwrite()
-    await expect(status).toContainText('旧文件清理失败')
-    await overwrite()
+    await expect(w.getByTestId('template-save-dialog').getByRole('alert')).toContainText('旧文件清理失败')
+    await w.getByTestId('template-save-cloud').click()
     await expect(status).toContainText('已覆盖云端模板')
 
     expect((await shareCalls(launched.app)).map((call) => [call.channel, call.id ?? call.input?.id])).toEqual([

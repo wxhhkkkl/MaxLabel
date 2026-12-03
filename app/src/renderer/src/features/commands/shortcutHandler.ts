@@ -4,6 +4,7 @@ export interface AppShortcutActions {
   /** 画布是当前可交互区域（有文档且没有弹窗遮挡）；Ctrl+A 只在这里全选画布。 */
   canvasActive?: boolean
   save: () => void
+  saveAs: () => void
   create: () => void
   open: () => void
   print: () => void
@@ -67,7 +68,7 @@ export function handleAppShortcut(event: AppShortcutEvent, actions: AppShortcutA
     return true
   }
 
-  if (ctrl && lower === 's') return invoke(actions.save)
+  if (ctrl && lower === 's') return invoke(event.shiftKey ? actions.saveAs : actions.save)
   if (ctrl && lower === 'n') return invoke(actions.create)
   if (ctrl && lower === 'o') return invoke(actions.open)
   if (ctrl && lower === 'p' && actions.hasDocument) return invoke(actions.print)

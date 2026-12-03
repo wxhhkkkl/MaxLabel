@@ -17,6 +17,7 @@ interface Options {
   pageNo?: number
   pageSize?: number
   enabled?: boolean
+  includeContents?: boolean
 }
 
 export interface ShareLibraryState {
@@ -36,7 +37,8 @@ export function useShareLibrary({
   folderId,
   pageNo = 1,
   pageSize = 200,
-  enabled = true
+  enabled = true,
+  includeContents = true
 }: Options): ShareLibraryState {
   const context = useMemo(() => shareContext(options), [options.mallBaseUrl, options.mallTenantId])
   const [overview, setOverview] = useState<ShareSpaceOverview | null>(null)
@@ -79,7 +81,7 @@ export function useShareLibrary({
         setOverview(nextOverview)
         const [foldersResult, pageResult] = await Promise.allSettled([
           fetchShareFolders(context, scope),
-          fetchShareTemplates(context, scope, folderId, pageNo, pageSize)
+          includeContents ? fetchShareTemplates(context, scope, folderId, pageNo, pageSize) : Promise.resolve({ items: [], total: 0 })
         ])
         if (!live) return
         const errors: string[] = []
@@ -99,7 +101,7 @@ export function useShareLibrary({
       }
     })()
     return () => { live = false }
-  }, [context, enabled, folderId, member, options.mallBaseUrl, pageNo, pageSize, revision, scope])
+  }, [context, enabled, folderId, includeContents, member, options.mallBaseUrl, pageNo, pageSize, revision, scope])
 
   return { overview, folders, items, total, loading, error, reload }
 }

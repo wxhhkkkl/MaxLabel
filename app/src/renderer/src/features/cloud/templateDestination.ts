@@ -42,7 +42,8 @@ export function validateTemplateDestination(
   return undefined
 }
 
-export function destinationLabel(scope: TemplateLibraryScope, folderName?: string): string {
-  const library = scope === 1 ? '个人模板库' : '企业模板库'
-  return folderName ? `${library} / ${folderName}` : library
+/** Default template filename for new cloud saves. */
+export function cloudTemplateName(docName: string | undefined, filePath?: string): string {
+  const source = (filePath?.split(/[\\/]/).pop() || docName || '未命名模板').trim()
+  return `${source.replace(/\.(msdx|json|lsdx)$/i, '') || '未命名模板'}.msdx`
 }

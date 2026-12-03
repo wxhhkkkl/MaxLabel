@@ -37,8 +37,6 @@ export interface DocTab {
   startLabel: number
   /** 当前文档对应的可覆盖保存路径；导入 原版 文件时为空。 */
   path?: string
-  /** 本机导入的原版格式；首次保存时询问云端/本机路径。 */
-  importedFrom?: 'lsdx'
   /** 云空间来源；有值时保存前询问是否覆盖云端模板。 */
   cloudOrigin?: CloudOrigin
   /** 另存为时已导出的云图片：对象 id → 相对（或跨盘绝对）链接路径。运行期字段，不写入文档。 */
