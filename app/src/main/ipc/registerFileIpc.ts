@@ -1,7 +1,7 @@
 import { dialog, ipcMain as electronIpcMain, nativeImage, shell, type BrowserWindow } from 'electron'
 import { existsSync, readFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join } from 'node:path'
+import { basename, delimiter, dirname, isAbsolute, join } from 'node:path'
 import { readBoundedFile, validateDatasetSourcePath, validateImagePath } from './validation'
 import { assertPathAccess, grantPath } from './pathAccess'
 import { MAX_IMAGE_DECOMPRESSED_BYTES, MAX_IMAGE_PIXELS } from '../../shared/print/limits'
@@ -81,6 +81,31 @@ export function registerFileIpc(getWindow: () => BrowserWindow | null): void {
       return { ok: true, path: result.filePaths[0] }
     } catch (error) {
       return { ok: false, path: '', message: String((error as { message?: string }).message ?? error), messageKey: 'error.fileAccess' }
+    }
+  })
+  ipcMain.handle('dialog:pickFiles', async (_e, opts?: { filters?: Array<{ name: string; extensions: string[] }> }) => {
+    try {
+      const override = process.env['MAXLABEL_PICK_PATHS']?.trim()
+      const result: { canceled: boolean; filePaths: string[] } = override
+        ? { canceled: false, filePaths: override.split(delimiter).map((item) => item.trim()).filter(Boolean) }
+        : await dialog.showOpenDialog({
+          properties: ['openFile', 'multiSelections'],
+          filters: opts?.filters ?? IMAGE_FILE_FILTERS
+        })
+      if (result.canceled || result.filePaths.length === 0) return { ok: false, paths: [], failures: [] }
+      const paths: string[] = []
+      const failures: Array<{ path: string; message: string; messageKey?: string }> = []
+      for (const filePath of result.filePaths) {
+        try {
+          await grantPath(filePath, ['read'])
+          paths.push(filePath)
+        } catch (error) {
+          failures.push({ path: filePath, message: String((error as { message?: string }).message ?? error), messageKey: 'error.fileAccess' })
+        }
+      }
+      return { ok: paths.length > 0, paths, failures }
+    } catch (error) {
+      return { ok: false, paths: [], failures: [], message: String((error as { message?: string }).message ?? error), messageKey: 'error.fileAccess' }
     }
   })
   ipcMain.handle('dataset:openSource', async (_e, filePath: unknown) => {

@@ -62,7 +62,7 @@ describe('entitlement-driven menu availability', () => {
     expect(item(standard, '数据库(D)', '设置数据库(D)...').disabled).not.toBe(true)
     // 清单里标「高级」或清单外的：云模板、打印历史、电子秤、扩展码制 —— 归专业版。
     expect(item(standard, '查看(V)', '打印历史记录')).toMatchObject({ disabled: true, locked: 'feature' })
-    expect(item(standard, '文件(F)', '分享(T)...')).toMatchObject({ disabled: true, locked: 'feature' })
+    expect(section(standard, '文件(F)').items.some((entry) => entry.label === '分享(T)...')).toBe(false)
     expect(item(standard, '选项(O)', '电子称')).toMatchObject({ disabled: true, locked: 'feature' })
   })
 
@@ -73,7 +73,6 @@ describe('entitlement-driven menu availability', () => {
       for (const [title, label] of [
         ['数据库(D)', '设置数据库(D)...'],
         ['查看(V)', '打印历史记录'],
-        ['文件(F)', '分享(T)...'],
         ['选项(O)', '电子称']
       ] as const) {
         expect(item(state, title, label).disabled, `${edition} ${label}`).not.toBe(true)
@@ -86,7 +85,6 @@ describe('entitlement-driven menu availability', () => {
     const dongle = dongleEntitlement()
     for (const [title, label] of [
       ['文件(F)', '新建(N)'],
-      ['文件(F)', '分享(T)...'],
       ['数据库(D)', '设置数据库(D)...'],
       ['查看(V)', '打印历史记录'],
       ['选项(O)', '电子称']

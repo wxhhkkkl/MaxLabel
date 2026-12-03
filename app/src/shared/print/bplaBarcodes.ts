@@ -1,6 +1,7 @@
-// ---------- BPLA 条码映射与数据校验（手册第 7 章） ----------
+// ---------- BPLA 条码映射与数据校验（手册第 3.4 节） ----------
 //
-// 原生 A–T（带人读文字）/a–z（不带）；二维码只有小写代号 v/w/z。
+// 原生 A–T（带人读文字）/a–z（不带）；V1.9 手册只定义 QR(v) 与 PDF417(z)。
+// Data Matrix 在 V1.9 中没有记录定义，必须走位图兜底。
 
 import type { BarcodeObj, BarcodeOptions } from '../domain/objects'
 
@@ -17,7 +18,6 @@ export const BPLA_BARCODE_CODES: Record<string, string> = {
   itf14: 'L',
   codabar: 'I',
   qrcode: 'v',
-  datamatrix: 'w',
   pdf417: 'z'
 }
 
@@ -45,7 +45,10 @@ export function bplaQrPayload(value: string, options: BarcodeOptions | undefined
   return `${width}20${String(value.length).padStart(4, '0')}${value}`
 }
 
-/** Data Matrix：元素宽度(2) + 反色(1) + 形状(1) + 保留(1) + 数据长度(4) + 数据。 */
+/**
+ * Data Matrix：元素宽度(2) + 反色(1) + 形状(1) + 保留(1) + 数据长度(4) + 数据。
+ * V1.9 手册没有 Data Matrix 记录定义；保留该构造仅供历史参考，不接入原生映射。
+ */
 export function bplaDataMatrixPayload(value: string, options: BarcodeOptions | undefined, dpi = 203): string {
   const width = String(moduleWidthDots(options, dpi)).padStart(2, '0')
   return `${width}100${String(value.length).padStart(4, '0')}${value}`
@@ -66,9 +69,11 @@ export function bplaBarcodeData(symbology: string, value: string, options?: Barc
   if (!value) return undefined
   switch (symbology) {
     case 'code39':
-      return printableAscii(value) && /^[0-9A-Z\-. $/+%]+$/i.test(value) && !value.includes('*') ? value : undefined
+      // 手册合法字符为 0–9、A–Z、$% + - . / 空格；小写交给位图。
+      return printableAscii(value) && /^[0-9A-Z\-. $/+%]+$/.test(value) && !value.includes('*') ? value : undefined
     case 'code93':
-      return printableAscii(value) ? value : undefined
+      // 手册合法字符为 0–9、A–Z、$% + - . / 空格；小写（含特殊控制字符 a–d）交给位图。
+      return printableAscii(value) && /^[0-9A-Z\-. $/+%]+$/.test(value) ? value : undefined
     case 'code128':
       // & 是 Code128 的转义前导符，含 & 时交给位图，避免固件把它解释成控制码。
       return printableAscii(value) && !value.includes('&') ? value : undefined

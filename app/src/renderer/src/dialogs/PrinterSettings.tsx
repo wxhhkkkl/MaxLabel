@@ -494,7 +494,7 @@ export default function PrinterSettings({ printer, onClose, onSave, onHelp }: Pr
                 <option value="tpcl">{L('TPCL（Toshiba TEC）')}</option>
                 <option value="pgl">{L('PGL（Printronix）')}</option>
                 <option value="sato">{L('SATO（SBPL / CLNX）')}</option>
-                <option value="bpla">{L('BPLA（新北洋 SNBC V1.7）')}</option>
+                <option value="bpla">{L('BPLA（新北洋 SNBC V1.9）')}</option>
               </select>
             </FormField>
             <FormField label={L('指令编码')}>

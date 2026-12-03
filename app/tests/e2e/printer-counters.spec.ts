@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { launchApp, makeFixtureTemplate, openPrinterSettingsFromPrintDialog } from './fixtures/electron-app'
+import { launchApp, makeFixtureTemplate, openFixture, openPrinterSettingsFromPrintDialog } from './fixtures/electron-app'
 
 /**
  * 打印机设置里的「设备计数器」：驱动端口读不到设备值时，
@@ -11,7 +11,7 @@ test('printer settings shows counters and explains unsupported ports', async () 
   const w = launched.window
   try {
     await w.locator('[data-testid="start-page"]').waitFor({ timeout: 15_000 })
-    await w.locator('[data-testid="toolbar"] [title="打开标签模版"]').click()
+    await openFixture(w)
     await w.locator('[data-testid="print-dock"]').waitFor({ timeout: 15_000 })
     await openPrinterSettingsFromPrintDialog(w)
 

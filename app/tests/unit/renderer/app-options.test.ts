@@ -24,6 +24,12 @@ describe('AppOptions normalisation and persistence', () => {
     expect(normalizeAppOptions({}).gdiText).toBe(false)
     expect(normalizeAppOptions({ gdiText: true }).gdiText).toBe(true)
     expect(normalizeAppOptions({ gdiText: 'yes' }).gdiText).toBe(false)
+    // 云上传提示与打开模板上次入口：缺失/非法值回落默认。
+    expect(DEFAULTS.cloudUploadPromptDisabled).toBe(false)
+    expect(normalizeAppOptions({ cloudUploadPromptDisabled: true }).cloudUploadPromptDisabled).toBe(true)
+    expect(DEFAULTS.lastOpenTemplateSource).toBe('local')
+    expect(normalizeAppOptions({ lastOpenTemplateSource: 'enterprise' }).lastOpenTemplateSource).toBe('enterprise')
+    expect(normalizeAppOptions({ lastOpenTemplateSource: 'bogus' }).lastOpenTemplateSource).toBe('local')
   })
 
   it('keeps valid enums, booleans and colours', () => {

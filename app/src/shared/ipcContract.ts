@@ -21,7 +21,7 @@ export const IPC_CHANNELS = Object.freeze({
   dbTest: 'db:test', dbQuery: 'db:query', dbCancel: 'db:cancel', dbSaveSecret: 'db:save-secret',
   scaleRead: 'scale:read', scaleTest: 'scale:test', scaleCancel: 'scale:cancel', scaleListPorts: 'scale:list-ports',
   sharedTemplatesList: 'sharedTemplates:list', sharedTemplatesPublish: 'sharedTemplates:publish', sharedTemplatesLoad: 'sharedTemplates:load', sharedTemplatesDelete: 'sharedTemplates:delete',
-  logPrint: 'log:print', logList: 'log:list', imageRead: 'image:read', imageFetchCloud: 'image:fetchCloud', imageExportToDirectory: 'image:exportToDirectory', pickFile: 'dialog:pickFile', pickDir: 'dialog:pickDir', confirmClose: 'dialog:confirmClose',
+  logPrint: 'log:print', logList: 'log:list', imageRead: 'image:read', imageFetchCloud: 'image:fetchCloud', imageExportToDirectory: 'image:exportToDirectory', pickFile: 'dialog:pickFile', pickFiles: 'dialog:pickFiles', pickDir: 'dialog:pickDir', confirmClose: 'dialog:confirmClose',
   datasetOpenSource: 'dataset:openSource',
   closeRequested: 'app:close-requested', closeWindow: 'app:close-window', appConfigLoad: 'app:config-load', appConfigSave: 'app:config-save', logExport: 'log:export', logClear: 'log:clear', logOpen: 'log:open', logDelete: 'log:delete',
   appVersion: 'app:version', appWindowTitle: 'app:window-title',
@@ -516,6 +516,13 @@ export interface MaxLabelAPI {
   /** 另存为时把云图片写进用户选择的本地目录。 */
   exportImagesToDirectory(payload: { items: Array<{ fileName: string; dataUrl: string }>; suggestedDir?: string }): Promise<{ ok: boolean; canceled?: boolean; dir?: string; files?: Array<{ fileName: string; path: string }>; message?: string } & IpcErrorFields>
   pickFile(opts?: { filters?: Array<{ name: string; extensions: string[] }> }): Promise<{ ok: boolean; path?: string; message?: string } & IpcErrorFields>
+  pickFiles(opts?: { filters?: Array<{ name: string; extensions: string[] }> }): Promise<{
+    ok: boolean
+    paths?: string[]
+    failures?: Array<{ path: string; message: string; messageKey?: string }>
+    message?: string
+    messageKey?: string
+  } & IpcErrorFields>
   /** 数据集「查看文件」：用系统默认程序打开导入时的源文件（CSV/TXT/Excel）。 */
   openDatasetSource(filePath: string): Promise<{ ok: boolean; message?: string } & IpcErrorFields>
   /** Electron 44 不再暴露 `File.path`，导入时通过 webUtils 取真实路径。 */

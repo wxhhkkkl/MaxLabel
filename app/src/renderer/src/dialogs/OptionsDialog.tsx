@@ -65,6 +65,10 @@ export interface AppOptions {
   startWithWizard: boolean
   /** 启动时是否检查并提示更新；设置项「不提示更新」勾选时存 false。 */
   updateCheckOnStartup: boolean
+  /** 保存本机文件后是否提示上传到云模板库；用户勾选“不再提示”后为 true。 */
+  cloudUploadPromptDisabled: boolean
+  /** 打开模板页上次使用的入口。 */
+  lastOpenTemplateSource: 'local' | 'personal' | 'enterprise'
   showRulers: boolean
   showGrid: boolean
   /** 编辑区在标签四周留白，显示超出标签范围的对象（仅影响查看，不影响打印）。 */
@@ -114,6 +118,8 @@ export const DEFAULTS: AppOptions = {
   useMultipleDatabaseConnections: false,
   startWithWizard: false,
   updateCheckOnStartup: true,
+  cloudUploadPromptDisabled: false,
+  lastOpenTemplateSource: 'local',
   showRulers: true,
   showGrid: false,
   showOutsideLabel: false,
@@ -173,6 +179,10 @@ export function normalizeAppOptions(value: unknown): AppOptions {
     useMultipleDatabaseConnections: raw.useMultipleDatabaseConnections === true,
     startWithWizard: raw.startWithWizard === true,
     updateCheckOnStartup: raw.updateCheckOnStartup === undefined ? DEFAULTS.updateCheckOnStartup : raw.updateCheckOnStartup !== false,
+    cloudUploadPromptDisabled: raw.cloudUploadPromptDisabled === true,
+    lastOpenTemplateSource: raw.lastOpenTemplateSource === 'personal' || raw.lastOpenTemplateSource === 'enterprise'
+      ? raw.lastOpenTemplateSource
+      : DEFAULTS.lastOpenTemplateSource,
     showRulers: raw.showRulers !== false,
     showGrid: raw.showGrid === true,
     showOutsideLabel: raw.showOutsideLabel === true,
@@ -338,6 +348,9 @@ export default function OptionsDialog({ options, onSave, onClose, onHelp }: Prop
                 </Row>
                 <Row label="不提示更新" hint="启动时不检查、不提示新版本；仍可从帮助菜单手动检查">
                   <input data-testid="update-check-on-startup" type="checkbox" checked={!o.updateCheckOnStartup} onChange={(e) => set({ updateCheckOnStartup: !e.target.checked })} style={{ width: 16, height: 16, cursor: 'pointer' }} />
+                </Row>
+                <Row label="本地保存后提示上传到云模板库">
+                  <input data-testid="cloud-upload-prompt-enabled" type="checkbox" checked={!o.cloudUploadPromptDisabled} onChange={(e) => set({ cloudUploadPromptDisabled: !e.target.checked })} style={{ width: 16, height: 16, cursor: 'pointer' }} />
                 </Row>
                 <Row label="自动旋转输出页面" hint="打印时让内容自动跟随纸张的旋转方向">
                   <input data-testid="auto-rotate-output-page" type="checkbox" checked={o.autoRotateOutput} onChange={(e) => set({ autoRotateOutput: e.target.checked })} style={{ width: 16, height: 16, cursor: 'pointer' }} />

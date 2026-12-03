@@ -128,7 +128,7 @@ Environment caveats:
 - Failure artifacts: `app/test-results/` (trace) and `app/playwright-report/`.
 - The fixture (`tests/e2e/fixtures/electron-app.ts`) isolates each run with its own
   `--user-data-dir` and bounded `app.exit(0)` teardown.
-- Native dialogs are bypassed with `MAXLABEL_OPEN_PATH` (open) and the template save
+- Native dialogs are bypassed with `MAXLABEL_OPEN_PATH` (open), `MAXLABEL_PICK_PATHS` (multi-select template upload), and the template save
   path flow; do not try to drive OS dialogs.
 - Never click the preview's print button; it contacts a real printer.
 

@@ -197,7 +197,7 @@ description: "Task list for BPLA protocol compatibility"
 
 - [x] T065 [US6] Create calibration label generator or fixture template `specs/020-bpla-protocol/calibration-label.md` with corner ruler, Chinese/English text, all barcode types, asymmetric bitmap, 1–10 serial
 - [x] T066 [US6] Add `BplaCalibrationProfile` generic defaults and profile resolution in `src/shared/print/bpla.ts` / `bplaCommands.ts`; add unit tests for profile switching
-- [ ] T067 [US6] Run 203 dpi calibration: C1 text anchor, C2 barcode/HRI anchor, C3 image row order/polarity, C4 width byte order, C5 bar widths, C6 speed/density, C7 300dpi conversion, C8 feed modes, C9 2D prefixes, C10 buffer limit; record actuals in `specs/020-bpla-protocol/calibration.md`
+- [ ] T067 [US6] Run 203 dpi calibration: C1 text anchor, C2 barcode/HRI anchor, C3 image row order/polarity, C4 width byte order, C5 bar widths, C6 speed/density, C7 300dpi conversion, C8 feed modes, C9 2D prefixes, C10 buffer limit; record actuals in `specs/020-bpla-protocol/calibration.md`（阻塞：现场 BTP-L630 仅支持 TSPL/CPCL，需 BPLA 真机）
 - [ ] T068 [US6] Adjust profile constants for any failed calibration item; add regression tests for the calibrated behavior
 - [ ] T069 [US6] Run 300 dpi calibration and 100-label continuous print; record results; verify no cumulative drift >0.5 mm
 - [ ] T070 [US6] Verify status queries on the real device (normal/paused/paper-out), control commands, and batch count; record in `calibration.md`
@@ -222,6 +222,25 @@ description: "Task list for BPLA protocol compatibility"
 - [x] T080 Final constitution self-check: TDD evidence, no data-source parsing in adapter, no duplicate geometry, rollback path documented
 
 ---
+
+## Phase 10: BPLA V1.9 增量（2026-12-02）
+
+**Purpose**: 手册由 V1.7 升到 V1.9 后补齐新增指令、修正与手册不一致的打印行为，并同步文档。
+
+- [x] T081 [P] Add V1.9 system builders `bplaGrayMode`, `bplaWatermark`, `bplaDateTime`, `bplaHorizontalAdjust`, `bplaSensorPositionMode`, `bplaJapaneseAddressing`, `bplaDefaultModule`, `bplaFlashModelQuery`, `bplaRealtimeClock`; write failing tests first
+- [x] T082 [P] Fix `JY` to 4-digit range and convert `topOffsetMm/backfeedMm` from millimetres to dots before sending
+- [x] T083 [P] Use long graphic forms `lhhhhvvvv` / `bhhhhvvvvbbbbssss` above 999 dots instead of truncating
+- [x] T084 [P] Treat ellipses as bitmap-only per V1.9 (“椭圆形（不支持）”) and set `supportsEllipse=false`
+- [x] T085 [P] Emit 2D barcode `c/d=00` per manual examples; stop mapping Data Matrix `w` natively and use bitmap fallback
+- [x] T086 [P] Validate dots-font downloads: types 1/2/3 FLASH-only, zone/bit ranges, 6-digit count for types 2/3
+- [x] T087 [P] Parse `SOH G`/`SOH H` head-damage and test-sample bits; rename reserved `batchMode` to `reservedD`
+- [x] T088 [P] Add direct tests for every previously untested command builder (`maxLabelLength`, `rotateLabel`, `feedSpeed`, maintenance queries, `imagePayload`, etc.)
+- [x] T089 [P] Wire V1.9 maintenance actions into the BPLA status panel (grayscale, watermark, clock, horizontal offset, sensor mode, default module, FLASH model)
+- [x] T090 [P] Update spec/research/plan/data-model/quickstart/contracts/UI text from V1.7 to V1.9 and record V1.9 page numbers
+- [ ] T091 Run C1–C10 on a real BPLA printer; blocked: BTP-L630 is TSPL/CPCL and does not support BPLA
+- [x] T092 Document remaining gaps in `research.md` §7.3 (buffer-overflow warning, auto-status bytes, label-level advanced settings, appendix-only commands)
+
+**Checkpoint**: V1.9 command layer and print-path fixes complete; real-device calibration remains blocked by hardware.
 
 ## Dependencies & Execution Order
 

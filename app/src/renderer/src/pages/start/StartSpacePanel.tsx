@@ -9,12 +9,15 @@ import type {
 import type { AppOptions } from '../../dialogs/OptionsDialog'
 import Modal from '../../dialogs/Modal'
 import ShareFolderMembersDialog from '../../dialogs/ShareFolderMembersDialog'
+import TemplateUploadProgressDialog from '../../dialogs/TemplateUploadProgressDialog'
 import { useI18n } from '../../features/i18n/useI18n'
 import SpacePagination, { hasNextSharePage, SHARE_PAGE_SIZE } from '../../features/cloud/SpacePagination'
 import { fromDocJson } from '../../io/msdx'
 import { renderLabelDataUrl } from '../../print/renderLabel'
 import type { CloudOrigin } from '../../features/workspace/useDocumentWorkspace'
 import { cloudSectionState } from './profile'
+import { runTemplateLibraryUpload } from '../../features/cloud/runTemplateLibraryUpload'
+import type { BatchTemplateUploadItem, BatchTemplateUploadResult } from '../../features/cloud/templateUploadBatch'
 
 export type StartSpace = 'platform' | 'personal' | 'enterprise'
 type SpaceCategory = 'template' | 'image' | 'data'
@@ -294,6 +297,10 @@ export default function StartSpacePanel({ options, member, space, onLoad, onLogi
   const busy = working || listingBusy
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [batchItems, setBatchItems] = useState<BatchTemplateUploadItem[]>([])
+  const [batchResult, setBatchResult] = useState<BatchTemplateUploadResult | null>(null)
+  const [batchOpen, setBatchOpen] = useState(false)
+  const cancelBatch = useRef(false)
   const [permissionsFolder, setPermissionsFolder] = useState<ShareFolderItem | null>(null)
   const [folderDialogOpen, setFolderDialogOpen] = useState(false)
   const [folderName, setFolderName] = useState('')
@@ -504,6 +511,61 @@ export default function StartSpacePanel({ options, member, space, onLoad, onLogi
 
   const upload = async () => {
     if (!canUpload) return
+    setError('')
+    setNotice('')
+
+    // 模板分类：多选 .msdx/.lsdx，逐个转换/上传；其它分类保持原单文件上传。
+    if (category === 'template' && space !== 'platform') {
+      const picked = await window.maxlabel.pickFiles({
+        filters: [{ name: t('start.spaceUpload'), extensions: ['msdx', 'lsdx'] }]
+      })
+      if (!picked.ok || !picked.paths?.length) {
+        if (picked.failures?.length) setError(picked.failures.map((failure) => failure.message).join('；'))
+        return
+      }
+      const scope = space === 'enterprise' ? 2 : 1
+      const targetFolderId = scope === 2
+        ? folderId
+        : personalFolderId != null && personalFolderId > 0 ? personalFolderId : null
+      if (scope === 2 && targetFolderId == null) {
+        setError(t('start.spaceUploadNoFolder'))
+        return
+      }
+      setBusy(true)
+      setBatchItems([])
+      setBatchResult(null)
+      setBatchOpen(true)
+      cancelBatch.current = false
+      try {
+        const result = await runTemplateLibraryUpload({
+          context,
+          scope,
+          folderId: targetFolderId,
+          paths: picked.paths,
+          isCanceled: () => cancelBatch.current,
+          onUpdate: (items) => setBatchItems([...items]),
+          askConflict: async ({ name }) => {
+            const answer = window.prompt(t('templateLibrary.batch.conflictPrompt', { name }), '2')
+            if (answer === '1') return 'overwrite'
+            if (answer === '3') return 'rename'
+            return 'skip'
+          },
+          askRename: async () => window.prompt(t('templateLibrary.batch.renamePrompt')) ?? undefined
+        })
+        setBatchItems(result.items)
+        setBatchResult(result)
+        setNotice(t('templateLibrary.batch.complete', { success: result.successCount, failure: result.failureCount, skipped: result.skippedCount }))
+        const summary = await window.maxlabel.share.overview(context)
+        if (summary.ok && summary.overview) setOverview(summary.overview)
+        setListingRevision((revision) => revision + 1)
+      } catch (reason) {
+        setError((reason as { message?: string })?.message || t('start.spaceUploadFailed'))
+      } finally {
+        setBusy(false)
+      }
+      return
+    }
+
     const picked = await window.maxlabel.pickFile({
       filters: [{ name: t('start.spaceUpload'), extensions: CATEGORY_EXTENSIONS[category] }]
     })
@@ -514,8 +576,6 @@ export default function StartSpacePanel({ options, member, space, onLoad, onLogi
       return
     }
     setBusy(true)
-    setError('')
-    setNotice('')
     try {
       const result = await window.maxlabel.share.content.upload(context, {
         scope: space === 'enterprise' ? 2 : 1,
@@ -1088,6 +1148,15 @@ export default function StartSpacePanel({ options, member, space, onLoad, onLogi
           folder={permissionsFolder}
           onClose={() => setPermissionsFolder(null)}
           onSaved={() => { setPermissionsFolder(null); void refreshFolders() }}
+        />
+      )}
+
+      {batchOpen && (
+        <TemplateUploadProgressDialog
+          items={batchItems}
+          result={batchResult}
+          onCancel={() => { cancelBatch.current = true }}
+          onClose={() => { setBatchOpen(false); setBatchResult(null) }}
         />
       )}
     </section>

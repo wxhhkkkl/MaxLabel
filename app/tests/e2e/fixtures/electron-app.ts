@@ -195,7 +195,16 @@ export async function openFixture(window: Page): Promise<void> {
   for (let attempt = 0; attempt < 2; attempt++) {
     if (await startLink.count()) await startLink.click()
     else await toolbarOpen.click()
-    await window.waitForTimeout(500)
+    await window.waitForTimeout(300)
+    // 021：打开入口先进入统一打开页；本机文件入口再走原生选择器（E2E 用 MAXLABEL_OPEN_PATH 覆盖）。
+    const dialog = window.locator('[data-testid="open-template-dialog"]')
+    if (await dialog.count() && await dialog.isVisible().catch(() => false)) {
+      const localTab = window.locator('[data-testid="open-template-tab-local"]')
+      if (await localTab.count()) await localTab.click()
+      const browse = window.locator('[data-testid="open-template-local-browse"]')
+      if (await browse.count()) await browse.click()
+      await window.waitForTimeout(500)
+    }
     if (!(await window.locator('[data-testid="start-page"]').isVisible().catch(() => false))) break
     // A lingering first-run/other modal may have consumed the first click.
     await window.keyboard.press('Escape').catch(() => undefined)

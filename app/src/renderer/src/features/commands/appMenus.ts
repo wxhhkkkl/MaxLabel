@@ -209,9 +209,6 @@ function editorMenus(deps: AppMenuDeps): MenuSection[] {
       { label: '关闭(C)', shortcut: 'Ctrl+W', action: () => { if (!deps.isStart) void deps.closeTab(deps.active) }, disabled: deps.isStart },
       edit({ label: '保存(S)', shortcut: 'Ctrl+S', action: () => void deps.handleSave(), disabled: deps.isStart || !deps.activeTab?.dirty }),
       edit({ label: '另存为(A)...', action: () => void deps.handleSaveAs(), disabled: deps.isStart }),
-      /* 加速键取真机原文 `分享(T)...`（同态并排图 parity/review/cmp-menu-r119.png，两侧都是有文档态）：
-         文件菜单里 T 未被占用——`打印(P)` / `退出(X)` 用的是别的字母。 */
-      editFeature({ label: '分享(T)...', action: () => deps.setModal('cloudtpl'), disabled: deps.isStart }, 'cloudTemplates'),
       { divider: true, label: '' },
       { label: '打印(P)...', shortcut: 'Ctrl+P', action: () => deps.handlePrint(false), disabled: deps.isStart || deps.busy },
       { label: '打印预览(V)', action: () => void deps.handlePreview(), disabled: deps.isStart || deps.busy },

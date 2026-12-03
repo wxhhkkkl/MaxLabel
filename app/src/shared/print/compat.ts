@@ -61,7 +61,11 @@ export function buildCompatChecklist(printer: PrinterConfig): string[] {
   if (printer.port.type === 'tcp') items.push(`TCP ${printer.port.tcpHost}:${printer.port.tcpPort ?? 9100}：确认打印机网络端口（默认 9100）`)
   if (printer.port.encoding === 'gbk') items.push(`编码 GBK：打印含中文标签，核对中文不乱码`)
   items.push(`条码可读性：用扫码枪扫描 Code128 / QR / DataMatrix，验证可正常识读`)
-  if (!capabilities.supportsEllipse) items.push('椭圆对象：原生指令模式不保证输出，必要时切换驱动打印或预渲染位图')
+  if (!capabilities.supportsEllipse) {
+    items.push(printer.driver === 'bpla'
+      ? '椭圆对象：BPLA V1.9 原生椭圆记录不支持，已自动走位图，检查打印预览与输出'
+      : '椭圆对象：原生指令模式不保证输出，必要时切换驱动打印或预渲染位图')
+  }
   if (!capabilities.supportsRfid) items.push('RFID：当前指令集不提供标准写入能力，必须使用驱动/厂商 SDK 验证')
   if (printer.port.type === 'driver') items.push('驱动打印：确认系统安装对应品牌驱动，标签纸张尺寸与驱动设置一致')
   return items

@@ -24,7 +24,8 @@ describe('BPLA capabilities', () => {
     expect(capabilities.nativeBarcodes.has('code128')).toBe(true)
     expect(capabilities.nativeBarcodes.has('qrcode')).toBe(true)
     expect(capabilities.supportsBitmap).toBe(true)
-    expect(capabilities.supportsEllipse).toBe(true)
+    // V1.9 手册明确椭圆记录不支持。
+    expect(capabilities.supportsEllipse).toBe(false)
     expect(capabilities.supportsRotation).toBe(true)
     expect(capabilities.maxCopies).toBe(9999)
   })
@@ -61,5 +62,15 @@ describe('BPLA capabilities', () => {
       }]
     }), dataCtx()).primitives[0]
     expect(primitiveNeedsRasterization(rounded, printer)).toBe(true)
+  })
+
+  it('rasterises ellipses because the V1.9 firmware does not support the record', () => {
+    const ellipse = resolvePrintScene(sampleDoc({
+      objects: [{
+        id: 'e', type: 'ellipse', x: 1, y: 1, w: 20, h: 10, rotation: 0,
+        fill: '#fff', stroke: '#000', strokeWidth: 0.3
+      }]
+    }), dataCtx()).primitives[0]
+    expect(primitiveNeedsRasterization(ellipse, printer)).toBe(true)
   })
 })

@@ -29,6 +29,8 @@ import StartPage, { type LibItem } from './pages/StartPage'
 import { renewalChannel } from './pages/start/profile'
 import { MALL_ENTERPRISE_CENTER_PATH } from '../../shared/config'
 import ObjectInfoPopup from './dialogs/ObjectInfoPopup'
+import OpenTemplateDialog from './dialogs/OpenTemplateDialog'
+import CloudUploadPromptDialog from './dialogs/CloudUploadPromptDialog'
 import { useBarcodePreflightDialog } from './dialogs/BarcodePreflightDialog'
 import { FIXED_SERVER_URL, loadOptions, saveOptions, type AppOptions, type ToolbarGroupKey } from './dialogs/OptionsDialog'
 import { collectKeyboardLabels, mergeKeyboardOrder } from './dialogs/KeyInputOrderDialog'
@@ -40,6 +42,7 @@ import { useDocumentWorkspace, WORKSPACE_START_KEY as START, type CloudOrigin, t
 import { useDocumentHistory, type DocumentMutation, type DocumentMutationOptions } from './features/workspace/useDocumentHistory'
 import { assertDocumentSavePathAvailable, canonicalDocumentPath, confirmDocumentClosures, DocumentSaveQueue, savedTemplatePath } from './features/workspace/documentPersistence'
 import { useRecentTemplates } from './features/workspace/useRecentTemplates'
+import { cloudUploadName, shouldPromptCloudUpload } from './features/cloud/cloudUploadPrompt'
 import { useViewPreferences } from './features/shell/useViewPreferences'
 import { useAsyncOperation, type AsyncOperation } from './features/shell/useAsyncOperation'
 import { useLicenseStartup } from './features/shell/useLicenseStartup'
@@ -192,6 +195,8 @@ export default function App() {
   const [importWarnings, setImportWarnings] = useState<string[]>([])
   /** 云空间模板保存时询问覆盖云端（保存对话框之外的三选一确认）。 */
   const [cloudSaveRequest, setCloudSaveRequest] = useState<{ origin: CloudOrigin; choose: (choice: CloudSaveChoice) => void } | null>(null)
+  /** 本机保存成功后的云上传提示；null = 不显示。 */
+  const [cloudUploadRequest, setCloudUploadRequest] = useState<{ docName: string; content: string; widthMm: number; heightMm: number } | null>(null)
   /** 企业版点击「购买/续费」时的提示弹窗（续费由管理员办理）。 */
   const [renewNotice, setRenewNotice] = useState(false)
   // 空串 = 不指定，由 ObjectPropsDialog 落到该对象类型的第一个页签（文字/条码是「数据源」）。
@@ -991,7 +996,7 @@ export default function App() {
     setStatus(tr('status.formatApplied', { w, h }))
   }
 
-  const handleOpen = async () => {
+  const handleOpenLocalFile = async () => {
     try {
       const r = await window.maxlabel.openTemplate(options.language)
       if (r.canceled) return
@@ -1024,6 +1029,9 @@ export default function App() {
       setStatus(tr('status.openFailed', { message: localizedError(err) }))
     }
   }
+
+  /** 文件/起始页「打开」：先进入统一打开页，由本机文件入口再调用原生选择器。 */
+  const handleOpen = async () => { setModal('openTemplate') }
 
   const askCloudSave = useCallback((origin: CloudOrigin): Promise<CloudSaveChoice> => new Promise((resolve) => {
     let settled = false
@@ -1174,6 +1182,18 @@ export default function App() {
             ? { ...latest, path: fp, dirty: false }
             : { ...latest, path: fp })
           setStatus(tr('status.saved', { path: fp }))
+          if (shouldPromptCloudUpload({
+            disabled: options.cloudUploadPromptDisabled,
+            cloudOrigin: Boolean(current.cloudOrigin),
+            localFileSaved: true
+          })) {
+            setCloudUploadRequest({
+              docName: cloudUploadName(current.doc.name, fp),
+              content: toMsdx(current.doc),
+              widthMm: current.doc.widthMm,
+              heightMm: current.doc.heightMm
+            })
+          }
           return true
         }
         return false
@@ -1186,7 +1206,7 @@ export default function App() {
         }
       }
     }))
-  }, [addRecent, askCloudSave, entitlement.editable, overwriteCloudTemplate, patchTab, tabsRef, tr])
+  }, [addRecent, askCloudSave, entitlement.editable, options.cloudUploadPromptDisabled, options.language, overwriteCloudTemplate, patchTab, tabsRef, tr])
 
   const handleSave = async () => {
     if (activeTab) await saveTab(activeTab)
@@ -2327,6 +2347,43 @@ export default function App() {
             if (patch.locked !== (target.locked === true)) toggleLayerLock(target.id)
             setLayerDialog(null)
           }}
+        />
+      )}
+
+      {modal === 'openTemplate' && (
+        <OpenTemplateDialog
+          options={options}
+          member={mallMember}
+          recents={recents}
+          onClose={() => setModal(null)}
+          onOpenLocal={() => { setModal(null); void handleOpenLocalFile() }}
+          onOpenRecent={(item) => { setModal(null); void handleOpenRecent(item) }}
+          onOpenCloud={(content, name, origin) => { setModal(null); void loadCloudContent(content, name, origin) }}
+          onSourceChange={(source) => {
+            const next = { ...options, lastOpenTemplateSource: source }
+            setOptions(next)
+            saveOptions(next)
+          }}
+          onLogin={() => setModal('mallLogin')}
+        />
+      )}
+
+      {cloudUploadRequest && (
+        <CloudUploadPromptDialog
+          options={options}
+          member={mallMember}
+          docName={cloudUploadRequest.docName}
+          content={cloudUploadRequest.content}
+          widthMm={cloudUploadRequest.widthMm}
+          heightMm={cloudUploadRequest.heightMm}
+          onClose={() => setCloudUploadRequest(null)}
+          onDisablePrompt={() => {
+            const next = { ...options, cloudUploadPromptDisabled: true }
+            setOptions(next)
+            saveOptions(next)
+          }}
+          onUploaded={(name) => setStatus(tr('status.cloudUploaded', { name }))}
+          onLogin={() => { setCloudUploadRequest(null); setModal('mallLogin') }}
         />
       )}
 

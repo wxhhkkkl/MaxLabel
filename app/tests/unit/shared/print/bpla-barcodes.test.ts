@@ -40,7 +40,8 @@ describe('BPLA barcode code map', () => {
     expect(BPLA_BARCODE_CODES.itf14).toBe('L')
     expect(BPLA_BARCODE_CODES.codabar).toBe('I')
     expect(BPLA_BARCODE_CODES.qrcode).toBe('v')
-    expect(BPLA_BARCODE_CODES.datamatrix).toBe('w')
+    // V1.9 手册没有 Data Matrix 记录，必须走位图兜底。
+    expect(BPLA_BARCODE_CODES.datamatrix).toBeUndefined()
     expect(BPLA_BARCODE_CODES.pdf417).toBe('z')
     expect([...BPLA_NATIVE_BARCODES].sort()).toEqual(Object.keys(BPLA_BARCODE_CODES).sort())
   })
@@ -70,6 +71,8 @@ describe('BPLA barcode payload rules', () => {
   it('rejects invalid charset, length and special Code128 escapes', () => {
     expect(bplaBarcodePayload(bar({ symbology: 'ean13' }), '12345')).toBeUndefined()
     expect(bplaBarcodePayload(bar({ symbology: 'code39' }), 'abc*def')).toBeUndefined()
+    expect(bplaBarcodePayload(bar({ symbology: 'code39' }), 'abc-123')).toBeUndefined()
+    expect(bplaBarcodePayload(bar({ symbology: 'code93' }), 'abc-123')).toBeUndefined()
     expect(bplaBarcodePayload(bar({ symbology: 'interleaved2of5' }), '12A4')).toBeUndefined()
     expect(bplaBarcodePayload(bar(), 'A&B')).toBeUndefined()
     expect(bplaBarcodePayload(bar(), '中文')).toBeUndefined()
@@ -105,5 +108,6 @@ describe('BPLA native barcode eligibility', () => {
     expect(bplaNativeBarcodeEligible(bar({ barcodeStretch: true }), '12345678')).toBe(false)
     expect(bplaNativeBarcodeEligible(bar({ barcodeOptions: { code39Check: 'check' } as never }), '12345678')).toBe(false)
     expect(bplaNativeBarcodeEligible(bar({ barcodeOptions: { xSizeFixed: true } }), '12345678')).toBe(false)
+    expect(bplaNativeBarcodeEligible(bar({ symbology: 'datamatrix' }), 'DM-1')).toBe(false)
   })
 })

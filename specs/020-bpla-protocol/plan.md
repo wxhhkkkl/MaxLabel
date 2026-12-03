@@ -6,7 +6,7 @@
 
 ## Summary
 
-为 MaxLabel 新增新北洋 BPLA V1.7 指令集：独立 `CommandSet='bpla'`、`shared/print/bpla*.ts` 适配器只消费 `ResolvedPrintScene`，按“原生优先 + 位图兜底”输出标签；名称含 BPLA 的机型与 `.lsdx` 模板自动切换，既有 TSPL 模板不变。协议层覆盖手册四类指令与六种记录；状态查询复用现有双向查询通道；真机完成 203/300 dpi 校准。
+为 MaxLabel 新增新北洋 BPLA V1.9 指令集：独立 `CommandSet='bpla'`、`shared/print/bpla*.ts` 适配器只消费 `ResolvedPrintScene`，按“原生优先 + 位图兜底”输出标签；名称含 BPLA 的机型与 `.lsdx` 模板自动切换，既有 TSPL 模板不变。协议层覆盖手册四类指令与六种记录；状态查询复用现有双向查询通道；真机完成 203/300 dpi 校准。
 
 ## Technical Context
 
@@ -146,10 +146,18 @@ app/tests/
 - **M3 完成**：模板持久化、打印机属性、默认指令集、字体列表/预览、内置目录映射。
 - **M4 完成**：SOH A/F/G/H 读取、批处理数量、暂停/继续/停止/软复位；端口不支持/超时/非法响应分类。
 - **M5 完成（命令层 + 维护 UI）**：连续域、全局寄存器、格式存储/调用、清区域、域替换、资源下载/删除/压缩/内存命令；版本/传感器/内存/自检/测试页入口。
-- **M6 待真机**：C1–C10 校准、100 张连续打印、真机状态验证；结果回填 `calibration.md` 后再锁定 profile。
+- **M6 待真机**：C1–C10 校准、100 张连续打印、真机状态验证；结果回填 `calibration.md` 后再锁定 profile。当前没有 BPLA 真机（BTP-L630 仅支持 TSPL/CPCL），该项阻塞。
 - 已通过：目标 Vitest 套件（48 文件/461 测试）、`npm run typecheck`、`npm run typecheck:test`、相关 E2E（printer-counters、template-printer）。
 - 未自动化：真机打印/扫描、实际位图行序与条宽语义；见 `calibration.md`。
 
 ## Complexity Tracking
 
 无宪法违规。唯一新增复杂度是“全量手册命令层”，但通过纯函数 + 契约测试隔离，不扩散到业务层。
+
+## V1.9 增量实施状态（2026-12-02）
+
+- 手册升级到 V1.9（82 页）；新增 `#D/#E/B/JX/Js/JJ/X/KU/STX T` 构造器与 UI 维护入口。
+- 修正 `JY/Kf` 毫米→点换算与 4 位 `JY`；大尺寸图形改用长格式；椭圆与 Data Matrix 改为位图兜底；二维条码 `c/d=00`。
+- 点阵字体下载补充类型 1/2/3 校验；状态解析补充打印头损坏。
+- 真机校准仍因缺少 BPLA 硬件阻塞，未伪造结果。
+- 明确未覆盖项见 [research.md](./research.md) §7.3（缓冲超限告警、自动状态字节、标签级高级设置、附录专有指令）。

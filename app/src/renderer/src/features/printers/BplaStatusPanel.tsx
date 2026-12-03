@@ -1,8 +1,16 @@
 import { useState } from 'react'
 import type { PrinterConfig } from '../../../../shared/domain/printer'
 import type { BplaStatus } from '../../../../shared/print/bplaStatus'
+import {
+  bplaDateTime,
+  bplaDefaultModule,
+  bplaGrayMode,
+  bplaHorizontalAdjust,
+  bplaSensorPositionMode,
+  bplaWatermark
+} from '../../../../shared/print/bplaCommands'
 import { useI18n } from '../i18n/useI18n'
-import { bplaControl, bplaMaintenance, readBplaStatus, type BplaControlAction, type BplaMaintenanceAction, type BplaStatusReading } from './printerStatus'
+import { bplaControl, bplaMaintenance, bplaSendMaintenance, readBplaStatus, type BplaControlAction, type BplaMaintenanceAction, type BplaStatusReading } from './printerStatus'
 
 interface Props {
   printer: PrinterConfig
@@ -12,7 +20,7 @@ const STATUS_FIELDS: Array<[keyof BplaStatus, string]> = [
   ['interpreterBusy', 'printer.bpla.interpreterBusy'],
   ['paperOut', 'printer.bpla.paperOut'],
   ['ribbonOut', 'printer.bpla.ribbonOut'],
-  ['batchMode', 'printer.bpla.batchMode'],
+  ['testSamplePrinted', 'printer.bpla.testSamplePrinted'],
   ['printerBusy', 'printer.bpla.printerBusy'],
   ['paused', 'printer.bpla.paused'],
   ['labelMissing', 'printer.bpla.labelMissing'],
@@ -21,7 +29,8 @@ const STATUS_FIELDS: Array<[keyof BplaStatus, string]> = [
   ['headOverheat', 'printer.bpla.headOverheat'],
   ['headUp', 'printer.bpla.headUp'],
   ['cutterTimeout', 'printer.bpla.cutterTimeout'],
-  ['lostLabel', 'printer.bpla.lostLabel']
+  ['lostLabel', 'printer.bpla.lostLabel'],
+  ['headDamaged', 'printer.bpla.headDamaged']
 ]
 
 const FAILURE_KEY: Record<string, string> = {
@@ -74,6 +83,39 @@ export default function BplaStatusPanel({ printer }: Props) {
     } catch (error) {
       setMaintenanceText(t('printer.bpla.controlFailed', { message: error instanceof Error ? error.message : String(error) }))
     }
+  }
+
+  const sendAdvanced = async (text: string) => {
+    setMaintenanceText(t('printer.bpla.sending'))
+    try {
+      const result = await bplaSendMaintenance(printer, text)
+      setMaintenanceText(result.ok
+        ? t('printer.bpla.controlOk')
+        : t('printer.bpla.controlFailed', { message: result.message ?? result.reason ?? '' }))
+    } catch (error) {
+      setMaintenanceText(t('printer.bpla.controlFailed', { message: error instanceof Error ? error.message : String(error) }))
+    }
+  }
+
+  const setWatermark = () => {
+    const name = window.prompt(t('printer.bpla.advanced.watermarkPrompt'))
+    if (!name) return
+    try {
+      void sendAdvanced(bplaWatermark(name.trim()))
+    } catch (error) {
+      setMaintenanceText(t('printer.bpla.controlFailed', { message: error instanceof Error ? error.message : String(error) }))
+    }
+  }
+
+  const setHorizontalOffset = () => {
+    const input = window.prompt(t('printer.bpla.advanced.horizontalPrompt'))
+    if (input === null) return
+    const value = Number(input)
+    if (!Number.isInteger(value) || Math.abs(value) > 9999) {
+      setMaintenanceText(t('printer.bpla.advanced.invalidNumber'))
+      return
+    }
+    void sendAdvanced(bplaHorizontalAdjust(value))
   }
 
   const status = reading?.status
@@ -133,6 +175,7 @@ export default function BplaStatusPanel({ printer }: Props) {
           ['version', 'printer.bpla.maintenance.version'],
           ['sensors', 'printer.bpla.maintenance.sensors'],
           ['memory', 'printer.bpla.maintenance.memory'],
+          ['flash-model', 'printer.bpla.maintenance.flashModel'],
           ['self-test', 'printer.bpla.maintenance.selfTest'],
           ['head-test', 'printer.bpla.maintenance.headTest'],
           ['ram-test', 'printer.bpla.maintenance.ramTest'],
@@ -144,6 +187,25 @@ export default function BplaStatusPanel({ printer }: Props) {
           </button>
         ))}
       </div>
+
+      <div style={{ marginTop: 8, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {([
+          ['bpla-advanced-gray-on', 'printer.bpla.advanced.grayOn', () => void sendAdvanced(bplaGrayMode(true))],
+          ['bpla-advanced-gray-off', 'printer.bpla.advanced.grayOff', () => void sendAdvanced(bplaGrayMode(false))],
+          ['bpla-advanced-watermark', 'printer.bpla.advanced.watermark', setWatermark],
+          ['bpla-advanced-datetime', 'printer.bpla.advanced.datetime', () => void sendAdvanced(bplaDateTime(new Date()))],
+          ['bpla-advanced-horizontal', 'printer.bpla.advanced.horizontal', setHorizontalOffset],
+          ['bpla-advanced-sensor-front', 'printer.bpla.advanced.sensorFront', () => void sendAdvanced(bplaSensorPositionMode('front'))],
+          ['bpla-advanced-sensor-back', 'printer.bpla.advanced.sensorBack', () => void sendAdvanced(bplaSensorPositionMode('back'))],
+          ['bpla-advanced-default-ram', 'printer.bpla.advanced.defaultRam', () => void sendAdvanced(bplaDefaultModule('A'))],
+          ['bpla-advanced-default-flash', 'printer.bpla.advanced.defaultFlash', () => void sendAdvanced(bplaDefaultModule('B'))]
+        ] as Array<[string, string, () => void]>).map(([testId, label, action]) => (
+          <button key={testId} type="button" data-testid={testId} onClick={action} style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid #D5D4CD', background: '#fff', cursor: 'pointer', fontSize: 12, color: '#2E6E93' }}>
+            {t(label)}
+          </button>
+        ))}
+      </div>
+
       {maintenanceText && (
         <pre data-testid="bpla-maintenance-output" style={{ marginTop: 8, padding: 8, borderRadius: 6, background: '#fff', border: '1px solid #E5E3DC', fontSize: 12, whiteSpace: 'pre-wrap', maxHeight: 180, overflow: 'auto' }}>{maintenanceText}</pre>
       )}

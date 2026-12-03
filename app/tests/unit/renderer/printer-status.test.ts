@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { bplaControl, readBplaStatus } from '@/features/printers/printerStatus'
+import { bplaControl, bplaMaintenance, bplaSendMaintenance, readBplaStatus } from '@/features/printers/printerStatus'
 import { printerConfig } from '../../helpers/factories'
 
 const tcpPrinter = printerConfig({
@@ -71,6 +71,33 @@ describe('BPLA status reading', () => {
     const reading = await readBplaStatus(tcpPrinter)
     expect(reading).toMatchObject({ ok: false, reason: 'invalid' })
   })
+
+  it('falls back to SOH H when both string formats are invalid', async () => {
+    stubMaxlabel(async (payload) => {
+      if (payload.text === '\x01G' || payload.text === '\x01A') return { ok: true, text: 'bad' }
+      if (payload.text === '\x01H') return { ok: true, text: '\x00\x08\r' }
+      if (payload.text === '\x01E') return { ok: true, text: '0000\r' }
+      return { ok: false, message: 'unexpected' }
+    })
+    const reading = await readBplaStatus(tcpPrinter)
+    expect(reading.ok).toBe(true)
+    expect(reading.status?.source).toBe('soh-h')
+    expect(reading.status?.headUp).toBe(true)
+  })
+
+  it('falls back to SOH F when the two-byte format is unavailable', async () => {
+    stubMaxlabel(async (payload) => {
+      if (payload.text === '\x01G' || payload.text === '\x01A') return { ok: true, text: 'bad' }
+      if (payload.text === '\x01H') return { ok: false, message: 'unsupported' }
+      if (payload.text === '\x01F') return { ok: true, text: '\x40\r' }
+      if (payload.text === '\x01E') return { ok: true, text: '0000\r' }
+      return { ok: false, message: 'unexpected' }
+    })
+    const reading = await readBplaStatus(tcpPrinter)
+    expect(reading.ok).toBe(true)
+    expect(reading.status?.source).toBe('soh-f')
+    expect(reading.status?.paperOut).toBe(true)
+  })
 })
 
 describe('BPLA real-time control', () => {
@@ -88,6 +115,30 @@ describe('BPLA real-time control', () => {
   it('refuses control on non-direct ports', async () => {
     const send = stubMaxlabel(async () => ({ ok: true }))
     const result = await bplaControl(printerConfig({ driver: 'bpla', port: { type: 'driver', encoding: 'utf8' } }), 'pause')
+    expect(result).toMatchObject({ ok: false, reason: 'unsupported' })
+    expect(send).not.toHaveBeenCalled()
+  })
+})
+
+describe('BPLA maintenance commands', () => {
+  it('sends arbitrary maintenance commands over direct ports', async () => {
+    const send = stubMaxlabel(async () => ({ ok: true }))
+    const result = await bplaSendMaintenance(tcpPrinter, '\x02#D1')
+    expect(result.ok).toBe(true)
+    expect((send.mock.calls as unknown[][])[0][0]).toMatchObject({ text: '\x02#D1' })
+  })
+
+  it('queries the FLASH model and keeps static maintenance actions', async () => {
+    const query = vi.fn(async (payload: { text: string }) => ({ ok: true, text: payload.text === '\x02KU' ? 'FLASH:MX25L' : '' }))
+    stubMaxlabel(query)
+    const flash = await bplaMaintenance(tcpPrinter, 'flash-model')
+    expect(flash).toMatchObject({ ok: true, text: 'FLASH:MX25L' })
+    expect(query).toHaveBeenCalledWith(expect.objectContaining({ text: '\x02KU' }))
+  })
+
+  it('refuses maintenance commands on non-direct ports', async () => {
+    const send = stubMaxlabel(async () => ({ ok: true }))
+    const result = await bplaSendMaintenance(printerConfig({ driver: 'bpla', port: { type: 'driver', encoding: 'utf8' } }), '\x02#D1')
     expect(result).toMatchObject({ ok: false, reason: 'unsupported' })
     expect(send).not.toHaveBeenCalled()
   })
