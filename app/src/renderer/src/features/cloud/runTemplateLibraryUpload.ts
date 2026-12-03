@@ -32,13 +32,13 @@ export async function runTemplateLibraryUpload(request: TemplateLibraryUploadReq
     findExisting: (name) => findShareTemplateByName(
       request.context,
       request.scope,
-      request.folderId ?? (request.scope === 1 ? 0 : null),
+      request.folderId,
       name
     ),
     create: async ({ name, content }) => {
       const result = await window.maxlabel.share.content.create(request.context, {
         scope: request.scope,
-        folderId: request.folderId ?? (request.scope === 1 ? 0 : null),
+        folderId: request.folderId ?? undefined,
         contentType: 1,
         name,
         content

@@ -55,9 +55,11 @@ export async function findShareTemplateByName(
 ): Promise<ShareContentItem | undefined> {
   const target = name.trim()
   if (!target) return undefined
+  // 个人根目录不向服务端传 folderId（服务端会拒绝 0），但仍只匹配根目录内容。
+  const rootOnly = scope === 1 && folderId == null
   for (let pageNo = 1; ; pageNo++) {
     const page = await fetchShareTemplates(context, scope, folderId, pageNo, pageSize)
-    const found = page.items.find((item) => item.name === target)
+    const found = page.items.find((item) => item.name === target && (!rootOnly || item.folderId == null))
     if (found) return found
     if (page.items.length < pageSize || page.total <= pageNo * pageSize) return undefined
   }

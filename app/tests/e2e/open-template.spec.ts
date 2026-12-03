@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
-import { launchApp, makeFixtureTemplate, openFixture, type LaunchedApp } from './fixtures/electron-app'
+import { appRoot, launchApp, makeFixtureTemplate, openFixture, type LaunchedApp } from './fixtures/electron-app'
+import { join } from 'node:path'
 
 const member = JSON.stringify({
   userId: 7,
@@ -258,6 +259,52 @@ test('cloud upload succeeds after a retry and the prompt can be re-enabled', asy
     await w.locator('[data-testid="options-save"]').click()
     await w.keyboard.press('Control+s')
     await expect(w.locator('[data-testid="cloud-upload-prompt"]')).toBeVisible({ timeout: 15_000 })
+  } finally {
+    await launched.close()
+  }
+})
+
+test('saving an imported lsdx asks for cloud or local destination', async () => {
+  const launched = await launchApp({
+    MAXLABEL_TEST_MALL_MEMBER: member,
+    MAXLABEL_OPEN_PATH: join(appRoot, 'fixtures', 'lsdx', 'minimal.lsdx')
+  })
+  const w = launched.window
+  try {
+    await stubShare(launched.app)
+    await openFixture(w)
+    const dismiss = w.getByRole('button', { name: '知道了' })
+    if (await dismiss.isVisible().catch(() => false)) await dismiss.click()
+    await w.keyboard.press('Control+s')
+    await expect(w.locator('[data-testid="imported-save-dialog"]')).toBeVisible({ timeout: 15_000 })
+    await w.waitForTimeout(300)
+    await w.locator('[data-testid="imported-save-cloud"]').click()
+    await expect(w.locator('[data-testid="imported-save-dialog"]')).toHaveCount(0, { timeout: 15_000 })
+  } finally {
+    await launched.close()
+  }
+})
+
+test('saving an lsdx reopened from recent also asks for cloud or local destination', async () => {
+  const launched = await launchApp({
+    MAXLABEL_TEST_MALL_MEMBER: member,
+    MAXLABEL_OPEN_PATH: join(appRoot, 'fixtures', 'lsdx', 'minimal.lsdx')
+  })
+  const w = launched.window
+  try {
+    await stubShare(launched.app)
+    await openFixture(w)
+    const dismissFirst = w.getByRole('button', { name: '知道了' })
+    if (await dismissFirst.isVisible().catch(() => false)) await dismissFirst.click()
+    await w.keyboard.press('Control+w')
+    await expect(w.locator('[data-testid="start-page"]')).toBeVisible({ timeout: 15_000 })
+    await w.locator('[data-testid="start-recent-item"]').first().click()
+    await expect(w.locator('[data-testid="start-page"]')).toBeHidden({ timeout: 15_000 })
+    await w.waitForTimeout(600)
+    const dismissSecond = w.getByRole('button', { name: '知道了' })
+    if (await dismissSecond.isVisible().catch(() => false)) await dismissSecond.click()
+    await w.keyboard.press('Control+s')
+    await expect(w.locator('[data-testid="imported-save-dialog"]')).toBeVisible({ timeout: 15_000 })
   } finally {
     await launched.close()
   }

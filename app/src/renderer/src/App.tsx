@@ -31,6 +31,7 @@ import { MALL_ENTERPRISE_CENTER_PATH } from '../../shared/config'
 import ObjectInfoPopup from './dialogs/ObjectInfoPopup'
 import OpenTemplateDialog from './dialogs/OpenTemplateDialog'
 import CloudUploadPromptDialog from './dialogs/CloudUploadPromptDialog'
+import ImportedTemplateSaveDialog from './dialogs/ImportedTemplateSaveDialog'
 import { useBarcodePreflightDialog } from './dialogs/BarcodePreflightDialog'
 import { FIXED_SERVER_URL, loadOptions, saveOptions, type AppOptions, type ToolbarGroupKey } from './dialogs/OptionsDialog'
 import { collectKeyboardLabels, mergeKeyboardOrder } from './dialogs/KeyInputOrderDialog'
@@ -124,6 +125,7 @@ function openCloud(language: Language, onError?: (message: string) => void): voi
 
 /** 云空间模板保存：覆盖云端 / 存到本地 / 取消。 */
 type CloudSaveChoice = 'overwrite' | 'local' | 'cancel'
+type ImportedSaveChoice = { kind: 'local' } | { kind: 'cancel' } | { kind: 'cloud'; origin: CloudOrigin }
 
 /** 打开 MaxLabelMall 门面站窗口（设置里未配置商城地址时给出可见提示）。 */
 /**
@@ -197,6 +199,14 @@ export default function App() {
   const [cloudSaveRequest, setCloudSaveRequest] = useState<{ origin: CloudOrigin; choose: (choice: CloudSaveChoice) => void } | null>(null)
   /** 本机保存成功后的云上传提示；null = 不显示。 */
   const [cloudUploadRequest, setCloudUploadRequest] = useState<{ docName: string; content: string; widthMm: number; heightMm: number } | null>(null)
+  /** 本机导入的 .lsdx 首次保存：选择云端或本地路径。 */
+  const [importedSaveRequest, setImportedSaveRequest] = useState<{
+    docName: string
+    content: string
+    widthMm: number
+    heightMm: number
+    resolve: (choice: ImportedSaveChoice) => void
+  } | null>(null)
   /** 企业版点击「购买/续费」时的提示弹窗（续费由管理员办理）。 */
   const [renewNotice, setRenewNotice] = useState(false)
   // 空串 = 不指定，由 ObjectPropsDialog 落到该对象类型的第一个页签（文字/条码是「数据源」）。
@@ -872,7 +882,7 @@ export default function App() {
     await settled
   }, [options.language, tr])
 
-  const openDoc = useCallback((d: LabelDoc, title?: string, path?: string, cloudOrigin?: CloudOrigin) => {
+  const openDoc = useCallback((d: LabelDoc, title?: string, path?: string, cloudOrigin?: CloudOrigin, importedFrom?: 'lsdx') => {
     const pendingOwner = path && pendingSavePathsRef.current.get(canonicalDocumentPath(path))
     if (pendingOwner && tabsRef.current.some((tab) => tab.key === pendingOwner)) {
       setActive(pendingOwner)
@@ -891,7 +901,7 @@ export default function App() {
     const name = title ?? safeDocument.name ?? tr('common.untitledLabel')
     // 打印对话框的「打印数量」默认一页的枚数（真机 8 = A4 2×4），停靠面板的「打印数量」默认 1，两处独立。
     const pageLabels = Math.max(1, (safeDocument.layout?.rows ?? 1) * (safeDocument.layout?.cols ?? 1))
-    setTabs((ts) => [...ts, { key, title: name, doc: safeDocument, selectedId: null, count: 1, printCount: pageLabels, copies: 1, datasetName: '', zoom: 1, tool: 'select', recordIdx: 0, startLabel: 1, path, ...(cloudOrigin ? { cloudOrigin } : {}), dirty: false, revision: 0 }])
+    setTabs((ts) => [...ts, { key, title: name, doc: safeDocument, selectedId: null, count: 1, printCount: pageLabels, copies: 1, datasetName: '', zoom: 1, tool: 'select', recordIdx: 0, startLabel: 1, path, ...(cloudOrigin ? { cloudOrigin } : {}), ...(importedFrom ? { importedFrom } : {}), dirty: false, revision: 0 }])
     setActive(key)
     setSelectedIn(key, null)
     // 原版 的“最近的文件”只记录已打开/保存的文件；新建的未命名文档不进入该列表。
@@ -1017,7 +1027,9 @@ export default function App() {
       openDoc(
         ready,
         ready.name,
-        isLsdx ? undefined : filePath
+        isLsdx ? undefined : filePath,
+        undefined,
+        isLsdx ? 'lsdx' : undefined
       )
       if (isLsdx && filePath) addRecent(ready.name ?? tr('common.untitledLabel'), filePath)
       setStatus(tr('status.opened', { path: filePath }) + (warnings.length ? tr('status.openWarningsInline', { count: warnings.length }) : ''))
@@ -1041,6 +1053,22 @@ export default function App() {
         if (settled) return
         settled = true
         setCloudSaveRequest(null)
+        resolve(choice)
+      }
+    })
+  }), [])
+
+  const askImportedTemplateSave = useCallback((current: DocTab): Promise<ImportedSaveChoice> => new Promise((resolve) => {
+    let settled = false
+    setImportedSaveRequest({
+      docName: cloudUploadName(current.doc.name),
+      content: toMsdx(current.doc),
+      widthMm: current.doc.widthMm,
+      heightMm: current.doc.heightMm,
+      resolve: (choice) => {
+        if (settled) return
+        settled = true
+        setImportedSaveRequest(null)
         resolve(choice)
       }
     })
@@ -1137,6 +1165,15 @@ export default function App() {
             if (choice === 'cancel') return false
             if (choice === 'overwrite') return await overwriteCloudTemplate(current, current.cloudOrigin)
           }
+          if (!current.cloudOrigin && current.importedFrom === 'lsdx') {
+            const choice = await askImportedTemplateSave(current)
+            if (choice.kind === 'cancel') return false
+            if (choice.kind === 'cloud') {
+              patchTab(current.key, (latest) => ({ ...latest, cloudOrigin: choice.origin, dirty: false }))
+              setStatus(tr('status.cloudUploaded', { name: choice.origin.name }))
+              return true
+            }
+          }
           const selected = savedTemplatePath(await window.maxlabel.selectTemplateSavePath(current.doc.name, options.language))
           if (!selected) return false
           targetPath = selected
@@ -1206,7 +1243,7 @@ export default function App() {
         }
       }
     }))
-  }, [addRecent, askCloudSave, entitlement.editable, options.cloudUploadPromptDisabled, options.language, overwriteCloudTemplate, patchTab, tabsRef, tr])
+  }, [addRecent, askCloudSave, askImportedTemplateSave, entitlement.editable, options.cloudUploadPromptDisabled, options.language, overwriteCloudTemplate, patchTab, tabsRef, tr])
 
   const handleSave = async () => {
     if (activeTab) await saveTab(activeTab)
@@ -1255,7 +1292,9 @@ export default function App() {
       openDoc(
         ready,
         ready.name ?? item.name,
-        isLsdx ? undefined : filePath
+        isLsdx ? undefined : filePath,
+        undefined,
+        isLsdx ? 'lsdx' : undefined
       )
       if (isLsdx && filePath) addRecent(ready.name ?? item.name, filePath)
       setStatus(tr('status.recentOpened', { path: filePath }) + (warnings.length ? tr('status.recentWarningsInline', { count: warnings.length }) : ''))
@@ -2364,6 +2403,21 @@ export default function App() {
             setOptions(next)
             saveOptions(next)
           }}
+          onLogin={() => setModal('mallLogin')}
+        />
+      )}
+
+      {importedSaveRequest && (
+        <ImportedTemplateSaveDialog
+          options={options}
+          member={mallMember}
+          docName={importedSaveRequest.docName}
+          content={importedSaveRequest.content}
+          widthMm={importedSaveRequest.widthMm}
+          heightMm={importedSaveRequest.heightMm}
+          onLocalSave={() => importedSaveRequest.resolve({ kind: 'local' })}
+          onCloudSaved={(origin) => importedSaveRequest.resolve({ kind: 'cloud', origin })}
+          onCancel={() => importedSaveRequest.resolve({ kind: 'cancel' })}
           onLogin={() => setModal('mallLogin')}
         />
       )}

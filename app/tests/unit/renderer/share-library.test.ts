@@ -28,6 +28,21 @@ describe('share library helpers', () => {
     expect(page).toHaveBeenCalledTimes(2)
   })
 
+  it('matches only root-folder items when the personal root is requested', async () => {
+    const page = vi.fn(async () => ({
+      ok: true,
+      items: [
+        { id: 1, scope: 1, folderId: 10, contentType: 1, name: 'target.msdx' },
+        { id: 2, scope: 1, folderId: null, contentType: 1, name: 'target.msdx' }
+      ],
+      total: 2
+    }))
+    vi.stubGlobal('window', { maxlabel: { share: { content: { page } } } })
+    const found = await findShareTemplateByName(context, 1, null, 'target.msdx', 10)
+    expect(found).toMatchObject({ id: 2, folderId: null })
+    expect(page).toHaveBeenCalledWith(context, expect.not.objectContaining({ folderId: expect.anything() }))
+  })
+
   it('returns undefined for a missing name after scanning all pages', async () => {
     const page = vi.fn(async () => ({ ok: true, items: [{ id: 1, scope: 1, contentType: 1, name: 'a.msdx' }], total: 1 }))
     vi.stubGlobal('window', { maxlabel: { share: { content: { page } } } })

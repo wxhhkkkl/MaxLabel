@@ -52,7 +52,7 @@ export default function CloudUploadPromptDialog({
       }
       const result = await window.maxlabel.share.content.create(context, {
         scope: destination.scope,
-        folderId: destination.folderId ?? (destination.scope === 1 ? 0 : null),
+        folderId: destination.folderId ?? undefined,
         contentType: 1,
         name: docName,
         content,

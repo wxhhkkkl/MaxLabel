@@ -31,6 +31,10 @@ function stubApi(overrides: {
 
 afterEach(() => { vi.restoreAllMocks() })
 
+function configFolderId(input: unknown): unknown {
+  return (input as { folderId?: unknown } | undefined)?.folderId
+}
+
 describe('template library batch upload orchestration', () => {
   it('queries the target folder before creating each converted template', async () => {
     const api = stubApi()
@@ -42,9 +46,11 @@ describe('template library batch upload orchestration', () => {
       askConflict: async () => 'skip'
     })
     expect(result).toMatchObject({ successCount: 2, failureCount: 0, skippedCount: 0 })
-    expect(api.page).toHaveBeenCalledWith(context, expect.objectContaining({ scope: 1, folderId: 0, contentType: 1 }))
+    expect(api.page).toHaveBeenCalledWith(context, expect.objectContaining({ scope: 1, contentType: 1 }))
+    expect(configFolderId((api.page.mock.calls[0] as unknown[])[1])).toBeUndefined()
     expect(api.create).toHaveBeenCalledTimes(2)
     expect(api.create.mock.calls.map((call) => (call[1] as { name: string }).name)).toEqual(['one.msdx', 'old.msdx'])
+    for (const call of api.create.mock.calls) expect((call[1] as { folderId?: number }).folderId).toBeUndefined()
     expect(api.openTemplatePath).toHaveBeenCalledTimes(2)
   })
 
