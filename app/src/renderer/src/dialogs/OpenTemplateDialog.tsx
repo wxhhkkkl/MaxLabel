@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import Modal from './Modal'
+import { IData, INew, INext, IOpen, IRecord, IRefresh } from '../editor/icons'
+import './open-template-dialog.css'
 import LText from '../features/i18n/LText'
 import type { AppOptions } from './OptionsDialog'
 import type { MallMember, ShareContentItem } from '../../../shared/ipcContract'
 import { useI18n } from '../features/i18n/useI18n'
-import { useShareLibrary, type ShareLibraryState } from '../features/cloud/useShareLibrary'
+import { useShareLibrary } from '../features/cloud/useShareLibrary'
 import { shareContext } from '../features/cloud/shareLibrary'
 import { libraryAccessState, normalizeOpenTemplateSource, type OpenTemplateSource } from '../features/cloud/openTemplateState'
 import type { CloudOrigin } from '../features/workspace/useDocumentWorkspace'
@@ -26,26 +28,11 @@ interface Props {
   onLogin: () => void
 }
 
-const button: React.CSSProperties = {
-  padding: '5px 12px', borderRadius: 6, border: '1px solid #D5D4CD', background: '#fff',
-  cursor: 'pointer', fontSize: 12.5, fontFamily: 'inherit', color: '#2E6E93'
-}
-const rowStyle: React.CSSProperties = {
-  border: '1px solid #E4E3DD', borderRadius: 8, padding: '8px 10px', display: 'flex',
-  alignItems: 'center', justifyContent: 'space-between', gap: 10, background: '#fff'
-}
-const thumbStyle: React.CSSProperties = {
-  width: 56, height: 40, objectFit: 'contain', border: '1px solid #E8E7E2', borderRadius: 4, background: '#fff'
-}
-const treeNodeStyle = (active: boolean, depth = 0): React.CSSProperties => ({
-  display: 'block', width: '100%', textAlign: 'left', border: 0, borderRadius: 6,
-  padding: `7px 8px 7px ${10 + depth * 14}px`, margin: '1px 0', cursor: 'pointer',
-  fontFamily: 'inherit', fontSize: 12.5, color: active ? '#1A4F6E' : '#374151',
-  background: active ? '#EAF1FF' : 'transparent', fontWeight: active ? 600 : 400
-})
-const treeHeading: React.CSSProperties = {
-  margin: '14px 8px 5px', fontSize: 11, color: '#9CA3AF', letterSpacing: 0.3
-}
+const sources = [
+  { id: 'local', label: '本机文件', icon: IOpen },
+  { id: 'personal', label: '个人模板库', icon: IRecord },
+  { id: 'enterprise', label: '企业模板库', icon: IData }
+] as const
 
 function formatTime(value: string | undefined, language: string): string {
   if (!value) return '—'
@@ -76,6 +63,7 @@ export default function OpenTemplateDialog({
   }, [enterpriseFolderId, enterprise.folders])
 
   const changeSource = (next: OpenTemplateSource) => {
+    setOpenError('')
     setSource(next)
     onSourceChange(next)
   }
@@ -97,163 +85,173 @@ export default function OpenTemplateDialog({
       } else {
         setOpenError(result.error || t('templateLibrary.open.failed'))
       }
+    } catch (error) {
+      setOpenError(error instanceof Error ? error.message : t('templateLibrary.open.failed'))
     } finally {
       setOpening(null)
     }
   }
 
-  const renderPersonalTree = (parentId: number | null, depth: number): React.ReactNode[] =>
+  const library = source === 'personal' ? personal : enterprise
+  const access = source === 'personal' ? personalAccess : enterpriseAccess
+  const folderId = source === 'personal' ? personalFolderId : enterpriseFolderId
+  const folder = library.folders.find((item) => item.id === folderId)
+  const showFolders = source !== 'local' && !!library.overview && access.canBrowse && !!options.mallBaseUrl
+  const activeLabel = sources.find((item) => item.id === source)!.label
+
+  const selectFolder = (id: number | null) => {
+    setOpenError('')
+    if (source === 'personal') setPersonalFolderId(id)
+    else setEnterpriseFolderId(id)
+  }
+
+  const folderButton = (id: number | null, label: React.ReactNode, depth = 0, testId?: string) => (
+    <button
+      key={String(id)}
+      type="button"
+      data-testid={testId}
+      className="open-picker-folder"
+      aria-pressed={id === folderId}
+      style={{ paddingInlineStart: 10 + Math.min(depth, 4) * 12 }}
+      onClick={() => selectFolder(id)}
+    ><span aria-hidden="true"><IOpen /></span><span>{label}</span></button>
+  )
+
+  const renderPersonalTree = (parentId: number | null, depth: number, ancestors = new Set<number>()): React.ReactNode[] =>
     personal.folders
-      .filter((folder) => (folder.parentId ?? null) === parentId)
-      .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
-      .flatMap((folder) => [
-        <button
-          key={folder.id}
-          type="button"
-          data-testid="open-template-personal-folder"
-          style={treeNodeStyle(source === 'personal' && personalFolderId === folder.id, depth)}
-          onClick={() => { setPersonalFolderId(folder.id); changeSource('personal') }}
-        >{folder.name}</button>,
-        ...renderPersonalTree(folder.id, depth + 1)
+      .filter((item) => (item.parentId ?? null) === parentId && !ancestors.has(item.id))
+      .sort((a, b) => a.name.localeCompare(b.name, language))
+      .flatMap((item) => [
+        folderButton(item.id, item.name, depth, 'open-template-personal-folder'),
+        ...renderPersonalTree(item.id, depth + 1, new Set([...ancestors, item.id]))
       ])
 
-  const renderLibraryContent = (
-    library: ShareLibraryState,
-    access: ReturnType<typeof libraryAccessState>
-  ) => {
-    if (!member) {
-      return (
-        <div style={{ padding: '48px 0', textAlign: 'center', fontSize: 13, color: '#6B7280' }}>
-          <div style={{ marginBottom: 10 }}>{t('templateLibrary.access.loginRequired')}</div>
-          <button type="button" data-testid="open-template-login" style={button} onClick={onLogin}><LText text="登录"/></button>
-        </div>
-      )
+  const renderLibraryContent = () => {
+    if (!member) return (
+      <div className="open-picker-empty">
+        <span className="open-picker-empty-icon" aria-hidden="true"><IOpen /></span>
+        <span>{t('templateLibrary.access.loginRequired')}</span>
+        <button type="button" data-testid="open-template-login" className="open-picker-action is-primary" onClick={onLogin}><LText text="登录" /></button>
+      </div>
+    )
+    if (!options.mallBaseUrl) return (
+      <div data-testid="open-template-library-error" className="open-picker-empty is-error" role="alert">{t('templateLibrary.access.mallNotConfigured')}</div>
+    )
+    const libraryError = (className: string) => (
+      <div data-testid="open-template-library-error" className={className} role="alert">
+        <span>{library.error}</span>
+        <button type="button" data-testid="open-template-library-retry" className="open-picker-action" onClick={library.reload}>
+          <IRefresh />{t('templateLibrary.access.retry')}
+        </button>
+      </div>
+    )
+    if (library.error && (!library.overview || !access.canBrowse || !library.items.length)) {
+      return libraryError('open-picker-empty is-error')
     }
-    if (!options.mallBaseUrl) {
-      return <div data-testid="open-template-library-error" style={{ padding: '48px 0', textAlign: 'center', fontSize: 13, color: '#B3261E' }}>{t('templateLibrary.access.mallNotConfigured')}</div>
-    }
-    if (!library.overview && !library.error) {
-      return <div data-testid="open-template-library-loading" style={{ padding: '48px 0', textAlign: 'center', fontSize: 13, color: '#6B7280' }}><LText text="加载中…"/></div>
-    }
-    if (library.error && !library.overview) {
-      return (
-        <div data-testid="open-template-library-error" style={{ padding: '48px 0', textAlign: 'center', fontSize: 13, color: '#B3261E' }}>
-          <div style={{ marginBottom: 10 }}>{library.error}</div>
-          <button type="button" data-testid="open-template-library-retry" style={button} onClick={library.reload}>{t('templateLibrary.access.retry')}</button>
-        </div>
-      )
-    }
-    if (!access.canBrowse) {
-      return <div style={{ padding: '48px 0', textAlign: 'center', fontSize: 13, color: '#B3261E' }}>{access.message ? t(access.message) : t('templateLibrary.open.unavailable')}</div>
-    }
+    if (library.loading || !library.overview) return (
+      <div data-testid="open-template-library-loading" className="open-picker-empty" role="status">{t('common.loading')}</div>
+    )
+    if (!access.canBrowse) return (
+      <div className="open-picker-empty" role="status">{access.message ? t(access.message) : t('templateLibrary.open.unavailable')}</div>
+    )
+    if (!library.items.length) return (
+      <div className="open-picker-empty"><span aria-hidden="true" className="open-picker-empty-icon"><INew /></span><LText text="暂无模板" /></div>
+    )
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {library.error && <div style={{ fontSize: 12, color: '#B3261E' }}>{library.error}</div>}
-        {openError && <div style={{ fontSize: 12, color: '#B3261E' }}>{openError}</div>}
-        {library.loading && <div style={{ fontSize: 12, color: '#6B7280' }}><LText text="加载中…"/></div>}
-        {!library.loading && !library.error && library.items.length === 0 && (
-          <div style={{ padding: '48px 0', textAlign: 'center', fontSize: 13, color: '#9CA3AF' }}><LText text="暂无模板"/></div>
-        )}
-        <div style={{ maxHeight: 380, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <>
+        {library.error && libraryError('open-picker-error is-inline')}
+        {openError && <div className="open-picker-error" role="alert">{openError}</div>}
+        <ul className="open-picker-list">
           {library.items.map((item) => (
-            <div key={item.id} style={rowStyle} data-testid="open-template-library-item">
-              <div style={{ display: 'flex', gap: 10, alignItems: 'center', minWidth: 0 }}>
-                {item.thumb ? <img src={item.thumb} alt={item.name} style={thumbStyle} /> : <span style={{ ...thumbStyle, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: '#9CA3AF' }}>—</span>}
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: 13, fontWeight: 600 }}>{item.name}</div>
-                  <div style={{ fontSize: 11, color: '#6B7280', marginTop: 2 }}>
-                    {formatTime(item.createTime, language)} · {Math.ceil((item.sizeBytes ?? 0) / 1024)} KB
-                  </div>
+            <li key={item.id} className="open-picker-row" data-testid="open-template-library-item">
+              <span className="open-picker-thumb" aria-hidden="true">
+                {item.thumb ? <img src={item.thumb} alt="" loading="lazy" /> : <INew />}
+              </span>
+              <div className="open-picker-item">
+                <div className="open-picker-name" title={item.name}>{item.name}</div>
+                <div className="open-picker-meta">
+                  {item.createTime && <span>{formatTime(item.createTime, language)}</span>}
+                  {!!item.sizeBytes && <span>{Math.ceil(item.sizeBytes / 1024)} KB</span>}
                 </div>
               </div>
-              <button type="button" style={button} disabled={opening === item.id} onClick={() => void collect(item)}>
-                {opening === item.id ? <LText text="打开中…"/> : <LText text="打开"/>}
+              <button type="button" className="open-picker-action" disabled={opening !== null} onClick={() => void collect(item)}>
+                {opening === item.id ? <LText text="打开中…" /> : <LText text="打开" />}
               </button>
-            </div>
+            </li>
           ))}
-        </div>
-      </div>
+        </ul>
+      </>
     )
   }
 
-  const activeTitle = source === 'local'
-    ? t('start.localFiles')
-    : source === 'personal'
-      ? t('start.personalSpace')
-      : t('start.enterpriseSpace')
-
   return (
-    <Modal title={t('templateLibrary.open.title')} onClose={onClose} width={860}>
-      <div data-testid="open-template-dialog" style={{ display: 'flex', minHeight: 480, border: '1px solid #ECEBE6', borderRadius: 10, overflow: 'hidden' }}>
-        <aside style={{ width: 228, flexShrink: 0, borderRight: '1px solid #ECEBE6', background: '#FAFAF8', padding: '8px 8px 12px', overflow: 'auto' }}>
-          <button
-            type="button"
-            data-testid="open-template-tab-local"
-            style={treeNodeStyle(source === 'local')}
-            onClick={() => changeSource('local')}
-          ><LText text="本机文件"/></button>
-
-          <div style={treeHeading}><LText text="个人模板库"/></div>
-          <button
-            type="button"
-            data-testid="open-template-tab-personal"
-            style={treeNodeStyle(source === 'personal')}
-            onClick={() => changeSource('personal')}
-          ><LText text="全部内容"/></button>
-          <button
-            type="button"
-            style={treeNodeStyle(source === 'personal' && personalFolderId === 0)}
-            onClick={() => { setPersonalFolderId(0); changeSource('personal') }}
-          ><LText text="根目录"/></button>
-          {renderPersonalTree(null, 0)}
-
-          <div style={treeHeading}><LText text="企业模板库"/></div>
-          <button
-            type="button"
-            data-testid="open-template-tab-enterprise"
-            style={treeNodeStyle(source === 'enterprise')}
-            onClick={() => changeSource('enterprise')}
-          ><LText text="全部内容"/></button>
-          <div data-testid="open-template-enterprise-folder">
-            {enterprise.folders.map((folder) => (
-              <button
-                key={folder.id}
-                type="button"
-                data-testid="open-template-enterprise-folder-item"
-                style={treeNodeStyle(source === 'enterprise' && enterpriseFolderId === folder.id, 1)}
-                onClick={() => { setEnterpriseFolderId(folder.id); changeSource('enterprise') }}
-              >{folder.name}</button>
+    <Modal title={t('templateLibrary.open.title')} onClose={onClose} width={920} stableContentHeight={560}>
+      <div data-testid="open-template-dialog" className="open-picker">
+        <aside className="open-picker-sidebar">
+          <div className="open-picker-sources">
+            {sources.map(({ id, label, icon: SourceIcon }) => (
+              <button key={id} type="button" data-testid={'open-template-tab-' + id}
+                className="open-picker-source" aria-pressed={source === id} onClick={() => changeSource(id)}>
+                <span aria-hidden="true"><SourceIcon /></span><span><LText text={label} /></span>
+              </button>
             ))}
-            {enterprise.folders.length === 0 && <div style={{ ...treeNodeStyle(false, 1), color: '#9CA3AF', cursor: 'default' }}><LText text="暂无可用文件夹"/></div>}
           </div>
-        </aside>
-
-        <main style={{ flex: 1, minWidth: 0, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', borderBottom: '1px solid #F0F0EC', paddingBottom: 8 }}>
-            <div style={{ fontSize: 14, fontWeight: 600 }}>{activeTitle}</div>
-            {source === 'personal' && <div style={{ fontSize: 11, color: '#6B7280' }}>{personalFolderId === null ? t('start.allContent') : personalFolderId === 0 ? t('start.rootFolder') : ''}</div>}
-            {source === 'enterprise' && <div style={{ fontSize: 11, color: '#6B7280' }}>{enterprise.folders.find((folder) => folder.id === enterpriseFolderId)?.name ?? ''}</div>}
-          </div>
-
-          {source === 'local' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div>
-                <button type="button" data-testid="open-template-local-browse" style={{ ...button, background: '#2E6E93', color: '#fff', borderColor: '#2E6E93' }} onClick={onOpenLocal}><LText text="浏览本机文件…"/></button>
-              </div>
-              <div style={{ fontSize: 12, color: '#6B7280' }}><LText text="最近使用"/></div>
-              <div style={{ maxHeight: 360, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {recents.length === 0 && <div style={{ fontSize: 13, color: '#9CA3AF', padding: '48px 0', textAlign: 'center' }}><LText text="暂无最近文件"/></div>}
-                {recents.map((item, index) => (
-                  <button key={`${item.path ?? item.name}-${index}`} type="button" onClick={() => onOpenRecent(item)} style={{ ...rowStyle, cursor: 'pointer', textAlign: 'left' }}>
-                    <span style={{ fontSize: 13 }}>{item.name}</span>
-                    <span style={{ fontSize: 11, color: '#6B7280' }}>{item.path || t('templateLibrary.open.relocate')}</span>
-                  </button>
-                ))}
-              </div>
+          {showFolders && (
+            <div className="open-picker-folders" data-testid={source === 'enterprise' ? 'open-template-enterprise-folder' : undefined}>
+              <h3>{t('start.personalFolders')}</h3>
+              {source === 'personal' ? (
+                <>
+                  {folderButton(null, t('start.allContent'))}
+                  {folderButton(0, t('start.rootFolder'))}
+                  {renderPersonalTree(null, 0)}
+                </>
+              ) : (
+                library.folders.length ? library.folders.map((item) => folderButton(item.id, item.name, 0, 'open-template-enterprise-folder-item'))
+                  : <div className="open-picker-no-folders"><LText text="暂无可用文件夹" /></div>
+              )}
             </div>
           )}
-          {source === 'personal' && renderLibraryContent(personal, personalAccess)}
-          {source === 'enterprise' && renderLibraryContent(enterprise, enterpriseAccess)}
+        </aside>
+
+        <main className="open-picker-main">
+          <header className="open-picker-header">
+            <div className="open-picker-heading">
+              <h2>{source === 'local' ? <LText text="最近使用" /> : <LText text={activeLabel} />}</h2>
+              {source !== 'local' && showFolders && (
+                <div className="open-picker-location" title={folder?.name}>
+                  {folder?.name ?? (folderId === 0 ? t('start.rootFolder') : t('start.allContent'))}
+                </div>
+              )}
+            </div>
+            {source === 'local' ? (
+              <button type="button" data-testid="open-template-local-browse" className="open-picker-action is-primary" onClick={onOpenLocal}>
+                <IOpen /><LText text="浏览本机文件…" />
+              </button>
+            ) : showFolders && (
+              <button type="button" className="open-picker-action is-icon" title={t('start.refreshFiles')} aria-label={t('start.refreshFiles')}
+                disabled={library.loading} onClick={library.reload}><IRefresh /></button>
+            )}
+          </header>
+          <div key={source + ':' + (source === 'local' ? '' : folderId)} className="open-picker-content">
+            {source === 'local' ? (
+              recents.length ? (
+                <ul className="open-picker-list">
+                  {recents.map((item, index) => (
+                    <li key={(item.path ?? item.name) + '-' + index}>
+                      <button type="button" className="open-picker-row is-clickable" onClick={() => onOpenRecent(item)}>
+                        <span className="open-picker-file-icon" aria-hidden="true"><INew /></span>
+                        <span className="open-picker-item">
+                          <span className="open-picker-name" title={item.name}>{item.name}</span>
+                          <span className="open-picker-path" title={item.path}>{item.path || t('templateLibrary.open.relocate')}</span>
+                        </span>
+                        <span className="open-picker-chevron" aria-hidden="true"><INext /></span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : <div className="open-picker-empty"><span className="open-picker-empty-icon" aria-hidden="true"><IRecord /></span><LText text="暂无最近文件" /></div>
+            ) : renderLibraryContent()}
+          </div>
         </main>
       </div>
     </Modal>
