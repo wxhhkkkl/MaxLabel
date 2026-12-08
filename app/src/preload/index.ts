@@ -92,6 +92,7 @@ const api: MaxLabelAPI = {
   fetchCloudImage: (reference: string) => ipcRenderer.invoke(IPC_CHANNELS.imageFetchCloud, reference),
   exportImagesToDirectory: (payload: Parameters<MaxLabelAPI['exportImagesToDirectory']>[0]) => ipcRenderer.invoke(IPC_CHANNELS.imageExportToDirectory, payload),
   pickFile: (opts?: { filters?: Array<{ name: string; extensions: string[] }> }) => ipcRenderer.invoke(IPC_CHANNELS.pickFile, opts),
+  pickFiles: (opts?: { filters?: Array<{ name: string; extensions: string[] }> }) => ipcRenderer.invoke(IPC_CHANNELS.pickFiles, opts),
   openDatasetSource: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.datasetOpenSource, filePath),
   // Electron 44 起 File.path 被移除；导入数据时用这个拿到真实路径（无路径的虚拟文件返回空串）。
   getPathForFile: (file: File) => { try { return (file as File & { path?: string }).path ?? '' } catch { return '' } },
@@ -147,7 +148,9 @@ const api: MaxLabelAPI = {
     shared: {
       list: (context: { baseUrl: string; tenantId: number }, keyword?: string, category?: string) => ipcRenderer.invoke(IPC_CHANNELS.mallSharedList, context, keyword, category),
       load: (context: { baseUrl: string; tenantId: number }, id: number) => ipcRenderer.invoke(IPC_CHANNELS.mallSharedLoad, context, id)
-    }
+    },
+    purchasedLabels: (context: { baseUrl: string; tenantId: number }) => ipcRenderer.invoke(IPC_CHANNELS.mallPurchasedLabels, context),
+    openProduct: (context: { baseUrl: string; tenantId: number }, keyword: string) => ipcRenderer.invoke(IPC_CHANNELS.mallOpenProduct, context, keyword)
   },
   share: {
     overview: (context: { baseUrl: string; tenantId: number }) => ipcRenderer.invoke(IPC_CHANNELS.shareOverview, context),

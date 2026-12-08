@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '../features/i18n/useI18n'
 import { localizePropertyLabel } from '../../../shared/i18n/property.en-US'
 import { localizeIpcMessage } from '../../../shared/i18n/translate'
@@ -35,6 +35,13 @@ interface Props {
   onSave: (p: PrinterConfig) => void
   onHelp?: () => void
 }
+
+/** 选中 USB 端口后自动补建 Windows 打印队列的状态。 */
+type UsbQueueStatus =
+  | { kind: 'idle' }
+  | { kind: 'creating'; port: string }
+  | { kind: 'created' | 'reused'; port: string; queue?: string }
+  | { kind: 'failed'; port: string; message?: string }
 
 /**
  * 真机底排按钮原文（round-121 取证）。
@@ -86,6 +93,8 @@ export default function PrinterSettings({ printer, onClose, onSave, onHelp }: Pr
   })
   const [comPorts, setComPorts] = useState<string[]>([])
   const [usbPrinterPorts, setUsbPrinterPorts] = useState<string[]>([])
+  const [usbQueueStatus, setUsbQueueStatus] = useState<UsbQueueStatus>({ kind: 'idle' })
+  const usbQueueRequest = useRef(0)
   const [installedPrinters, setInstalledPrinters] = useState<Array<{ name: string; displayName: string; isDefault?: boolean }>>([])
   const [portsLoading, setPortsLoading] = useState(false)
   // `installedPrinters` 用于对话框标题里的默认打印机名；选择打印机本身不在这里做。
@@ -161,6 +170,35 @@ export default function PrinterSettings({ printer, onClose, onSave, onHelp }: Pr
     } finally {
       setPortsLoading(false)
     }
+  }
+
+  /**
+   * 选中 USB 端口：如果该端口只有 PnP 设备、还没有 Windows 队列，
+   * 用 Generic / Text Only 驱动自动补建，保证 USB 直连发送时能找到队列。
+   * 已有队列时 ensure 只查询并复用，不会重复创建。
+   */
+  const selectUsbPort = (value: string) => {
+    setPort({ usbPort: value || undefined })
+    const request = ++usbQueueRequest.current
+    if (!value) {
+      setUsbQueueStatus({ kind: 'idle' })
+      return
+    }
+    setUsbQueueStatus({ kind: 'creating', port: value })
+    const hint = p.printerName?.trim() || p.model?.trim() || 'Generic'
+    void window.maxlabel.ensurePrinterQueue(value, hint)
+      .then((result) => {
+        if (usbQueueRequest.current !== request) return
+        if (!result.ok) {
+          setUsbQueueStatus({ kind: 'failed', port: value, message: result.message })
+          return
+        }
+        setUsbQueueStatus({ kind: result.created ? 'created' : 'reused', port: value, queue: result.queueName })
+      })
+      .catch((error) => {
+        if (usbQueueRequest.current !== request) return
+        setUsbQueueStatus({ kind: 'failed', port: value, message: error instanceof Error ? error.message : String(error) })
+      })
   }
 
   const refreshPrinters = async () => {
@@ -290,7 +328,7 @@ export default function PrinterSettings({ printer, onClose, onSave, onHelp }: Pr
       width={660}
       footer={
         <>
-          <button type="button" data-testid="printer-settings-save" onClick={save} disabled={!!portError} title={portError ?? undefined} style={{ padding: '7px 16px', borderRadius: 8, border: '1px solid #2E6E93', background: portError ? '#A8B8C1' : '#2E6E93', color: '#fff', cursor: portError ? 'not-allowed' : 'pointer', fontSize: 13, fontWeight: 600 }}>
+          <button type="button" data-testid="printer-settings-save" onClick={save} disabled={!!portError || usbQueueStatus.kind === 'creating'} title={portError ?? undefined} style={{ padding: '7px 16px', borderRadius: 8, border: '1px solid #2E6E93', background: portError || usbQueueStatus.kind === 'creating' ? '#A8B8C1' : '#2E6E93', color: '#fff', cursor: portError || usbQueueStatus.kind === 'creating' ? 'not-allowed' : 'pointer', fontSize: 13, fontWeight: 600 }}>
             {t('common.ok')}
           </button>
           <button type="button" data-testid="printer-settings-cancel" onClick={onClose} style={{ padding: '7px 16px', borderRadius: 8, border: '1px solid #D5D4CD', background: '#fff', cursor: 'pointer', fontSize: 13 }}>
@@ -494,7 +532,7 @@ export default function PrinterSettings({ printer, onClose, onSave, onHelp }: Pr
                 <option value="tpcl">{L('TPCL（Toshiba TEC）')}</option>
                 <option value="pgl">{L('PGL（Printronix）')}</option>
                 <option value="sato">{L('SATO（SBPL / CLNX）')}</option>
-                <option value="bpla">{L('BPLA（新北洋 SNBC V1.7）')}</option>
+                <option value="bpla">{L('BPLA（新北洋 SNBC V1.9）')}</option>
               </select>
             </FormField>
             <FormField label={L('指令编码')}>
@@ -626,7 +664,7 @@ export default function PrinterSettings({ printer, onClose, onSave, onHelp }: Pr
             {p.port.type === 'usb' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <select data-testid="printer-port-usb" value={p.port.usbPort ?? ''} onChange={(e) => setPort({ usbPort: e.target.value || undefined })} style={{ ...fullStyle, flex: 1 }} disabled={portsLoading}>
+                  <select data-testid="printer-port-usb" value={p.port.usbPort ?? ''} onChange={(e) => selectUsbPort(e.target.value)} style={{ ...fullStyle, flex: 1 }} disabled={portsLoading}>
                     {portsLoading && <option value="">{L('正在检测…')}</option>}
                     {!portsLoading && usbPrinterPorts.length === 0 && <option value="">{L('未检测到 USB 打印机端口')}</option>}
                     {p.port.usbPort && !usbPrinterPorts.includes(p.port.usbPort) && <option value={p.port.usbPort}>{L('当前配置：')}{p.port.usbPort}</option>}
@@ -634,6 +672,18 @@ export default function PrinterSettings({ printer, onClose, onSave, onHelp }: Pr
                   </select>
                   <button type="button" data-testid="printer-port-refresh-usb" onClick={() => void refreshPorts()} disabled={portsLoading} style={{ ...selStyle, width: 106, cursor: portsLoading ? 'wait' : 'pointer' }}>{t('printer.port.refreshUsb')}</button>
                 </div>
+                {usbQueueStatus.kind !== 'idle' && usbQueueStatus.port === (p.port.usbPort ?? '') && (
+                  <div
+                    data-testid="printer-port-usb-queue-status"
+                    role="status"
+                    style={{ fontSize: 12, color: usbQueueStatus.kind === 'failed' ? '#B42318' : '#4B5563' }}
+                  >
+                    {usbQueueStatus.kind === 'creating' && t('printer.port.queueCreating')}
+                    {usbQueueStatus.kind === 'created' && t('printer.port.queueCreated', { queue: usbQueueStatus.queue ?? usbQueueStatus.port })}
+                    {usbQueueStatus.kind === 'reused' && t('printer.port.queueReused', { queue: usbQueueStatus.queue ?? usbQueueStatus.port })}
+                    {usbQueueStatus.kind === 'failed' && t('printer.port.queueFailed', { message: usbQueueStatus.message || t('error.printerQueue') })}
+                  </div>
+                )}
               </div>
             )}
             {p.port.type === 'driver' && (

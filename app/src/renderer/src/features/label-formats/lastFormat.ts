@@ -42,6 +42,8 @@ export function normalizeLastLabelFormat(value: unknown): LabelFormatInitial | u
     ...(positive(raw.pageHeightMm) !== undefined ? { pageHeightMm: positive(raw.pageHeightMm) } : {}),
     ...(nonNegative(raw.pageLeftMm) !== undefined ? { pageLeftMm: nonNegative(raw.pageLeftMm) } : {}),
     ...(nonNegative(raw.pageTopMm) !== undefined ? { pageTopMm: nonNegative(raw.pageTopMm) } : {}),
+    ...(typeof raw.offsetXMm === 'number' && Number.isFinite(raw.offsetXMm) ? { offsetXMm: raw.offsetXMm } : {}),
+    ...(typeof raw.offsetYMm === 'number' && Number.isFinite(raw.offsetYMm) ? { offsetYMm: raw.offsetYMm } : {}),
     ...(shape ? { shape } : {}),
     ...(typeof raw.labelColor === 'string' && /^#[0-9a-f]{6}$/i.test(raw.labelColor) ? { labelColor: raw.labelColor } : {}),
     ...(mediaType !== undefined ? { mediaType } : {})

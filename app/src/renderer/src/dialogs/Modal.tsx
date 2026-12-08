@@ -1,8 +1,9 @@
 import { useEffect } from 'react'
-import type { CSSProperties, ReactNode } from 'react'
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import { displayMfcCaption } from '../../../shared/mfcCaption'
 import { useI18n } from '../features/i18n/useI18n'
 import { localizePropertyLabel } from '../../../shared/i18n/property.en-US'
+import { useDialogDrag } from '../features/shell/useDialogDrag'
 
 interface Props {
   title: string
@@ -14,11 +15,37 @@ interface Props {
   stableContentHeight?: number
   /** Whether clicking the backdrop closes the dialog. */
   closeOnBackdrop?: boolean
+  trapFocus?: boolean
   testId?: string
 }
 
-export default function Modal({ title, onClose, children, footer, width = 580, stableContentHeight, closeOnBackdrop = true, testId }: Props) {
+export default function Modal({ title, onClose, children, footer, width = 580, stableContentHeight, closeOnBackdrop = true, trapFocus = false, testId }: Props) {
   const { t } = useI18n()
+  const drag = useDialogDrag()
+  useEffect(() => {
+    const panel = drag.panelRef.current
+    if (!trapFocus || !panel) return
+    const previous = document.activeElement
+    panel.focus()
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus()
+    }
+  }, [trapFocus])
+
+  const keepFocus = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Tab') return
+    const panel = event.currentTarget
+    const controls = Array.from(panel.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href]'))
+      .filter((element) => !element.matches(':disabled') && element.tabIndex >= 0 && element.getClientRects().length)
+    const first = controls[0]
+    const last = controls.at(-1)
+    if (!first) return
+    if (event.target === panel || event.target === (event.shiftKey ? first : last)) {
+      event.preventDefault()
+      const next = event.shiftKey ? last : first
+      next?.focus()
+    }
+  }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
@@ -32,6 +59,12 @@ export default function Modal({ title, onClose, children, footer, width = 580, s
       onClick={closeOnBackdrop ? onClose : undefined}
     >
       <div
+        ref={drag.panelRef}
+        role={trapFocus ? 'dialog' : undefined}
+        aria-modal={trapFocus || undefined}
+        aria-label={trapFocus ? title : undefined}
+        tabIndex={trapFocus ? -1 : undefined}
+        onKeyDown={trapFocus ? keepFocus : undefined}
         data-testid={testId}
         style={{
           background: '#fff',
@@ -45,11 +78,16 @@ export default function Modal({ title, onClose, children, footer, width = 580, s
           overflow: 'hidden',
           boxShadow: '0 8px 40px rgba(0,0,0,0.3)',
           display: 'flex',
-          flexDirection: 'column'
+          flexDirection: 'column',
+          ...drag.panelStyle
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div style={{ display: 'flex', flex: '0 0 auto', alignItems: 'center', justifyContent: 'space-between', padding: '14px 18px', borderBottom: '1px solid #E4E3DD' }}>
+        <div
+          data-testid="modal-titlebar"
+          {...drag.titleBarProps}
+          style={{ display: 'flex', flex: '0 0 auto', alignItems: 'center', justifyContent: 'space-between', padding: '14px 18px', borderBottom: '1px solid #E4E3DD', ...drag.titleBarStyle }}
+        >
           <div data-testid="modal-title" style={{ fontSize: 15, fontWeight: 600 }}>{title}</div>
           <button
             type="button"

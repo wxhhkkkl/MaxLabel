@@ -54,6 +54,7 @@ test('文字超出窄标签时按实际渲染范围显示越界红框', async ()
   try {
     await w.locator('[data-testid="toolbar"] button[title="新建标签模版"]').click()
     await w.locator('[data-testid="new-label-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="new-label-spec-mode"]').selectOption('custom')
     await w.locator('[data-testid="new-label-param-width"]').fill('10')
     await w.locator('[data-testid="new-label-param-height"]').fill('20')
     await w.locator('[data-testid="new-label-select"]').click()

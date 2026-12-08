@@ -57,7 +57,6 @@ function tab(doc: LabelDoc, overrides: Partial<DocTab> = {}): DocTab {
     doc,
     selectedId: null,
     count: 3,
-    printCount: 3,
     copies: 1,
     datasetName: '',
     zoom: 1,

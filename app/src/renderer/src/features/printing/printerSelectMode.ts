@@ -60,9 +60,13 @@ export function applyPrinterSelection(
     return configFromCatalogEntry(entry, base, matchedPort)
   }
 
+  // 切到另一台 Windows 驱动打印机时，不继承上一台（尤其是内置 BTP）的
+  // DIRECTION 0 + 180° 软件旋转标记——该标记只服务 TSPL 指令输出。
+  const switchingPrinter = (base.printerName ?? '').trim().toLowerCase() !== value.trim().toLowerCase()
   return {
     ...base,
     printerName: value || undefined,
-    port: { ...base.port, type: 'driver' }
+    port: { ...base.port, type: 'driver' },
+    ...(switchingPrinter ? { rotate180: undefined } : {})
   }
 }

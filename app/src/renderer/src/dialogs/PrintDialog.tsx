@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useI18n } from '../features/i18n/useI18n'
 import PrintAdvancedDialog from './PrintAdvancedDialog'
 import { nextStartLabel } from './printStartLabel'
+import { useDialogDrag } from '../features/shell/useDialogDrag'
 
 import type { PrintAdvancedSettings } from '../../../shared/domain/printSettings'
 
@@ -50,6 +51,7 @@ const legendStyle: React.CSSProperties = { marginTop: -22, marginBottom: 12, wid
 const inputStyle: React.CSSProperties = { width: 76, padding: '6px 8px', border: '1px solid #C8C6BF', fontSize: 13, boxSizing: 'border-box' }
 
 export default function PrintDialog(props: Props) {
+  const drag = useDialogDrag()
   const { t } = useI18n()
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const setNumber = (value: string, fallback: number, setter: (next: number) => void) => {
@@ -60,14 +62,18 @@ export default function PrintDialog(props: Props) {
 
   return (
     <>
-      <div data-testid="print-dialog" role="dialog" aria-modal="true" style={{ position: 'fixed', inset: 0, zIndex: 500, background: 'rgba(0,0,0,0.24)', display: 'flex', alignItems: 'stretch', justifyContent: 'center', padding: 14, boxSizing: 'border-box' }} onClick={props.onClose}>
-        <div style={{ width: 'min(1080px, 96vw)', background: '#F7F7F7', border: '1px solid #D5D4CD', boxShadow: '0 10px 36px rgba(0,0,0,0.24)', display: 'flex', flexDirection: 'column', color: '#1A1B1C' }} onClick={(event) => event.stopPropagation()}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', borderBottom: '1px solid #D8D6CF', fontSize: 15, color: '#6B7280' }}>
+      <div data-testid="print-dialog" role="dialog" aria-modal="true" style={{ position: 'fixed', inset: 0, zIndex: 500, background: 'rgba(0,0,0,0.24)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 14, boxSizing: 'border-box' }} onClick={props.onClose}>
+        <div ref={drag.panelRef} data-testid="print-dialog-panel" style={{ width: 'min(880px, 94vw)', maxHeight: '88vh', background: '#F7F7F7', border: '1px solid #D5D4CD', boxShadow: '0 10px 36px rgba(0,0,0,0.24)', display: 'flex', flexDirection: 'column', color: '#1A1B1C', overflow: 'hidden', ...drag.panelStyle }} onClick={(event) => event.stopPropagation()}>
+          <div
+            data-testid="print-dialog-titlebar"
+            {...drag.titleBarProps}
+            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', borderBottom: '1px solid #D8D6CF', fontSize: 15, color: '#6B7280', ...drag.titleBarStyle }}
+          >
             <span>{t('print.dialog.title')}</span>
             <button type="button" aria-label={t('print.dialog.close')} onClick={props.onClose} style={{ border: 'none', background: 'transparent', color: '#7B7E85', fontSize: 22, lineHeight: 1, cursor: 'pointer' }}>×</button>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 320px', gap: 18, padding: 18, overflow: 'auto', flex: 1 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 270px', gap: 14, padding: 14, overflow: 'auto', flex: 1, minHeight: 0 }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
               <section data-testid="print-dialog-group-printer" style={sectionStyle}>
                 <div style={legendStyle}>{t('print.dialog.printer')}</div>
@@ -117,7 +123,7 @@ export default function PrintDialog(props: Props) {
               </section>
             </div>
 
-            <aside data-testid="print-dialog-start-labels" data-command-output={props.commandOutput ? 'true' : 'false'} style={{ border: '1px solid #D8D6CF', padding: 14, minHeight: 300 }}>
+            <aside data-testid="print-dialog-start-labels" data-command-output={props.commandOutput ? 'true' : 'false'} style={{ border: '1px solid #D8D6CF', padding: 12, minHeight: 240 }}>
               <div style={{ color: '#6B7280', fontSize: 13, marginBottom: 12 }}>
                 {t('print.dialog.startLabel')}
                 <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>{t('print.dialog.startLabel')}</span>
@@ -148,7 +154,7 @@ export default function PrintDialog(props: Props) {
             </aside>
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, padding: '10px 18px 14px', borderTop: '1px solid #D8D6CF' }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, padding: '8px 14px 10px', borderTop: '1px solid #D8D6CF' }}>
             <button type="button" data-testid="print-dialog-preview" onClick={props.onPreview} style={{ minWidth: 100, padding: '9px 16px', border: '1px solid #C8C6BF', background: '#fff', fontSize: 13, cursor: 'pointer' }}>{t('print.dialog.preview')}</button>
             <button type="button" data-testid="print-dialog-test-print" onClick={props.onTestPrint} style={{ minWidth: 100, padding: '9px 16px', border: '1px solid #C8C6BF', background: '#fff', fontSize: 13, cursor: 'pointer' }}>{t('print.dialog.testPrint')}</button>
             <button type="button" onClick={props.onClose} style={{ minWidth: 100, padding: '9px 16px', border: '1px solid #C8C6BF', background: '#fff', fontSize: 13, cursor: 'pointer' }}>{t('print.dialog.cancel')}</button>

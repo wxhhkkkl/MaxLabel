@@ -1,6 +1,6 @@
 # Contract: BPLA 指令构造
 
-**Feature**: `020-bpla-protocol` | **Version**: 1 | **Date**: 2026-11-30
+**Feature**: `020-bpla-protocol` | **Version**: 2 | **Date**: 2026-12-02（BPLA V1.9）
 
 本契约定义 `shared/print/bplaCommands.ts` 对外暴露的纯函数。所有函数：
 
@@ -14,7 +14,7 @@
 SOH = 0x01, STX = 0x02, CR = 0x0D
 ```
 
-## 2. 实时指令（手册 p4–7）
+## 2. 实时指令（手册 p8–11）
 
 | 函数 | 输出 | 校验 |
 |------|------|------|
@@ -28,7 +28,7 @@ SOH = 0x01, STX = 0x02, CR = 0x0D
 | `bplaStatusQueryG()` | `\x01G` | — |
 | `bplaStatusQueryH()` | `\x01H` | — |
 
-## 3. 系统指令（手册 p8–23）
+## 3. 系统指令（手册 p12–30）
 
 构造形式 `\x02<命令><参数>`，除特别说明不带 `<CR>`（手册中带 `<CR>` 的显式追加）。
 
@@ -57,11 +57,20 @@ SOH = 0x01, STX = 0x02, CR = 0x0D
 | `bplaSelfTest()` | `\x02Z` | — |
 | `bplaComment(text)` | `*text\r` | 不含 CR/LF |
 | `bplaStopPosition(dots)` | `\x02f000` | 0–999 |
+| `bplaVerticalAdjust(dots)` | `\x02JY+0016` | −9999–9999，带符号 4 位 |
 | `bplaBufferWidthQuery()` | `\x02W` 系列 | 由维护入口使用 |
 | `bplaFieldReplace(fieldNo, data)` | `\x02U01data\r` | 01–99，长度与原域一致（由调用方保证） |
 | `bplaStoreFormat(module, name)` | `\x02sA12345678\r` | A/B，≤8 字符 |
+| `bplaGrayMode(enabled)` | `\x02#D1` / `\x02#D0` | — |
+| `bplaWatermark(name)` | `\x02#EWM001\r` | 文件名 1–8 字符 |
+| `bplaDateTime(date)` | `\x02B3120220260930336` | 合法 Date；星期 1–7，儒略日自动计算 |
+| `bplaHorizontalAdjust(dots)` | `\x02JX+1200` | −9999–9999，带符号 4 位 |
+| `bplaSensorPositionMode('front'/'back')` | `\x02Js0` / `\x02Js1` | 前沿/后沿 |
+| `bplaJapaneseAddressing(0/1)` | `\x02JJ1` | 0/1 |
+| `bplaDefaultModule('A'/'B')` | `\x02XA\r` | A/B |
+| `bplaFlashModelQuery()` | `\x02KU` | 手册无响应格式说明 |
 
-## 4. 扩展指令（手册 p24–28）
+## 4. 扩展指令（手册 p30–35）
 
 | 函数 | 示例输出 | 校验 |
 |------|----------|------|
@@ -71,9 +80,10 @@ SOH = 0x01, STX = 0x02, CR = 0x0D
 | `bplaBufferWidthSet(dots)` | `\x02Kwnnnn` | 0–9999 |
 | `bplaMemoryConfig({systemKb, widthDots})` | `\x02KMS0032:W0400\r` | 系统缓冲 ≥32KB |
 | `bplaMemoryQuery()` | `\x02KQ` | — |
+| `bplaFlashModelQuery()` | `\x02KU` | 查询 FLASH 型号（V1.9 扩展指令表） |
 | `bplaSoftDip(dip, mask, value)` | `\x02j23020\r` / `\x02KD...` | dip 0–4，mask/value 两位十六进制 |
 
-## 5. 标签格式指令（手册 p29–37）
+## 5. 标签格式指令（手册 p35–45）
 
 | 函数 | 示例输出 | 说明 |
 |------|----------|------|
@@ -105,8 +115,9 @@ SOH = 0x01, STX = 0x02, CR = 0x0D
 | `bplaEnglishOffset(dots)` | `#B+010\r` | −999–999 |
 | `bplaClearRegion(x, y, w, h)` | `#Q0100020003000100\r` | 0–9999 |
 | `bplaCommentLine(text)` | `*text\r` | |
+| `bplaRealtimeClock(template)` | `\x02TRSTU/EF/PQ\r` | 1–128 个可打印 ASCII 字符 |
 
-## 6. 记录（手册 p38–46）
+## 6. 记录（手册 p47–55）
 
 ### 6.1 文本
 
@@ -126,15 +137,19 @@ bplaBarcodeRecord({ rotation, code, wideOrRatio, narrow, height, row, col, data 
 ```
 
 - `code` 来自 `BPLA_BARCODE_CODES`，大写带 HRI、小写不带。
+- 二维条码（QR/PDF417）按手册示例使用 `wide='0'`、`narrow='0'`；一维码使用 1–9/A–O。
+- Data Matrix 在 V1.9 没有记录定义，不进入原生映射，必须位图兜底。
 - `height` 001–999；数据必须通过码制字符集校验。
 
 ### 6.3 图形
 
 ```
 直线: `${rotation}X11${pad3(thickness)}${pad4(row)}${pad4(col)}L${pad3(w)}${pad3(h)}\r`
+      `${rotation}X11${pad3(thickness)}${pad4(row)}${pad4(col)}l${pad4(w)}${pad4(h)}\r`（任一 >999）
 矩形: `${rotation}X11...B${pad3(w)}${pad3(h)}${pad3(topBottom)}${pad3(leftRight)}\r`
+      `${rotation}X11...b${pad4(w)}${pad4(h)}${pad4(topBottom)}${pad4(leftRight)}\r`（任一 >999）
 圆:   `${rotation}X11...C0010001${pad4(radius)}\r`
-椭圆: `${rotation}X11...E${pad4(radA)}${pad4(radB)}${position}${clear}\r`
+椭圆: 手册 V1.9 标注“不支持”，打印链路不使用，必须位图兜底。
 ```
 
 ### 6.4 图像（直接下载到打印缓冲区）
@@ -161,6 +176,6 @@ interface BplaCommandError extends Error {
 
 ## 8. 契约测试要求
 
-- 每个函数至少 1 个正常用例、1 个边界用例、1 个非法参数用例。
+- 每个函数至少 1 个正常用例、1 个边界用例、1 个非法参数用例；V1.9 新增函数同样适用。
 - 输出固定为 ASCII/拉丁 1，字节可快照。
 - 状态解析器使用手册原文示例作为输入。

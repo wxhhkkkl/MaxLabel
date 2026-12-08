@@ -100,7 +100,7 @@ function pglBarcodeElement(bar: BarcodeObj, value: string, dpi: number): string 
     case 'codabar': {
       // LabelShop：CODABAR;XRD1:1:3:3；数据自带起止符 *A…A*
       const start = (bar.barcodeOptions?.codabarStart ?? 'a').toUpperCase()
-      const stop = (bar.barcodeOptions?.codabarStop ?? 'b').toUpperCase()
+      const stop = (bar.barcodeOptions?.codabarStop ?? 'a').toUpperCase()
       type = 'CODABAR'
       ratio = [unit, unit, unit * 3, unit * 3].join(':')
       data = `${start}${value}${stop}`

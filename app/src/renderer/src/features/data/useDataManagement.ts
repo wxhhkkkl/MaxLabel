@@ -120,6 +120,27 @@ export function useDataManagement({ doc, active, tabsRef, dbSecretOperationsRef,
     }
   }, [applyDocument, setStatus, tr])
 
+  /**
+   * 单数据库模式：导入第二个数据库时替换掉现有数据库，并使用新数据库自己的名称。
+   * 旧数据集全部移除；字段同名的悬空绑定会自动改绑到新名称上。
+   */
+  const handleDataReplaceAll = useCallback((data: Dataset) => {
+    try {
+      const normalized = normalizeDataset(data, data.name)
+      applyDocument((previous) => {
+        const objects = rebindMissingSources(previous.objects, normalized.name, normalized.columns, [])
+        return {
+          ...previous,
+          datasets: { [normalized.name]: { ...normalized } },
+          objects
+        }
+      })
+      setStatus(tr('status.datasetImported', { name: normalized.name, rows: normalized.rows.length }))
+    } catch (error) {
+      setStatus(tr('status.datasetImportFailed', { message: error instanceof Error ? error.message : String(error) }))
+    }
+  }, [applyDocument, setStatus, tr])
+
   const handleConnectionSave = useCallback((connection: DbConnectionConfig) => {
     const { password, ...safeConnection } = connection
     void saveDbSecret(safeConnection, password)
@@ -159,5 +180,5 @@ export function useDataManagement({ doc, active, tabsRef, dbSecretOperationsRef,
     }, { coalesceKey: `dataset:${name}` })
   }, [applyDocument, setStatus])
 
-  return { refreshAutoDb, handleDbRefresh, handleDataImport, handleDataDelete, handleImportReplace, handleConnectionSave, handleConnectionDelete, handleRenameField }
+  return { refreshAutoDb, handleDbRefresh, handleDataImport, handleDataReplaceAll, handleDataDelete, handleImportReplace, handleConnectionSave, handleConnectionDelete, handleRenameField }
 }

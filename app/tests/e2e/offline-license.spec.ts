@@ -13,6 +13,7 @@ test('edits and saves locally without a reachable license server', async () => {
 
     const before = statSync(path).mtimeMs
     await launched.window.keyboard.press('Control+s')
+    await launched.window.getByTestId('template-save-local').click()
     await expect.poll(() => statSync(path).mtimeMs, { timeout: 10_000 }).toBeGreaterThan(before)
 
     // No blocking license dialog or error surface is present.

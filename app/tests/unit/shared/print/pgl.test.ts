@@ -66,7 +66,7 @@ describe('PGL command output', () => {
     const cases = [
       { symbology: 'code39' as const, value: 'ABC123', type: 'C3/9', xrd: '2:2:6:6', data: 'ABC123' },
       { symbology: 'code93' as const, value: '123456', type: 'CODE93', xrd: '2:2:4:4:6:6:8:8', data: '123456' },
-      { symbology: 'codabar' as const, value: '1234', type: 'CODABAR', xrd: '2:2:6:6', data: 'A1234B' }
+      { symbology: 'codabar' as const, value: '1234', type: 'CODABAR', xrd: '2:2:6:6', data: 'A1234A' }
     ]
     for (const item of cases) {
       const base = sampleDoc()

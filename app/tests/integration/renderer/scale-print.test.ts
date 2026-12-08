@@ -66,7 +66,6 @@ function tab(doc: LabelDoc, overrides: Partial<DocTab> = {}): DocTab {
     doc,
     selectedId: null,
     count: 1,
-    printCount: 1,
     copies: 1,
     datasetName: '',
     zoom: 1,
@@ -134,7 +133,7 @@ describe('scale values in the print pipeline', () => {
     const read = vi.fn(async () => ({ ok: true, reading: { value: (value += 1), unit: 'kg', stable: true, raw: '', timestamp: 0 } }))
     const { printLabel } = installWindow(read)
     const doc = weighDoc()
-    const d = deps(doc, { printTab: tab(doc, { count: 3, printCount: 3 }) })
+    const d = deps(doc, { printTab: tab(doc, { count: 3 }) })
 
     await executePrint(false, d, {})
 

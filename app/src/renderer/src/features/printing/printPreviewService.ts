@@ -12,7 +12,7 @@ import { MAX_PREVIEW_DATA_BYTES, MAX_PREVIEW_PAGES } from '../../../../shared/pr
 import { activeDatasetView, createPrintContext } from './printJob'
 import { effectiveStartLabel } from './startSlot'
 import { runGlobalScript } from '../../../../shared/domain/datasource'
-import { prepareDocumentForPrint } from '../../../../shared/print/layout'
+import { prepareDocumentForPrint, PRINT_BORDER_ID } from '../../../../shared/print/layout'
 import type { DocTab } from '../workspace/useDocumentWorkspace'
 import type { Language } from '../../../../shared/i18n/types'
 import { hasWeighSources, resolveWeights } from '../scale/resolveWeights'
@@ -37,7 +37,16 @@ export async function renderPrintPreviewPages(input: {
   signal?: AbortSignal
 }): Promise<{ pages: string[]; widthMm: number; heightMm: number; truncated: boolean }> {
   const { tab, printer } = input
-  const doc = prepareDocumentForPrint(input.doc, { autoRotateOutput: input.autoRotateOutput, rotate180: input.advanced.rotate180, printBorder: input.advanced.printBorder === true })
+  // 预览不画打印专用边框：GDI 会按驱动实际可打印区域重新定位，预览无法准确表示；
+  // 用户也不需要在这里看到输出装饰。
+  const prepared = prepareDocumentForPrint(input.doc, {
+    autoRotateOutput: input.autoRotateOutput,
+    rotate180: input.advanced.rotate180,
+    printBorder: false
+  })
+  const doc = prepared.objects?.some((object) => object.id === PRINT_BORDER_ID)
+    ? { ...prepared, objects: prepared.objects.filter((object) => object.id !== PRINT_BORDER_ID) }
+    : prepared
   const layout = printLayoutOf(doc, doc.layout)
   const datasetView = activeDatasetView(doc, tab.datasetName)
   const hasDb = datasetView.rows.length > 0
@@ -87,7 +96,8 @@ export async function renderPrintPreviewPages(input: {
   let totalBytes = 0
   for (const page of resolvedJob.pages) {
     if (input.signal?.aborted) throw new Error('预览已取消')
-    const dataUrl = await renderLabelDataUrl(doc, { dpi: renderDpi, layout, scene: page.scene, includeSuppressed: input.includeSuppressed, outline: true, nativeText: nativeTextPrintEnabled() })
+    // 预览不额外描标签轮廓，保持和实际内容一致的干净画面。
+    const dataUrl = await renderLabelDataUrl(doc, { dpi: renderDpi, layout, scene: page.scene, includeSuppressed: input.includeSuppressed, outline: false, nativeText: nativeTextPrintEnabled() })
     totalBytes += encodedBytes(dataUrl)
     if (totalBytes > MAX_PREVIEW_DATA_BYTES) throw new Error(`预览数据超过 ${Math.round(MAX_PREVIEW_DATA_BYTES / 1024 / 1024)} MB，请缩小预览范围或降低打印分辨率`)
     pages.push(dataUrl)

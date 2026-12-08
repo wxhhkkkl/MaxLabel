@@ -1,13 +1,16 @@
 // ---------- 新北洋 BPLA 状态查询与解析 ----------
 //
-// SOH A/F/G/H 的响应解析（手册 p4–7）。查询指令本身在 bplaCommands.ts；
+// SOH A/F/G/H 的响应解析（手册 p8–11）。查询指令本身在 bplaCommands.ts；
 // 这里只做纯解析，便于渲染层/主进程共用并单测。
 
 export interface BplaStatus {
   interpreterBusy?: boolean
   paperOut?: boolean
   ribbonOut?: boolean
-  batchMode?: boolean
+  /** 手册 SOH A/F 第 4 位，保留固定为 N。 */
+  reservedD?: boolean
+  /** 是否已打印测试样张（SOH A/H bit0）。 */
+  testSamplePrinted?: boolean
   printerBusy?: boolean
   paused?: boolean
   labelMissing?: boolean
@@ -17,6 +20,7 @@ export interface BplaStatus {
   headUp?: boolean
   cutterTimeout?: boolean
   lostLabel?: boolean
+  headDamaged?: boolean
   raw: string
   source: 'soh-a' | 'soh-f' | 'soh-g' | 'soh-h'
 }
@@ -54,7 +58,8 @@ function parseFixed(raw: string, kind: 'a' | 'g'): BplaStatusParseResult {
     interpreterBusy: flags[0],
     paperOut: flags[1],
     ribbonOut: flags[2],
-    batchMode: flags[3],
+    reservedD: flags[3],
+    testSamplePrinted: flags[7],
     printerBusy: flags[4],
     paused: flags[5],
     labelMissing: flags[6]
@@ -66,6 +71,7 @@ function parseFixed(raw: string, kind: 'a' | 'g'): BplaStatusParseResult {
     status.headUp = flags[12]
     status.cutterTimeout = flags[13]
     status.lostLabel = flags[14]
+    status.headDamaged = flags[15]
   }
   return { ok: true, kind, status }
 }
@@ -90,10 +96,11 @@ function parseBytes(raw: string, kind: 'f' | 'h'): BplaStatusParseResult {
     interpreterBusy: (first & 0x80) !== 0,
     paperOut: (first & 0x40) !== 0,
     ribbonOut: (first & 0x20) !== 0,
-    batchMode: (first & 0x10) !== 0,
+    reservedD: (first & 0x10) !== 0,
     printerBusy: (first & 0x08) !== 0,
     paused: (first & 0x04) !== 0,
-    labelMissing: (first & 0x02) !== 0
+    labelMissing: (first & 0x02) !== 0,
+    testSamplePrinted: (first & 0x01) !== 0
   }
   if (kind === 'h') {
     const second = fragment.charCodeAt(1) & 0xff
@@ -103,6 +110,7 @@ function parseBytes(raw: string, kind: 'f' | 'h'): BplaStatusParseResult {
     status.headUp = (second & 0x08) !== 0
     status.cutterTimeout = (second & 0x04) !== 0
     status.lostLabel = (second & 0x02) !== 0
+    status.headDamaged = (second & 0x01) !== 0
   }
   return { ok: true, kind, status }
 }

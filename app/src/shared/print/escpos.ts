@@ -38,9 +38,12 @@ export function escPos1DData(symbology: string, value: string): { mode: number; 
   const mode = ONE_D_BARCODE[symbology]
   if (!mode || !/^[\x20-\x7e]+$/.test(value)) return null
   if (symbology === 'upce') {
-    // Seven legacy digits can mean six digits + check digit. Epson reads them
-    // as number system + six digits. Keep the template meaning via raster.
-    return /^(?:\d{6}|0\d{7})$/.test(value) ? { mode, data: value } : null
+    // 规范化后的 UPC-E 是 6 位数据或 7 位「号制位+数据」；Epson Function B 需要
+    // 8 位「号制位+6 位数据+校验位」。用与画布相同的 readableBarcodeText 补齐校验位，
+    // 否则 7 位内容会被当成非法值、整条码丢失。
+    if (!/^\d{6,8}$/.test(value)) return null
+    const data = readableBarcodeText('upce', value)
+    return /^[01]\d{7}$/.test(data) ? { mode, data } : null
   }
   if (!validateBarcodeContent(symbology, value).ok) return null
   let data = readableBarcodeText(symbology, value)

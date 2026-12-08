@@ -25,7 +25,6 @@ import ExportModal from '../../dialogs/ExportModal'
 import LicenseDialog from '../../dialogs/LicenseDialog'
 import MallAccountDialog from '../../dialogs/MallAccountDialog'
 import MallLoginDialog from '../../dialogs/MallLoginDialog'
-import CloudTemplateDialog from '../../dialogs/CloudTemplateDialog'
 import OptionsDialog, { saveOptions, type AppOptions } from '../../dialogs/OptionsDialog'
 import AboutDialog from '../../dialogs/AboutDialog'
 import type { HelpKey } from '../../../../shared/i18n/help'
@@ -34,7 +33,6 @@ import ObjectPropsDialog from '../../dialogs/ObjectPropsDialog'
 import ChangeDataDialog from '../../dialogs/ChangeDataDialog'
 import GetStartedDialog from '../../dialogs/GetStartedDialog'
 import FeedbackDialog from '../../dialogs/FeedbackDialog'
-import TemplatePropsDialog from '../../dialogs/TemplatePropsDialog'
 import CustomizeToolbarDialog from '../../dialogs/CustomizeToolbarDialog'
 import PrintHistoryDialog from '../../dialogs/PrintHistoryDialog'
 import PrintDialog, { type PrintAdvancedOptions } from '../../dialogs/PrintDialog'
@@ -96,6 +94,7 @@ export interface ModalHostProps {
   onPrinterRemove: (removedValue: string) => void
   onDataImport: (dataset: Dataset) => void
   onImportReplace: (name: string, dataset: Dataset) => void
+  onImportReplaceAll?: (dataset: Dataset) => void
   onDataDelete: (name: string) => void
   onConnectionSave: (connection: DbConnectionConfig) => void
   onConnectionDelete: (id: string) => void
@@ -152,6 +151,8 @@ function labelFormatInitialOf(doc: LabelDoc, fallbackShape: PaperShape): LabelFo
     ...(layout?.pageHeightMm !== undefined ? { pageHeightMm: layout.pageHeightMm } : {}),
     ...(layout?.pageLeftMm !== undefined ? { pageLeftMm: layout.pageLeftMm } : {}),
     ...(layout?.pageTopMm !== undefined ? { pageTopMm: layout.pageTopMm } : {}),
+    ...(layout?.offsetXMm !== undefined ? { offsetXMm: layout.offsetXMm } : {}),
+    ...(layout?.offsetYMm !== undefined ? { offsetYMm: layout.offsetYMm } : {}),
     ...(layout?.shape ? { shape: layout.shape } : { shape: fallbackShape }),
     ...(layout?.innerShape ? { innerShape: layout.innerShape } : {}),
     ...(layout?.innerDiameterMm !== undefined ? { innerDiameterMm: layout.innerDiameterMm } : {}),
@@ -211,19 +212,18 @@ export default function ModalHost(props: ModalHostProps) {
     // 只有「整机只有一个 USB 端口且没有匹配」时才退回第一项；多端口时留空让用户手选，
     // 绝不把别的打印机队列（Zenpert/HPRT）当成新机型的目标。
     let usbPort: string | undefined
-    let matchedExisting = false
     try {
       const ports = await window.maxlabel.listPorts()
       const list = ports.usbPrinterPorts ?? []
       usbPort = usbPortForCatalogEntry(entry, list)
-      matchedExisting = Boolean(usbPort)
       if (!usbPort && list.length === 1) usbPort = list[0]
     } catch {
       usbPort = undefined
     }
     const installed = configFromCatalogEntry(entry, undefined, usbPort)
     props.onPrinterInstall(installed)
-    if (usbPort && !matchedExisting) {
+    // 端口可能来自 PnP 设备（还没装队列），ensure 会先查后建；已有队列时只复用。
+    if (usbPort) {
       void window.maxlabel.ensurePrinterQueue(usbPort, entry.name)
         .then((result) => {
           if (!result.ok) {
@@ -264,7 +264,7 @@ export default function ModalHost(props: ModalHostProps) {
   }
   return (
     <>
-      {props.modal === 'new' && <NewLabelDialog defaultW={props.options.defaultLabelW} defaultH={props.options.defaultLabelH} defaultShape={props.options.labelShape} onSelect={props.onNew} onClose={close} onPrinterSettings={openPrinterSettings} onInstallPrinter={() => openPrinterInstall('new')} />}
+      {props.modal === 'new' && <NewLabelDialog defaultW={props.options.defaultLabelW} defaultH={props.options.defaultLabelH} defaultShape={props.options.labelShape} onSelect={props.onNew} onClose={close} onPrinterSettings={openPrinterSettings} onInstallPrinter={() => openPrinterInstall('new')} mallContext={props.options.mallBaseUrl ? { baseUrl: props.options.mallBaseUrl, tenantId: props.options.mallTenantId } : undefined} />}
       {props.modal === 'labelFormat' && props.activeDoc && (
         <NewLabelDialog
           mode="edit"
@@ -274,6 +274,7 @@ export default function ModalHost(props: ModalHostProps) {
           onClose={close}
           onPrinterSettings={openPrinterSettings}
           onInstallPrinter={() => openPrinterInstall('labelFormat')}
+          mallContext={props.options.mallBaseUrl ? { baseUrl: props.options.mallBaseUrl, tenantId: props.options.mallTenantId } : undefined}
         />
       )}
       {props.modal === 'printer' && (
@@ -287,7 +288,7 @@ export default function ModalHost(props: ModalHostProps) {
           onHelp={() => props.onHelp('installprinter')}
         />
       )}
-      {props.modal === 'data' && props.activeDoc && <DataPanel datasets={props.activeDoc.datasets ?? {}} connections={props.activeDoc.connections ?? {}} onClose={close} onImport={props.onDataImport} onImportReplace={props.onImportReplace} onDelete={props.onDataDelete} onConnectionSave={props.onConnectionSave} onConnectionDelete={props.onConnectionDelete} onRenameField={props.onRenameField} />}
+      {props.modal === 'data' && props.activeDoc && <DataPanel datasets={props.activeDoc.datasets ?? {}} connections={props.activeDoc.connections ?? {}} onClose={close} onImport={props.onDataImport} onImportReplace={props.onImportReplace} onImportReplaceAll={props.onImportReplaceAll} onDelete={props.onDataDelete} onConnectionSave={props.onConnectionSave} onConnectionDelete={props.onConnectionDelete} onRenameField={props.onRenameField} />}
       {props.modal === 'export' && props.activeDoc && <ExportModal doc={props.activeDoc} selectedObj={props.selectedObj} allowScript={props.options.allowScript} onClose={close} onHelp={() => props.onHelp('export')} />}
       {props.modal === 'mall' && <MallAccountDialog options={props.options} onClose={close} onMember={props.onMallMember} />}
       {props.modal === 'mallLogin' && (
@@ -297,7 +298,6 @@ export default function ModalHost(props: ModalHostProps) {
           onMember={(member) => { props.onMallLogin?.(member); close() }}
         />
       )}
-      {props.modal === 'cloudtpl' && props.activeDoc && <CloudTemplateDialog doc={props.activeDoc} options={props.options} onClose={close} onLoad={props.onCloudLoad} />}
       {props.modal === 'shareSpace' && <ShareSpaceDialog options={props.options} onClose={close} onLoad={props.onCloudLoad} docName={props.activeDoc?.name} docJson={props.activeDoc ? JSON.stringify(props.activeDoc) : undefined} docWidthMm={props.activeDoc?.widthMm} docHeightMm={props.activeDoc?.heightMm} />}
       {props.modal === 'license' && <LicenseDialog onClose={close} />}
       {props.modal === 'tpllib' && <TemplateLibDialog onClose={() => { close(); props.onRefreshLibrary() }} onOpen={props.onOpenLib} docName={props.activeDoc?.name} docJson={props.activeDoc ? JSON.stringify(props.activeDoc) : undefined} onOpenJson={props.onOpenJson} onSaveCurrent={props.onSaveCurrent} onMsg={props.onMsg} />}
@@ -308,7 +308,6 @@ export default function ModalHost(props: ModalHostProps) {
       {props.modal === 'importwarn' && <ImportWarningDialog warnings={props.importWarnings} onClose={close} />}
       {props.modal === 'getstarted' && <GetStartedDialog onClose={close} onNew={props.onRequestNew} onPrinter={() => props.setModal('printer')} onEdit={() => { const first = props.tabs.find((tab) => tab.key !== props.startKey); props.onSetActive(first ? first.key : props.active) }} onPreview={props.onPreview} />}
       {props.modal === 'customizeToolbar' && <CustomizeToolbarDialog layout={props.options.toolbarLayout} onApply={(layout) => { const next = { ...props.options, toolbarLayout: layout }; saveOptions(next); props.onOptionsSave(next); close() }} onClose={close} />}
-      {props.modal === 'tplprops' && props.activeDoc && <TemplatePropsDialog doc={props.activeDoc} onPatch={props.onPatchDoc} onClose={close} onPrinterSettings={() => props.setModal('printer')} />}
       {props.modal === 'history' && <PrintHistoryDialog onClose={close} />}
       {props.modal === 'print' && props.activeDoc && <PrintDialog title={props.printTitle} printerLabel={props.printPrinterLabel} printerPosition={props.printPrinterPosition} commandOutput={props.printer.port.type !== 'driver'} count={props.printCount} setCount={props.setPrintCount} copies={props.printCopies} setCopies={props.setPrintCopies} recordTotal={printRecordTotal(props.activeDoc.datasets, props.dbRecordCount)} startRecord={props.printStartRecord} setStartRecord={props.setPrintStartRecord} startLabel={props.printStartLabel} setStartLabel={props.setPrintStartLabel} pageLabelCount={props.printPageLabelCount} datasetFields={props.dbCols} advanced={props.printAdvanced} setAdvanced={props.setPrintAdvanced} onPrinterProperties={() => openPrinterSettings()} onPreview={() => { props.setModal(null); props.onPreview() }} onTestPrint={() => { props.setModal(null); props.onTestPrint() }} onHelp={() => props.onHelp('print')} onClose={close} onPrint={props.onPrint} />}
       {props.modal === 'keyorder' && props.activeDoc && <KeyInputOrderDialog doc={props.activeDoc} onSave={props.onKeyOrderSave} onClose={close} />}

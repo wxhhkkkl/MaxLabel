@@ -7,6 +7,7 @@ import { PAPER_HOLE_OPTIONS, PAPER_SHAPE_OPTIONS, maxHoleSizeMm, withHoleSelecti
 import { previewAnnotationLayout } from './previewAnnotation'
 import LText from '../features/i18n/LText'
 import { clampCustomGrid, isCustomLabelSizeValid } from '../features/label-formats/customFormat'
+import { useDialogDrag } from '../features/shell/useDialogDrag'
 
 /** 预览 svg 的像素尺寸（字号按它换算，见 previewAnnotation.ts）。 */
 const PREVIEW_BOX_W = 210
@@ -103,6 +104,7 @@ function NumberField({ testId, label, value, onChange, disabled = false, width =
 }
 
 export default function CustomLabelFormatDialog({ initial, onClose, onConfirm, onPrinterSettings, onInstallPrinter, onHelp }: Props) {
+  const drag = useDialogDrag()
   const { t, language } = useI18n()
   const L = (text: string) => localizePropertyLabel(text, language)
   const [tab, setTab] = useState<'printer' | 'page' | 'label' | 'other'>('label')
@@ -133,8 +135,12 @@ export default function CustomLabelFormatDialog({ initial, onClose, onConfirm, o
   }
 
   return <div data-testid="custom-label-dialog-overlay" style={{ position: 'fixed', inset: 0, zIndex: 500, background: 'rgba(0,0,0,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-    <div data-testid="custom-label-dialog" role="dialog" aria-modal="true" aria-label={L('标签格式设置')} style={{ width: 760, maxWidth: '96vw', maxHeight: '92vh', overflow: 'hidden', display: 'flex', flexDirection: 'column', background: '#F5F5F5', color: '#111', boxShadow: '0 12px 48px rgba(0,0,0,0.35)' }}>
-      <div style={{ height: 38, flex: '0 0 auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 14px', borderBottom: '1px solid #D7D7D7', background: '#F4F4F4', fontSize: 16 }}>
+    <div ref={drag.panelRef} data-testid="custom-label-dialog" role="dialog" aria-modal="true" aria-label={L('标签格式设置')} style={{ width: 760, maxWidth: '96vw', maxHeight: '92vh', overflow: 'hidden', display: 'flex', flexDirection: 'column', background: '#F5F5F5', color: '#111', boxShadow: '0 12px 48px rgba(0,0,0,0.35)', ...drag.panelStyle }}>
+      <div
+        data-testid="custom-label-titlebar"
+        {...drag.titleBarProps}
+        style={{ height: 38, flex: '0 0 auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 14px', borderBottom: '1px solid #D7D7D7', background: '#F4F4F4', fontSize: 16, ...drag.titleBarStyle }}
+      >
         <span><LText text="标签格式设置"/></span>
         <button type="button" aria-label={t('common.close')} onClick={onClose} style={{ border: 0, background: 'transparent', fontSize: 24, lineHeight: 1, cursor: 'pointer', color: '#777' }}>×</button>
       </div>

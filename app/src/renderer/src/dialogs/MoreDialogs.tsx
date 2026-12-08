@@ -33,7 +33,8 @@ export function LocateRecordDialog({
   const L = (text: string) => localizePropertyLabel(text, language)
   const [n, setN] = useState('1')
   const [mode, setMode] = useState<'num' | 'field'>('num')
-  const [direction, setDirection] = useState<'forward' | 'backward' | 'forward-cycle' | 'backward-cycle'>('forward')
+  // 默认循环查找：否则当前记录在目标之前时，会提示“未找到”，与用户按内容查整库的预期不符。
+  const [direction, setDirection] = useState<'from-start' | 'forward' | 'backward' | 'forward-cycle' | 'backward-cycle'>('forward-cycle')
   const [field, setField] = useState(dsCols[0] ?? '')
   const [content, setContent] = useState('')
   const [fuzzy, setFuzzy] = useState(true)
@@ -50,9 +51,12 @@ export function LocateRecordDialog({
     // 按字段内容查找
     const colIdx = dsCols.indexOf(field)
     if (colIdx < 0 || !content) { setFound(L('请选择索引字段并输入查找内容')); return }
-    const step = direction.startsWith('forward') ? 1 : -1
+    const fromStart = direction === 'from-start'
+    const step = direction.startsWith('backward') ? -1 : 1
     const cycle = direction.endsWith('-cycle')
-    const origin = Math.max(0, Math.min(Math.max(0, total - 1), currentIndex))
+    const origin = fromStart
+      ? -1
+      : Math.max(0, Math.min(Math.max(0, total - 1), currentIndex))
     const matches = (i: number) => {
       const cell = dsRows[i]?.[colIdx] ?? ''
       return fuzzy ? cell.toLowerCase().includes(content.toLowerCase()) : cell === content
@@ -105,7 +109,8 @@ export function LocateRecordDialog({
           <>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
               <FormField label="查找方向">
-                <select data-testid="locate-direction" style={select} value={direction} onChange={(e) => setDirection(e.target.value as 'forward' | 'backward' | 'forward-cycle' | 'backward-cycle')}>
+                <select data-testid="locate-direction" style={select} value={direction} onChange={(e) => setDirection(e.target.value as typeof direction)}>
+                  <option value="from-start"><LText text="从头查找"/></option>
                   <option value="forward"><LText text="仅向前查找"/></option>
                   <option value="backward"><LText text="仅向后查找"/></option>
                   <option value="forward-cycle"><LText text="向前循环查找"/></option>

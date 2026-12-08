@@ -22,14 +22,14 @@ describe('Windows 驱动打印设置入口', () => {
 describe('打印面板「设置」按钮的目标', () => {
   const queue = [{ name: 'Zenpert 4T530', isDefault: true }, { name: 'Microsoft Print to PDF' }]
 
-  it('驱动端口且队列存在 → 系统打印机属性对话框', () => {
+  it('驱动端口且队列存在 → 直接打开驱动的打印首选项', () => {
     expect(printerSettingsEntry({ printerName: 'Zenpert 4T530', port: { type: 'driver' } }, queue))
-      .toEqual({ kind: 'windows', printerName: 'Zenpert 4T530' })
+      .toEqual({ kind: 'windows', printerName: 'Zenpert 4T530', mode: 'preferences' })
   })
 
   it('模板未指定打印机时用系统默认队列', () => {
     expect(printerSettingsEntry({ port: { type: 'driver' } }, queue))
-      .toEqual({ kind: 'windows', printerName: 'Zenpert 4T530' })
+      .toEqual({ kind: 'windows', printerName: 'Zenpert 4T530', mode: 'preferences' })
   })
 
   it('内置驱动打印机（USB 端口）→ 应用内打印机设置页', () => {

@@ -56,7 +56,7 @@ describe('editor menu structure', () => {
 
   it('reflects save and busy availability, and lets built-in printers preview', () => {
     const clean = section(buildAppMenus(menuDeps()).sections, '文件(F)')
-    expect(item(clean.items, '保存(S)').disabled).toBe(true)
+    expect(item(clean.items, '保存(S)').disabled).toBe(false)
     const dirty = section(buildAppMenus(menuDeps({ activeTab: docTab({ dirty: true }) })).sections, '文件(F)')
     expect(item(dirty.items, '保存(S)').disabled).toBe(false)
 
@@ -92,6 +92,22 @@ describe('editor menu structure', () => {
     expect(result.contextItems.length).toBeGreaterThan(0)
     expect(item(result.contextItems, '组合(G)').disabled).toBe(false)
     expect(item(result.contextItems, '属性').disabled).toBe(false)
+  })
+
+  it('shows 解除锁定 instead of 位置锁定 when the whole selection is locked', () => {
+    const unlocked = buildAppMenus(menuDeps({ contextMenu: { visible: true, x: 0, y: 0, hasSelection: true, selectionCount: 1 } }))
+    expect(item(section(unlocked.sections, '排列(A)').items, '位置锁定')).toBeTruthy()
+    expect(item(unlocked.contextItems, '位置锁定')).toBeTruthy()
+
+    const locked = buildAppMenus(menuDeps({
+      selectedObj: true,
+      selectionCount: 1,
+      selectionLocked: true,
+      contextMenu: { visible: true, x: 0, y: 0, hasSelection: true, selectionCount: 1 }
+    }))
+    expect(item(section(locked.sections, '排列(A)').items, '解除锁定')).toBeTruthy()
+    expect(item(locked.contextItems, '解除锁定')).toBeTruthy()
+    expect(locked.contextItems.some((candidate) => candidate.label === '位置锁定')).toBe(false)
   })
 
   it('keeps 建议与反馈 inside the Help menu and points 在线网站 at the mall site', () => {

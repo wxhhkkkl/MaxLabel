@@ -19,35 +19,26 @@ async function currentLabelSize(page: Page): Promise<{ width: string; height: st
   return { width: match[1], height: match[2] }
 }
 
-async function openTemplateProps(page: Page): Promise<void> {
-  // 文件菜单已去掉「模板属性设置」；仍可从画布右键菜单进入。
-  const canvas = page.locator('canvas').first()
-  const box = await canvas.boundingBox()
-  if (!box) throw new Error('canvas has no bounding box')
-  await canvas.click({ button: 'right', position: { x: Math.round(box.width / 2), y: Math.round(box.height / 2) }, force: true })
-  await page.locator('[data-menu-item="模板属性设置(M)..."]').click()
-  await page.locator('[data-testid="template-props-dialog"]').waitFor({ timeout: 10_000 })
-}
-
-test('preset formats keep page and label geometry read-only', async () => {
+test('工具栏「标签格式设置」打开统一格式窗口，右键不再提供模板属性设置', async () => {
   const launched = await launchApp()
   const w = launched.window
   try {
     await createDefaultSheetLabel(w)
-    await openTemplateProps(w)
 
-    const readOnly = async (testId: string) =>
-      w.locator(`[data-testid="${testId}"]`).evaluate((element) => (element as HTMLInputElement).readOnly)
+    await w.locator('[data-testid="toolbar"] button[title="标签格式设置"]').click()
+    const dialog = w.locator('[data-testid="new-label-dialog"]')
+    await expect(dialog).toBeVisible({ timeout: 10_000 })
+    await expect(dialog).toHaveAttribute('aria-label', '标签格式设置')
+    await dialog.locator('button[aria-label="关闭"]').click()
+    await expect(dialog).toHaveCount(0)
 
-    expect(await readOnly('template-page-width')).toBe(true)
-    expect(await readOnly('template-label-width')).toBe(true)
-    expect(await readOnly('template-label-height')).toBe(true)
-    expect(await readOnly('template-label-cols')).toBe(true)
-    await expect(w.locator('[data-testid="template-label-shape"]')).toBeDisabled()
-    await expect(w.locator('[data-testid="template-label-hole"]')).toBeDisabled()
-
-    await w.locator('[data-testid="template-props-dialog"]').getByText('取消', { exact: true }).click()
-    await expect(w.locator('[data-testid="template-props-dialog"]')).toHaveCount(0)
+    const canvas = w.locator('canvas').first()
+    const box = await canvas.boundingBox()
+    if (!box) throw new Error('canvas has no bounding box')
+    await canvas.click({ button: 'right', position: { x: Math.round(box.width / 2), y: Math.round(box.height / 2) }, force: true })
+    await expect(w.locator('[data-menu-item="模板属性设置(M)..."]')).toHaveCount(0)
+    await expect(w.locator('[data-menu-item="标签格式设置(L)..."]')).toBeVisible()
+    await w.keyboard.press('Escape')
   } finally {
     await launched.close()
   }
@@ -73,6 +64,7 @@ test('标签格式设置修改当前标签，而不是新建一个标签', async
     await expect(w.locator('[data-testid="new-label-param-width"]')).toHaveValue(current.width)
     await expect(w.locator('[data-testid="new-label-param-height"]')).toHaveValue(current.height)
 
+    await w.locator('[data-testid="new-label-spec-mode"]').selectOption('custom')
     await w.locator('[data-testid="new-label-param-width"]').fill('60')
     await w.locator('[data-testid="new-label-param-height"]').fill('40')
     await w.locator('[data-testid="new-label-select"]').click()
@@ -100,6 +92,7 @@ test('点击状态栏标签尺寸打开标签格式设置并作用于当前标�
     await w.locator('[data-testid="new-label-dialog"]').waitFor({ timeout: 10_000 })
     await expect(w.locator('[data-testid="new-label-param-width"]')).toHaveValue(current.width)
 
+    await w.locator('[data-testid="new-label-spec-mode"]').selectOption('custom')
     await w.locator('[data-testid="new-label-param-width"]').fill('50')
     await w.locator('[data-testid="new-label-select"]').click()
 

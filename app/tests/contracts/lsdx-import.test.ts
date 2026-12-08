@@ -254,6 +254,36 @@ describe('原版 .lsdx import', () => {
     expect(text.lengthLimit).toEqual({ mode: 'max', max: 12, trimDir: 'right' })
   })
 
+  it('uses <page viewrotate> for the editor canvas and rotates the print output back to the physical label', async () => {
+    // 帮助「查看标签格式 → 旋转标签显示」：0 正常 / 1 左旋90 / 2 旋转180 / 3 右旋90。
+    // 原版把对象坐标存成旋转后的显示框：v1.5 语料里 viewrotate=1/3 的对象包围盒都落在
+    // 「宽高互换」的显示框内。证据：对比样本 s006（蜂蜜酒，label 97×57、viewrotate=1）
+    // LabelShop 的 TSPL 输出 SIZE 仍是 97×57，对象按显示框顺时针转回后与 BITMAP 落点一致。
+    const obj = '<drawobj type="drawtext" id="1" left="1000" top="2000" right="5000" bottom="2500">'
+      + '<font facename="Arial" height="1000"/><text type="1" str="ABC"></text></drawobj>'
+    const xml = (viewrotate: string) => `<labelshopdocument><labelform>
+      <page left="0" top="0" right="0" bottom="0" viewrotate="${viewrotate}"/>
+      <label width="10000" height="15000" rows="1" cols="1" rowgap="0" colgap="0" rotation="0"/>
+      <labelobjects>${obj}</labelobjects>
+    </labelform></labelshopdocument>`
+    const left = await importLsdx(xml('1'), 'view-left.lsdx')
+    expect(left.doc).toMatchObject({ widthMm: 150, heightMm: 100, orientation: 90 })
+    // 对象坐标保持在显示框里，打印时由 orientation 统一转回物理标签。
+    expect(left.doc.objects[0]).toMatchObject({ x: 10, y: 20, w: 40, h: 5 })
+    expect(() => normalizeDocument(left.doc)).not.toThrow()
+
+    const right = await importLsdx(xml('3'), 'view-right.lsdx')
+    expect(right.doc).toMatchObject({ widthMm: 150, heightMm: 100, orientation: 270 })
+
+    const upsideDown = await importLsdx(xml('2'), 'view-180.lsdx')
+    expect(upsideDown.doc).toMatchObject({ widthMm: 100, heightMm: 150, orientation: 180 })
+
+    const normal = await importLsdx(xml('0'), 'view-normal.lsdx')
+    expect(normal.doc.widthMm).toBe(100)
+    expect(normal.doc.heightMm).toBe(150)
+    expect(normal.doc.orientation ?? 0).toBe(0)
+  })
+
   it('maps text type 0 to multi-line and type 1 to single-line (real LabelShop files)', async () => {
     const text = (id: string, type: number) => `<drawobj type="drawtext" id="${id}" left="0" top="0" right="3000" bottom="500">
       <font facename="Arial" height="1000"/><text type="${type}" width="0" align="0" str="ABCD"></text>

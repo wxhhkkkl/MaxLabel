@@ -63,15 +63,17 @@ export function autoRotateDocumentForPrint<T extends Pick<LabelDoc, 'widthMm' | 
 
 /** 打印标签边框的线宽（毫米）；真机该选项没有线宽设置。 */
 export const PRINT_BORDER_STROKE_MM = 0.3
-const PRINT_BORDER_ID = '__print-border'
+/** 边框离可打印区域/标签边缘的内缩；四边一致。 */
+export const PRINT_BORDER_INSET_MM = 0.2
+export const PRINT_BORDER_ID = '__print-border'
 
 /**
  * 打印对话框「打印标签边框」：沿标签边缘画一圈线框，随纸型（矩形/圆角/椭圆/圆盘）。
- * 线框内缩半个线宽，保证整条线落在标签范围内。
+ * 边框和内容一起接受左空/上空与打印位置微调；四边只内缩 0.1mm，不再额外留安全边。
  */
 function printBorderObject(doc: Pick<LabelDoc, 'widthMm' | 'heightMm' | 'orientation' | 'layout'>): LabelObject {
   const { widthMm, heightMm } = orientedLabelSize(doc)
-  const inset = PRINT_BORDER_STROKE_MM / 2
+  const inset = Math.min(PRINT_BORDER_INSET_MM, Math.min(widthMm, heightMm) / 4)
   const w = Math.max(0.1, widthMm - inset * 2)
   const h = Math.max(0.1, heightMm - inset * 2)
   const base = {
@@ -118,11 +120,12 @@ export function layoutCount(layout?: PageLayout): number {
 export const PRINT_PAGE_MARGIN_TOLERANCE_MM = 8
 
 /**
- * 打印用的页面几何：把「页面只比标签阵列大一点点」的情况（lsdx 的 paper 尺寸，
- * 例如 3 列 30mm 的标签页存成 98mm）压回标签阵列本身，并把左空/上空清零。
- *
- * 否则打印作业的页面会比实际介质宽/高几个毫米，驱动只能缩放或裁切 —— 整页重采样，
- * 小字立刻发虚。平张保留实际纸张尺寸，条幅的自动页面必须容纳留白和成品。
+ * 打印用的页面几何：
+ * - 左空/上空和打印位置微调都会移动标签格，因此有它们时保留显式纸张尺寸，
+ *   让移动后的标签仍落在纸内（预览的右边线也不会被裁掉）。
+ * - 没有左空/微调、且页面只比标签阵列大一点点（卷筒衬纸边，如 3 列 30mm 存成 98mm）时，
+ *   把页面压回阵列本身，避免驱动按更大的页面缩放导致小字发虚。
+ * - 平张保留实际纸张尺寸；条幅的自动页面必须容纳留白和成品。
  * 导入的 LSDX 等旧模板缺少介质类型时沿用卷筒尺寸判断。
  */
 export function printLayoutOf(
@@ -145,14 +148,17 @@ export function printLayoutOf(
     }
   }
   if (layout.pageWidthMm === undefined || layout.pageHeightMm === undefined) return layout
+  // 左空/上空和打印位置微调都会移动标签内容；有它们时保留显式纸张尺寸，
+  // 让移动后的标签仍落在纸内。
+  if ((layout.pageLeftMm ?? 0) !== 0 || (layout.pageTopMm ?? 0) !== 0 ||
+      (layout.offsetXMm ?? 0) !== 0 || (layout.offsetYMm ?? 0) !== 0) return layout
   const marginWidth = layout.pageWidthMm - gridWidth
   const marginHeight = layout.pageHeightMm - gridHeight
   const pageIsPackedLabel = marginWidth >= 0 && marginHeight >= 0 &&
     marginWidth <= PRINT_PAGE_MARGIN_TOLERANCE_MM && marginHeight <= PRINT_PAGE_MARGIN_TOLERANCE_MM
   if (!pageIsPackedLabel) return layout
-  // 卷筒衬纸/纸边留白：页面尺寸压回标签阵列本身，但**保留左空/上空**。
-  // LabelShop 帮助明确说明左空/上空会移动整页打印位置；去掉它会让单联标签
-  // 整体向左偏（现场柿饼模板 左空=1/2 打印结果一样且偏左即此原因）。
+  // 无左空/上空时，页面只比标签阵列大一点（卷筒衬纸边）就压回阵列本身，
+  // 避免驱动按更大的页面缩放，导致小字发虚。
   return {
     ...layout,
     pageWidthMm: undefined,
@@ -182,7 +188,7 @@ export function singleLabelLayout(
     return { ...layout, pageWidthMm: undefined, pageHeightMm: undefined }
   }
   // 其余按单标签输出：多行平张（A4 6×5、7×1）和单枚卷筒都只出首枚。
-  // 平张纸（A4/A5/Letter）的页边距应忽略；卷筒页面即使比标签大，左空/上空仍是打印偏移。
+  // 平张纸（A4/A5/Letter）的页边距应忽略；卷筒单标签保留左空/上空和打印位置微调。
   const sheet = source.mediaType === 1 || (source.pageWidthMm ?? 0) >= 150 || (source.pageHeightMm ?? 0) >= 150
   return {
     ...layout,
@@ -190,11 +196,30 @@ export function singleLabelLayout(
     cols: 1,
     pageWidthMm: undefined,
     pageHeightMm: undefined,
-    // 卷筒单标签保留左空/上空；否则柿饼等模板会整体左偏。
     pageLeftMm: sheet ? undefined : layout.pageLeftMm,
     pageTopMm: sheet ? undefined : layout.pageTopMm,
     offsetXMm: sheet ? undefined : layout.offsetXMm,
     offsetYMm: sheet ? undefined : layout.offsetYMm
+  }
+}
+
+/**
+ * 驱动打印交给打印机的纸张尺寸。
+ * 卷筒按**标签阵列**出纸（左空/纸边只移动内容，不把纸宽传给驱动）；
+ * 平张/条幅仍按页面纸张尺寸。
+ */
+export function driverPageSizeMm(
+  doc: Pick<LabelDoc, 'widthMm' | 'heightMm' | 'orientation'>,
+  layout?: PageLayout
+) {
+  const sheet = layout?.mediaType === 1 ||
+    (layout?.pageWidthMm ?? 0) >= 150 || (layout?.pageHeightMm ?? 0) >= 150
+  if (sheet || layout?.mediaType === 2) return pageSizeMm(doc, layout)
+  const { rows, cols } = dimensions(layout)
+  const label = orientedLabelSize(doc)
+  return {
+    widthMm: label.widthMm * cols + (layout?.colGapMm ?? 0) * (cols - 1),
+    heightMm: label.heightMm * rows + (layout?.rowGapMm ?? 0) * (rows - 1)
   }
 }
 
@@ -222,6 +247,7 @@ export function pageCells(doc: Pick<LabelDoc, 'widthMm' | 'heightMm' | 'orientat
     if (layout?.startPos === 'bl' || layout?.startPos === 'br') row = rows - 1 - row
     return {
       index,
+      // 左空/上空移动标签格；打印位置微调再叠加在它之上。
       x: (layout?.pageLeftMm ?? 0) + col * (label.widthMm + (layout?.colGapMm ?? 0)) + (layout?.offsetXMm ?? 0),
       y: (layout?.pageTopMm ?? 0) + row * (label.heightMm + (layout?.rowGapMm ?? 0)) + (layout?.offsetYMm ?? 0)
     }

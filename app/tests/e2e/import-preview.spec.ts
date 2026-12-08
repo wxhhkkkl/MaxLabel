@@ -32,12 +32,27 @@ test('text import offers delimiter, encoding and a data preview', async () => {
     await w.locator('[data-testid="database-import-confirmation"]').waitFor({ timeout: 10_000 })
 
     await expect(w.locator('[data-testid="database-import-delimiter"]')).toBeVisible()
-    await expect(w.locator('[data-testid="database-import-encoding"]')).toBeVisible()
-
     const preview = w.locator('[data-testid="database-import-preview"]')
     await expect(preview).toBeVisible()
     await expect(preview).toContainText('字段 1')
     await expect(preview).toContainText('甲')
+
+    const encoding = w.locator('[data-testid="database-import-encoding"]')
+    await expect(encoding).toBeVisible()
+    // 兼容 LabelShop 的完整字符集列表：自动检测/本机默认 + 140 个 Windows 码页。
+    await expect(encoding.locator('option')).toHaveCount(142)
+    await expect(encoding.locator('option[value="10000"]')).toContainText('MAC - 罗马')
+    await expect(encoding.locator('option[value="65001"]')).toContainText('UTF-8')
+    await encoding.selectOption('65001')
+    await expect(preview).toContainText('字段 1')
+
+    // 切换「首行包含字段名称」要立即重算预览：列名变成 列1/列2，原首行进入数据。
+    const headerToggle = w.locator('[data-testid="database-import-header"]')
+    await headerToggle.uncheck()
+    await expect(preview.locator('thead th')).toHaveText(['#', '列1', '列2'])
+    await expect(preview.locator('tbody tr').first()).toContainText('字段 1')
+    await headerToggle.check()
+    await expect(preview.locator('thead th')).toHaveText(['#', '字段 1', '字段 2'])
   } finally {
     await launched.close()
   }

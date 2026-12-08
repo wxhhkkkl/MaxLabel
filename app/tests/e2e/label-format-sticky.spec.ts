@@ -2,8 +2,11 @@ import { test, expect, type Page } from '@playwright/test'
 import { launchApp } from './fixtures/electron-app'
 
 /**
- * 「新建标签」的默认介质一律是卷筒标签；页面设置（左空/上空等）仍要记住：
- * 确定后再打开「新建标签」应保持上次的页面设置，但介质不再恢复上次的平张。
+ * 「新建标签」的介质由目标打印机类别决定（对齐真机 probe-09 / round-105）：
+ * - Windows 页式打印机（激光/喷墨/PDF）→ 平张；
+ * - Windows 驱动安装的标签机按打印机名称命中 → 卷筒；
+ * - 内置 LabelShop 打印机 → 卷筒。
+ * 页面设置（左空/上空等）仍记住上次确认的值。
  */
 
 async function openNewLabel(page: Page): Promise<void> {
@@ -11,28 +14,88 @@ async function openNewLabel(page: Page): Promise<void> {
   await page.locator('[data-testid="new-label-dialog"]').waitFor({ timeout: 10_000 })
 }
 
-test('新建标签对普通 Windows 驱动也默认卷筒标签', async () => {
+async function createSheetLabel(page: Page): Promise<void> {
+  await openNewLabel(page)
+  await page.waitForTimeout(1200)
+  await page.locator('[data-testid="new-label-printer"]').selectOption('Microsoft Print to PDF')
+  await expect(page.locator('[data-testid="new-label-media-sheet"]')).toBeChecked()
+  await page.locator('[data-testid="new-label-select"]').click()
+  await expect(page.locator('[data-testid="toolbar"]')).toBeVisible({ timeout: 10_000 })
+}
+
+test('选择普通 Windows 页式打印机后自动切到平张介质', async () => {
   const launched = await launchApp()
   const w = launched.window
   try {
     await openNewLabel(w)
     await w.waitForTimeout(1200)
-    // 普通页式驱动（旧逻辑会按驱动推断成平张）
     await w.locator('[data-testid="new-label-printer"]').selectOption('Microsoft Print to PDF')
-    await expect(w.locator('[data-testid="new-label-media-roll"]')).toBeChecked()
-    await expect(w.locator('[data-testid="new-label-media-sheet"]')).not.toBeChecked()
-    // 默认值改了，但仍能手动切回平张
-    await w.locator('[data-testid="new-label-media-sheet"]').check()
     await expect(w.locator('[data-testid="new-label-media-sheet"]')).toBeChecked()
-    // 重新选择打印机后介质回到卷筒默认
-    await w.locator('[data-testid="new-label-printer"]').selectOption('Microsoft Print to PDF')
+    await expect(w.locator('[data-testid="new-label-media-roll"]')).not.toBeChecked()
+    // 用户仍可手动切回卷筒
+    await w.locator('[data-testid="new-label-media-roll"]').check()
     await expect(w.locator('[data-testid="new-label-media-roll"]')).toBeChecked()
   } finally {
     await launched.close()
   }
 })
 
-test('新建标签不恢复上次的平张介质，但仍记住页面设置', async () => {
+test('切换到内置标签打印机后自动回到卷筒介质', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    await openNewLabel(w)
+    await w.waitForTimeout(1200)
+    // 先选页式打印机 → 平张
+    await w.locator('[data-testid="new-label-printer"]').selectOption('Microsoft Print to PDF')
+    await expect(w.locator('[data-testid="new-label-media-sheet"]')).toBeChecked()
+
+    // 装一台内置标签机，选中后介质按打印机类别切回卷筒
+    await w.locator('[data-testid="new-label-install"]').click()
+    await expect(w.locator('[data-testid="printer-install-dialog"]')).toBeVisible({ timeout: 10_000 })
+    await w.locator('[data-testid="printer-install-row"]').first().click()
+    await w.locator('[data-testid="printer-install-submit"]').click()
+    await w.locator('[data-testid="printer-install-back"]').click()
+    await expect(w.locator('[data-testid="new-label-dialog"]')).toBeVisible({ timeout: 10_000 })
+    await w.waitForTimeout(800)
+    await w.locator('[data-testid="new-label-printer"]').selectOption({ label: 'Gprinter GPL-N (203 dpi)' })
+    await expect(w.locator('[data-testid="new-label-media-roll"]')).toBeChecked()
+    await expect(w.locator('[data-testid="new-label-media-sheet"]')).not.toBeChecked()
+  } finally {
+    await launched.close()
+  }
+})
+
+test('标签格式设置里切换到卷筒打印机后自动选中卷筒标签', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    await createSheetLabel(w)
+
+    // 打开当前标签的「标签格式设置」
+    await w.locator('canvas').first().dblclick({ position: { x: 500, y: 300 }, force: true })
+    const dialog = w.locator('[data-testid="new-label-dialog"]')
+    await expect(dialog).toHaveAttribute('aria-label', '标签格式设置', { timeout: 10_000 })
+    await expect(w.locator('[data-testid="new-label-media-sheet"]')).toBeChecked()
+
+    // 装一台卷筒标签机（内置 Gprinter），返回后选中它
+    await w.locator('[data-testid="new-label-install"]').click()
+    await expect(w.locator('[data-testid="printer-install-dialog"]')).toBeVisible({ timeout: 10_000 })
+    await w.locator('[data-testid="printer-install-row"]').first().click()
+    await w.locator('[data-testid="printer-install-submit"]').click()
+    await w.locator('[data-testid="printer-install-back"]').click()
+    await expect(dialog).toBeVisible({ timeout: 10_000 })
+    await w.waitForTimeout(800)
+
+    await w.locator('[data-testid="new-label-printer"]').selectOption({ label: 'Gprinter GPL-N (203 dpi)' })
+    await expect(w.locator('[data-testid="new-label-media-roll"]')).toBeChecked()
+    await expect(w.locator('[data-testid="new-label-media-sheet"]')).not.toBeChecked()
+  } finally {
+    await launched.close()
+  }
+})
+
+test('重开新建标签时按已保存打印机类别恢复介质，并记住页面设置', async () => {
   const launched = await launchApp()
   const w = launched.window
   try {
@@ -41,19 +104,19 @@ test('新建标签不恢复上次的平张介质，但仍记住页面设置', as
     const printer = w.locator('[data-testid="new-label-printer"]')
     await w.waitForTimeout(1200)
     await printer.selectOption('Microsoft Print to PDF')
-    await w.locator('[data-testid="new-label-media-sheet"]').check()
-    await w.locator('[data-testid="new-label-page-toggle"]').click()
+    // 页式打印机 → 平张
+    await expect(w.locator('[data-testid="new-label-media-sheet"]')).toBeChecked()
+    await w.locator('[data-testid="new-label-advanced-toggle"]').click()
     await w.locator('[data-testid="new-label-page-left"]').fill('2.5')
     await w.locator('[data-testid="new-label-page-top"]').fill('1.5')
     await w.locator('[data-testid="new-label-select"]').click()
     await expect(w.locator('[data-testid="new-label-dialog"]')).toHaveCount(0, { timeout: 10_000 })
 
     await openNewLabel(w)
-    // 上次确认的是平张，但新建标签仍默认卷筒
-    await expect(w.locator('[data-testid="new-label-media-roll"]')).toBeChecked()
-    await expect(w.locator('[data-testid="new-label-media-sheet"]')).not.toBeChecked()
-    // 页面设置照旧记住
-    await w.locator('[data-testid="new-label-page-toggle"]').click()
+    // 保存的打印机是页式打印机，重开仍按平张；页面设置照旧记住
+    await expect(w.locator('[data-testid="new-label-media-sheet"]')).toBeChecked()
+    await expect(w.locator('[data-testid="new-label-media-roll"]')).not.toBeChecked()
+    await w.locator('[data-testid="new-label-advanced-toggle"]').click()
     await expect(w.locator('[data-testid="new-label-page-left"]')).toHaveValue('2.5')
     await expect(w.locator('[data-testid="new-label-page-top"]')).toHaveValue('1.5')
   } finally {

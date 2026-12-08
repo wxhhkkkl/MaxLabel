@@ -3,6 +3,7 @@ import type { LabelDoc } from '@shared/domain/document'
 import type { MonoBitmap } from '@shared/domain/units'
 import { attachSceneBitmaps, attachScenePageBitmap, resolvePrintScene } from '@shared/print/scene'
 import { BPLA_GENERIC_PROFILE, bplaProfileFor, buildBPLA } from '@shared/print/bpla'
+import { ProtocolWarningCollector } from '@shared/print/warnings'
 import { dataCtx, printerConfig, sampleDoc, tinyMono } from '../../../helpers/factories'
 
 const printer = printerConfig({ driver: 'bpla', port: { type: 'file', encoding: 'utf8' }, dpi: 203 })
@@ -52,7 +53,8 @@ function sceneDoc(): LabelDoc {
 function sceneWithBitmaps(): ReturnType<typeof resolvePrintScene> {
   const scene = resolvePrintScene(sceneDoc(), dataCtx())
   return attachSceneBitmaps(scene, new Map<string, MonoBitmap>([
-    ['1:img', { ...tinyMono(16, 16), originXMm: 4, originYMm: 50, opaque: true }]
+    ['1:img', { ...tinyMono(16, 16), originXMm: 4, originYMm: 50, opaque: true }],
+    ['1:ellipse', { ...tinyMono(160, 80), originXMm: 10, originYMm: 20, opaque: true }]
   ]))
 }
 
@@ -81,11 +83,13 @@ describe('BPLA adapter', () => {
     expect(text).toContain('1e120960304003212345678\r')
   })
 
-  it('writes native rect, line and ellipse records', () => {
+  it('writes native rect and line records, and falls back to bitmap for ellipses', () => {
     const text = buildBPLA(sceneWithBitmaps(), printer, [])
     expect(text).toContain('1X1100000080008B623464002002\r')
     expect(text).toContain('1X1100000080008L623000\r')
-    expect(text).toContain('1X1100202800160E0080004050\r')
+    // V1.9 手册标注椭圆记录不支持，打印链路必须走位图。
+    expect(text).not.toContain('E0080004050')
+    expect(text).toContain('@@BPLA_RAW:1:ellipse@@')
   })
 
   it('writes bitmap records with BPLA placeholders', () => {
@@ -129,6 +133,58 @@ describe('BPLA adapter', () => {
     // 小写代号（不打印固件 HRI），柱高扣除人读文字块
     expect(text).toMatch(/1e12\d{3}0\d{3}0032/)
     expect(text).toContain('@@BPLA_RAW:1:bar-humantext@@')
+  })
+
+  it('converts millimeter offsets to dots', () => {
+    const withOffsets = printerConfig({
+      driver: 'bpla',
+      dpi: 203,
+      topOffsetMm: 2,
+      backfeedMm: 3,
+      port: { type: 'file', encoding: 'utf8' }
+    })
+    const text = buildBPLA(sceneWithBitmaps(), withOffsets, [])
+    expect(text).toContain('\x02JY+0016')
+    expect(text).toContain('\x02Kf-24')
+  })
+
+  it('warns when the Kf backfeed offset exceeds its two-digit range', () => {
+    const warnings = new ProtocolWarningCollector()
+    const withLargeBackfeed = printerConfig({
+      driver: 'bpla',
+      dpi: 203,
+      backfeedMm: 20,
+      port: { type: 'file', encoding: 'utf8' }
+    })
+    const text = buildBPLA(sceneWithBitmaps(), withLargeBackfeed, warnings)
+    expect(text).toContain('\x02Kf-99')
+    expect(warnings.entries.some((warning) => warning.code === 'bpla-offset-clamped')).toBe(true)
+  })
+
+  it('uses the long box form for graphics wider than 999 dots', () => {
+    const doc = sampleDoc({
+      widthMm: 200,
+      heightMm: 60,
+      objects: [{
+        id: 'big', type: 'rect', x: 1, y: 1, w: 180, h: 50, rotation: 0,
+        fill: '#fff', stroke: '#000', strokeWidth: 0.3
+      }]
+    })
+    const text = buildBPLA(resolvePrintScene(doc, dataCtx()), printer, [])
+    expect(text).toContain('1X1100000720008b1439040000020002\r')
+  })
+
+  it('emits 2D barcode c/d as 0 per the manual examples', () => {
+    const doc = sampleDoc({
+      objects: [{
+        id: 'qr', type: 'barcode', x: 4, y: 10, w: 20, h: 20, rotation: 0,
+        symbology: 'qrcode', showText: false,
+        barcodeOptions: { xSizeMm: 0.5 },
+        source: { kind: 'constant', value: 'ABC' }
+      }]
+    })
+    const text = buildBPLA(resolvePrintScene(doc, dataCtx()), printer, [])
+    expect(text).toMatch(/1v00\d{3}\d{4}\d{4}/)
   })
 
   it('resolves calibration profiles by id and falls back to generic', () => {

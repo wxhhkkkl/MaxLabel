@@ -28,11 +28,19 @@ describe('label preview geometry', () => {
     expect(geometry.originY).toBeCloseTo(5.5, 6)
   })
 
-  it('卷筒预览只画用户选择的行列，不额外加相邻行', () => {
+  it('卷筒预览在上下各留出一截相邻标签，示意连续走纸', () => {
     const geometry = computePreviewGeometry(roll, 0)
     expect(geometry.isRoll).toBe(true)
-    expect(geometry.pageH).toBe(Math.max(roll.pageHeightMm, roll.labelHeightMm))
+    // 上下各露出一半标签，作为相邻一行的示意
+    expect(geometry.rollSliceH).toBeCloseTo(Math.max(4, roll.labelHeightMm * 0.5), 6)
+    // 纸面 = 主网格 + 上下各「行距 + 露边高度」
+    expect(geometry.pageH).toBeCloseTo(
+      Math.max(roll.pageHeightMm, roll.labelHeightMm) + 2 * (roll.rowGapMm + geometry.rollSliceH),
+      6
+    )
     expect(labelCellPositions(geometry)).toHaveLength(roll.cols * roll.rows)
+    // 主标签网格居中，上下都留得下相邻标签的露边
+    expect(geometry.originY).toBeGreaterThanOrEqual(roll.rowGapMm + geometry.rollSliceH - 1e-6)
   })
 
   it('卷筒：整版网格不越出纸面（pageLeft 不能把标签推出纸宽）', () => {

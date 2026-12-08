@@ -50,7 +50,7 @@ test('SQLite auto-refresh requires local approval and preserves duplicate column
   }
 })
 
-test('数据集没引入时保留原名，选数据集后字段自动对上', async () => {
+test('单数据库模式下不再显示数据集选择，字段直接对到唯一数据集', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'maxlabel-db-bind-'))
   const path = join(dir, 'db-bind.msdx')
   // 模拟 lsdx 导入后的状态：数据源绑在 Database1 / 商品名称 上，但文档里没有这个数据集。
@@ -82,16 +82,10 @@ test('数据集没引入时保留原名，选数据集后字段自动对上', as
     await w.locator('[data-testid="object-props-dialog"]').waitFor({ timeout: 10_000 })
     await w.locator('[data-testid="object-props-tab-datasource"]').click()
 
-    const datasetSelect = w.locator('[data-testid="database-dataset"]')
     const fieldSelect = w.locator('[data-testid="database-field"]')
-    // 缺席的数据集也要显示出来，否则下拉是空白、用户看不出原来绑的是什么。
-    await expect(datasetSelect).toHaveValue('Database1')
-    await expect(datasetSelect.locator('option[value="Database1"]')).toHaveText(/Database1（未导入）/)
-    await expect(fieldSelect).toHaveValue('商品名称')
-
-    // 引入数据后只要选数据集：字段名相同就自动保留绑定。
-    await datasetSelect.selectOption('数据')
-    await expect(datasetSelect).toHaveValue('数据')
+    // 只有一个数据库时不再需要选择数据集；源里的历史名称直接落到唯一数据集。
+    await expect(w.locator('[data-testid="database-dataset"]')).toHaveCount(0)
+    await expect(w.locator('[data-testid="database-single-dataset"]')).toContainText('数据')
     await expect(fieldSelect).toHaveValue('商品名称')
   } finally {
     await launched.close()
@@ -123,9 +117,8 @@ test('新导入数据集时，悬空的字段绑定自动接上', async () => {
     await w.locator('[data-testid="format-props"]').click()
     await w.locator('[data-testid="object-props-dialog"]').waitFor({ timeout: 10_000 })
     await w.locator('[data-testid="object-props-tab-datasource"]').click()
-    const datasetSelect = w.locator('[data-testid="database-dataset"]')
-    // 新数据集里有同名字段 → 自动从 Database1 改绑过去，不用逐个对象重选。
-    await expect(datasetSelect).not.toHaveValue('Database1')
+    // 单数据库模式不再显示数据集下拉；新数据集里的同名字段已自动接上。
+    await expect(w.locator('[data-testid="database-dataset"]')).toHaveCount(0)
     await expect(w.locator('[data-testid="database-field"]')).toHaveValue('商品名称')
   } finally {
     await launched.close()

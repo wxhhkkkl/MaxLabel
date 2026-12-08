@@ -119,13 +119,26 @@ export function configFromCatalogEntry(entry: PrinterCatalogEntry, base: Printer
 }
 
 /**
+ * 指令集/语言族名称，不是可区分的机型号。
+ *
+ * 目录里很多机型的 `model` 就是指令集（XPrinter TSPL-N 的 model = "TSPL"），
+ * 它不是设备标识；拿它去 `includes` 会把「HPRT TSPL-N」等别家队列误认成同一台。
+ */
+const GENERIC_MODEL_TOKENS = new Set([
+  'TSPL', 'ZPL', 'CPCL', 'EZPL', 'EPL', 'ESCPOS',
+  'GPL', 'GPLZ', 'BPLZ', 'APLZ', 'SPLZ', 'JPL',
+  'PPLA', 'PPLB', 'PPLE', 'BPLE', 'BPLA', 'APL', 'MTPL', 'CLP', 'AMD',
+  'RFID', 'FINGERPRINT', 'TPCL', 'PGL', 'SATO', 'CLNX', 'SBPL'
+])
+
+/**
  * 在已枚举的打印队列里找与该机型匹配的 USB 端口。
  * 例如 SNBC BTP-L630 → `BYUSBC_BTP-L630_1 (BTP-L630(U)1)`。
  * 找不到就返回 undefined，由用户手动选，绝不拿列表第一项顶替。
  */
 export function usbPortForCatalogEntry(entry: Pick<PrinterCatalogEntry, 'model' | 'name' | 'brand'>, ports: readonly string[]): string | undefined {
   const lower = (value: string) => value.trim().toLowerCase()
-  const model = lower(entry.model)
+  const model = GENERIC_MODEL_TOKENS.has(entry.model.trim().toUpperCase()) ? '' : lower(entry.model)
   const name = lower(entry.name)
   const shortName = lower(entry.name.replace(/\s*\([^)]*\)\s*$/, ''))
   const brand = lower(entry.brand)
@@ -156,7 +169,16 @@ export function isBuiltInPrinter(printer: PrinterConfig | undefined | null): boo
 }
 
 /** 卷筒式标签打印机的驱动名（装的是这类 Windows 驱动时同样按卷筒处理）。 */
-const ROLL_PRINTER_PATTERN = /(佳博|gprinter|gp[-\s]*\d|zebra|斑马|xprinter|芯烨|hprt|汉印|tsc|argox|立象|zenpert|label)/i
+const ROLL_PRINTER_PATTERN = /(佳博|gprinter|gp[-\s]*\d|zebra|斑马|xprinter|芯烨|hprt|汉印|tsc|argox|立象|zenpert|新北洋|北洋|snbc|btp|label)/i
+
+/**
+ * 打印机名称是否命中卷筒标签机品牌。
+ * 「选择标签格式」页对 Windows 驱动安装的标签机也按名称命中判断（真机帮助：
+ * LabelShop 通过驱动程序识别平张页式 / 卷筒式标签打印机）。
+ */
+export function isRollPrinterName(name: string | undefined | null): boolean {
+  return ROLL_PRINTER_PATTERN.test(name ?? '')
+}
 
 /**
  * 当前文档绑定的打印机是**卷筒式标签打印机**吗？
@@ -167,6 +189,5 @@ const ROLL_PRINTER_PATTERN = /(佳博|gprinter|gp[-\s]*\d|zebra|斑马|xprinter|
 export function isRollPrinter(printer: PrinterConfig | undefined | null): boolean {
   if (!printer) return false
   if (isBuiltInPrinter(printer)) return true
-  const identity = `${printer.printerName ?? ''} ${printer.model ?? ''} ${printer.profile ?? ''}`
-  return ROLL_PRINTER_PATTERN.test(identity)
+  return isRollPrinterName(`${printer.printerName ?? ''} ${printer.model ?? ''} ${printer.profile ?? ''}`)
 }

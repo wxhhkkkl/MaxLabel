@@ -80,6 +80,7 @@ export const MENU_EN_US: Record<string, string> = {
   间距: 'Spacing',
   旋转: 'Rotate',
   位置锁定: 'Lock Position',
+  解除锁定: 'Unlock Position',
   移到最前: 'Bring to Front',
   前移: 'Bring Forward',
   后移: 'Send Backward',

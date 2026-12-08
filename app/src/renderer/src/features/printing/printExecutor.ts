@@ -5,8 +5,7 @@ import { localizeErrorText } from '../../../../shared/i18n/errors.en-US'
 import { buildResolvedCommands, type CommandSegment } from '../../../../shared/print/engine'
 import { buildCompactPrintPlan, type CompactPrintPlan, type PrintPlanPage, type PrintPlanCell } from '../../../../shared/print/plan'
 import { layoutCount } from '../../rendering/pageLayout'
-import { pageSizeMm } from '../../print/renderLabel'
-import { printLayoutOf, singleLabelLayout } from '../../../../shared/print/layout'
+import { driverPageSizeMm, printLayoutOf, singleLabelLayout } from '../../../../shared/print/layout'
 import { renderDriverPage } from '../../print/driverPage'
 import { nativeGdiPrintEnabled, nativeTextPrintRequested } from '../../print/nativeText'
 import { buildGdiPrintJob, type GdiScenePage } from '../../print/gdiJob'
@@ -398,7 +397,7 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       printMode = 'driver'
       startJournal('driver', executablePlan)
       attempted = true
-      const pageSize = pageSizeMm(printDoc, layout)
+      const pageSize = driverPageSizeMm(printDoc, layout)
       const driverPages: DriverPrintPage[] = []
       const nativeGdi = nativeGdiPrintEnabled()
       const gdiScenes: GdiScenePage[] = []
@@ -426,7 +425,8 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
           scene: resolvedJob.pages[0]?.scene,
           includeSuppressed: options.printNonPrintable,
           nativeText: nativeTextPrintRequested(),
-          rotate180: printer.rotate180 === true,
+          // 驱动路径不应用 printer.rotate180：它是内置 TSPL 指令的方向补偿；
+          // 整页 180° 输出由打印对话框的 advanced.rotate180 统一处理。
           onQualityWarning: reportQualityWarning
         })
         driverBytes += encodedBytes(rendered.kind === 'svg' ? rendered.svg : rendered.dataUrl) * page.copies
@@ -440,7 +440,7 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       assertPrintActive(signal)
       attempted = true
       if (nativeGdi) {
-        const job = await buildGdiPrintJob(gdiScenes, printer)
+        const job = await buildGdiPrintJob(gdiScenes, printer, pageSize)
         const gdiResult = await window.maxlabel.printGdiNative(job)
         if (!gdiResult.ok) {
           printJobJournal.finish(journalId, 'failed', gdiResult.message)

@@ -21,13 +21,9 @@ export interface DocTab {
   selectedId: string | null
   /** 当前活动图层（019）；缺省/null 时按默认图层处理 */
   activeLayerId?: string | null
+  /** 打印数量：右侧停靠面板与 Ctrl+P 打印对话框共用同一个值。 */
   count: number
-  /**
-   * `Ctrl+P` 打印对话框的「打印数量」。与原版一致，它与停靠面板上的「打印数量」是**两处独立的值**：
-   * 停靠面板默认 1（`count`），本对话框默认一页的枚数（rows × cols，真机为 8）并可自由改小/改大
-   * （帮助 print_dlg_main.html：「如果要打印二十个标签，只要…在打印数量编辑框输入20」，无下限约束）。
-   */
-  printCount: number
+  /** 单签拷贝：右侧停靠面板与打印对话框共用同一个值。 */
   copies: number
   datasetName: string
   zoom: number

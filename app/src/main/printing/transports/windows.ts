@@ -5,10 +5,11 @@ import { open, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { promisify } from 'util'
-import { formatUsbPrinterPort, isRawPrinterPortName, SERIAL_DEFAULT_BAUD_RATE, usbPortName, type PortConfig } from '../../../shared/domain/printer'
+import { isRawPrinterPortName, SERIAL_DEFAULT_BAUD_RATE, usbPortName, type PortConfig } from '../../../shared/domain/printer'
 import type { PrintTransportResult } from '../../../shared/ipcContract'
 import type { PlatformTransportAdapter, PrinterFacts, PrinterQueryOptions, PrinterQueryResult, SerialDevice } from './types'
 import { queryTcp } from './tcpQuery'
+import { buildUsbPrinterPortList, type UsbPortEntry } from './usbPorts'
 
 const execFileAsync = promisify(execFile)
 
@@ -300,37 +301,37 @@ export async function listWindowsPrinterDevices(): Promise<WindowsPrinterDevice[
  * 「打印机属性 → 端口 → 类型 = USB 打印机端口」时，「端口(O)」下拉里的候选。
  * 真机显示形如 `USB001 (Gprinter GP-1324D)`（`parity/reference/labelshop/probe-14-printer-props-combos.txt`）：
  * Windows 只把 USB 标签机登记成 PnP 设备（`USBPRINT\...\7&3521C07E&0&USB001`），设备 ID 末尾就是端口名，
- * 因此这里从 DeviceID 里取端口、用 FriendlyName 当设备名，格式化成真机那种「端口 (设备)」。
+ * 因此这里从 InstanceId 里取端口、用 FriendlyName 当设备名，格式化成真机那种「端口 (设备)」。
+ *
+ * 两种来源：
+ *   - 已安装打印队列（RAW 直连最终按 PortName 找到队列）；
+ *   - 仅有 PnP 设备、还没装驱动/队列的 USB 打印机（如刚插上的芯烨 XP-424B）。
+ *     选中这类端口时渲染层会自动补建 Generic / Text Only 队列。
  */
 export async function listWindowsUsbPrinterPorts(): Promise<string[]> {
   if (process.platform !== 'win32') return []
-  // 以「已安装打印队列」为准：RAW 直连最终要按 PortName 找到队列。
-  // 只列 PnP 设备会把「有 USB 设备但没有队列」的端口也列出来（例如厂商驱动
-  // 把队列挂在自注册端口 BYUSBC_* 上时，USB003 上另有一个空队列，选了就丢数据）。
   const script = [
     "$ErrorActionPreference='Stop'",
-    // Win7 没有 Get-Printer/ConvertTo-Json：用 WMI 枚举已安装队列的 PortName 与队列名。
-    "Get-WmiObject Win32_Printer | Where-Object { $_.PortName } | ForEach-Object { $_.PortName + [char]9 + $_.Name }"
+    // Win7 没有 Get-Printer / Get-PnpDevice / ConvertTo-Json：用 WMI + 制表符文本
+    // 枚举已安装队列（Win32_Printer）和仅有设备节点的 USB 打印机（Win32_PnPEntity）。
+    "$queues = @(Get-WmiObject Win32_Printer | Where-Object { $_.PortName -and $_.PortName -match '^[A-Za-z0-9_.-]+$' -and $_.PortName -notmatch '^WSD-' } | ForEach-Object { 'Q' + [char]9 + $_.PortName + [char]9 + $_.Name })",
+    "$devices = @()",
+    "try { $devices = @(Get-WmiObject Win32_PnPEntity | Where-Object { $_.DeviceID -like 'USBPRINT\\*' } | ForEach-Object { 'P' + [char]9 + $_.DeviceID + [char]9 + [string]$_.Name }) } catch { }",
+    "@($queues + $devices) | ForEach-Object { $_ }"
   ].join('; ')
   try {
     const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { timeout: 15000, windowsHide: true, maxBuffer: 1024 * 1024 })
-    const seen = new Set<string>()
-    const ports = stdout.split(/\r?\n/).flatMap((line) => {
-      const [portRaw, deviceRaw] = line.split('\t')
-      const portName = String(portRaw ?? '').trim()
-      const deviceName = String(deviceRaw ?? '').trim()
-      if (!isRawPrinterPortName(portName)) return []
-      const label = formatUsbPrinterPort(portName, deviceName)
-      if (seen.has(label)) return []
-      seen.add(label)
-      return [label]
-    })
-    // USBxxx 排在前面；厂商端口（BYUSBC_*）紧随其后。
-    return ports.sort((a, b) => {
-      const au = /^USB\d+/i.test(a) ? 0 : 1
-      const bu = /^USB\d+/i.test(b) ? 0 : 1
-      return au - bu || a.localeCompare(b)
-    })
+    const queueEntries: UsbPortEntry[] = []
+    const pnpEntries: UsbPortEntry[] = []
+    for (const line of stdout.split(/\r?\n/)) {
+      const [kind, portRaw, ...deviceParts] = line.split('\t')
+      const port = String(portRaw ?? '').trim()
+      if (!port) continue
+      const device = deviceParts.join('\t').trim()
+      if (kind === 'Q') queueEntries.push({ port, device })
+      else if (kind === 'P') pnpEntries.push({ port, device })
+    }
+    return buildUsbPrinterPortList(queueEntries, pnpEntries)
   } catch { return [] }
 }
 

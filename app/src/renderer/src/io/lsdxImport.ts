@@ -538,6 +538,19 @@ export async function importLsdx(xml: string, suggestedName?: string, options: L
   const hMm = labelEl ? num(labelEl, 'height', 0) / MM : 0
   if (!wMm || !hMm) throw new Error('标签文件中未找到有效的标签尺寸')
 
+  const pageEl = labelForm?.querySelector('page') ?? null
+  // 原版帮助「查看标签格式 → 旋转标签显示」：viewrotate 0 正常 / 1 左旋90 / 2 旋转180 /
+  // 3 右旋90。旋转后原版把对象坐标存成**显示框**坐标，所以编辑器画布要用显示框尺寸
+  // （奇数档位宽高互换），打印时再由 orientation 把内容转回物理标签。
+  // 证据：100 份对比样本 s006（蜂蜜酒，label 97×57、viewrotate=1）的 LabelShop TSPL
+  // 输出 SIZE 仍是 97×57，按显示框顺时针转回物理框后与 BITMAP 落点逐一对上。
+  const viewRotate = ((Math.round(num(pageEl, 'viewrotate', 0)) % 4) + 4) % 4
+  const viewSwapsAxes = viewRotate === 1 || viewRotate === 3
+  const viewWidthMm = viewSwapsAxes ? hMm : wMm
+  const viewHeightMm = viewSwapsAxes ? wMm : hMm
+  // 与 rotToDeg 同为「顺时针角度」：左旋 90 → 打印时顺时针转回 90；右旋 90 → 270；180 → 180。
+  const viewOrientation = (([0, 90, 180, 270] as const)[viewRotate]) as 0 | 90 | 180 | 270
+
   // 拼版布局
   const formEl = labelForm?.querySelector('form') ?? null
   const shape = paperShapeFromLsdx(formEl)
@@ -551,7 +564,6 @@ export async function importLsdx(xml: string, suggestedName?: string, options: L
   // 距离（左空/上空，决定标签阵列在纸张中的起点）；<paper leftoffect/topoffect> 是打印位置微调。
   // 旧实现把 paper 的微调当成左空/上空，且完全忽略 <page>，导致首行标签贴在纸张边缘，
   // 页式打印机（如佳能 G2010）的非打印边距会切掉标签顶部。
-  const pageEl = labelForm?.querySelector('page') ?? null
   const pageLeftMm = pageEl ? round2(num(pageEl, 'left', 0) / MM) : 0
   const pageTopMm = pageEl ? round2(num(pageEl, 'top', 0) / MM) : 0
   const pageOffsetXMm = paperEl ? round2(num(paperEl, 'leftoffect', 0) / MM) : 0
@@ -695,7 +707,8 @@ export async function importLsdx(xml: string, suggestedName?: string, options: L
   const walkObjs = async (container: Element | null | undefined, list: LabelObject[]) => {
     if (!container) return
     for (const drawEl of Array.from(container.querySelectorAll(':scope > drawobj'))) {
-      const obj = await convertDrawObj(drawEl, objVarLink, variables, warnings, sourceDir, 0, state, hMm)
+      // 画布/对象坐标是旋转后的显示框，越界判断以显示框高度为准。
+      const obj = await convertDrawObj(drawEl, objVarLink, variables, warnings, sourceDir, 0, state, viewHeightMm)
       if (obj) list.push(obj)
     }
   }
@@ -716,7 +729,8 @@ export async function importLsdx(xml: string, suggestedName?: string, options: L
       }
     : undefined
   const globalScript = b64ToUtf8(printerEl?.getAttribute('script') || '')
-  const orientation = rotToDeg(labelEl?.getAttribute('rotation') ?? null) as 0 | 90 | 180 | 270
+  // 标签自身的旋转（老字段，语料中恒为 0）和「旋转标签显示」都是整页旋转，按顺时针合成。
+  const orientation = ((rotToDeg(labelEl?.getAttribute('rotation') ?? null) + viewOrientation) % 360) as 0 | 90 | 180 | 270
   // 现场 .lsdx 对比：LabelShop 打印 180° 输出的 D:\二维码模板.lsdx 的 printer set
   // 是 1073741841（含 0x10），其他模板 1073741824/1073741825 不含。原版把打印对话框的
   // 「旋转180度输出」随模板保存；导入到 printAdvanced，编辑器仍正向显示、打印默认旋转。
@@ -725,8 +739,8 @@ export async function importLsdx(xml: string, suggestedName?: string, options: L
   const doc: LabelDoc = {
     version: 1,
     name: suggestedName ? suggestedName.replace(/\.lsdx$/i, '') : '导入标签',
-    widthMm: wMm,
-    heightMm: hMm,
+    widthMm: viewWidthMm,
+    heightMm: viewHeightMm,
     objects,
     layout,
     ...(orientation !== 0 ? { orientation } : {}),

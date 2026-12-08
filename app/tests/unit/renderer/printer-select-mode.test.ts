@@ -58,6 +58,13 @@ describe('打印机下拉选择落地', () => {
     expect(next.port.type).toBe('driver')
   })
 
+  it('从内置 BTP 切到 Windows 驱动打印机时不继承 180° 软件旋转', () => {
+    const btp = { ...printer('usb', 'SNBC BTP-L630 (203 dpi)'), rotate180: true }
+    const next = applyPrinterSelection(btp, 'BTP-L630(U)1', [])
+    expect(next.printerName).toBe('BTP-L630(U)1')
+    expect(next.rotate180).toBeUndefined()
+  })
+
   it('选内置直连打印机时使用它的指令集、DPI 和 USB 端口', () => {
     const next = applyPrinterSelection(printer('tcp'), builtInPrinterValue(builtIn.id), [builtIn])
     expect(next).toMatchObject({

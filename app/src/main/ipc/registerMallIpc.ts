@@ -25,6 +25,8 @@ import {
   fetchMallCaptcha,
   fetchMallOrgRole,
   fetchMallPlans,
+  fetchMallPurchasedLabels,
+  searchMallProduct,
   isMallCaptchaEnabled,
   fetchMallSharedTemplate,
   fetchMallSharedTemplates,
@@ -370,6 +372,26 @@ export function registerMallIpc(getWindow: () => BrowserWindow | null): void {
       const items = await withMallToken(ctx, (token) =>
         fetchMallTemplates(ctx, token, asOptionalText(keyword, 255)))
       return { ok: true, items }
+    } catch (error) { return fail(error) }
+  })
+  ipcMain.handle('mall:purchased-labels', async (_e, context: unknown) => {
+    try {
+      const ctx = asContext(context)
+      const items = await withMallToken(ctx, (token) => fetchMallPurchasedLabels(ctx, token))
+      return { ok: true, items }
+    } catch (error) { return fail(error) }
+  })
+  ipcMain.handle('mall:open-product', async (_e, context: unknown, keyword: unknown) => {
+    try {
+      const ctx = asContext(context)
+      const text = asOptionalText(keyword, 120)?.trim()
+      if (!text) return { ok: false, error: '商品关键字为空' }
+      const hit = await searchMallProduct(ctx, text)
+      const path = hit ? `/product/${hit.id}` : `/mall?keyword=${encodeURIComponent(text)}`
+      const credential = await readMallCredential(ctx.baseUrl).catch(() => null)
+      if (credential) syncMallSession(ctx, credential.tokens)
+      openMallWindow(ctx, path)
+      return { ok: true, url: `${ctx.baseUrl}${path}`, ...(hit ? { productId: hit.id } : {}) }
     } catch (error) { return fail(error) }
   })
   ipcMain.handle('mall:template-load', async (_e, context: unknown, id: unknown) => {

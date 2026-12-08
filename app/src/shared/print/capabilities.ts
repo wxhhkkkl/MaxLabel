@@ -1,5 +1,5 @@
 import type { CommandSet, PrinterConfig } from '../domain/printer'
-import { TWO_DIMENSIONAL_SYMBOLOGIES, type BarcodeObj, type EllipseObj, type LabelObject, type LineObj, type RectObj, type TableObj, type TextObj } from '../domain/objects'
+import { TWO_DIMENSIONAL_SYMBOLOGIES, type BarcodeObj, type LabelObject, type LineObj, type RectObj, type TableObj, type TextObj } from '../domain/objects'
 import { isPrimitiveFullyWithinLabel, type ResolvedPrintPrimitive, type ResolvedPrintScene } from './scene'
 import { rotatedObjectBounds } from './bounds'
 import { escposProfileFor } from './escposProfiles'
@@ -9,7 +9,7 @@ import { SATO_NATIVE_BARCODES, SATO_NATIVE_FONTS, satoNativeBarcodeEligible, sat
 import { PGL_NATIVE_BARCODES, pglNativeBarcodeEligible, pglNativeTextEligible } from './pgl'
 import { BPLA_NATIVE_BARCODES, bplaNativeBarcodeEligible } from './bplaBarcodes'
 import { BPLA_NATIVE_FONTS, bplaNativeTextEligible } from './bplaFonts'
-import { bplaNativeEllipseEligible, bplaNativeLineEligible, bplaNativeRectEligible } from './bpla'
+import { bplaNativeLineEligible, bplaNativeRectEligible } from './bpla'
 import { escPos1DData } from './escpos'
 import { roundRectRadiusMm } from '../domain/paper'
 
@@ -67,8 +67,8 @@ export function printerCapabilities(printer: PrinterConfig): PrinterCapabilities
     return { driver: 'pgl', profile: printer.profile ?? 'generic', coordinateDpi: printer.dpi, nativeBarcodes: PGL_NATIVE_BARCODES, supportsBitmap: true, supportsEllipse: false, supportsRfid: false, supportsTable: false, supportsRotation: false, supportsNativeChinese: false, maxCopies: 9999 }
   }
   if (printer.driver === 'bpla') {
-    // BPLA：原生文字/一维码/二维码/线框圆；中文、复杂样式与图片走位图。
-    return { driver: 'bpla', profile: printer.profile ?? 'generic', coordinateDpi: printer.dpi, nativeBarcodes: BPLA_NATIVE_BARCODES, supportsBitmap: true, supportsEllipse: true, supportsRfid: false, supportsTable: false, supportsRotation: true, supportsNativeChinese: false, maxCopies: 9999 }
+    // BPLA：原生文字/一维码/二维码/线框；V1.9 手册标注椭圆记录不支持，必须走位图。
+    return { driver: 'bpla', profile: printer.profile ?? 'generic', coordinateDpi: printer.dpi, nativeBarcodes: BPLA_NATIVE_BARCODES, supportsBitmap: true, supportsEllipse: false, supportsRfid: false, supportsTable: false, supportsRotation: true, supportsNativeChinese: false, maxCopies: 9999 }
   }
   return { driver: 'tspl', profile: printer.profile ?? 'generic', coordinateDpi: printer.dpi, nativeBarcodes: TSPL_NATIVE_BARCODES, supportsBitmap: true, supportsEllipse: false, supportsRfid: true, supportsTable: true, supportsRotation: true, supportsNativeChinese: false, maxCopies: 99999 }
 }
@@ -350,7 +350,6 @@ export function primitiveNeedsRasterization(primitive: ResolvedPrintPrimitive, p
     if (primitive.kind === 'barcode') return !bplaNativeBarcodeEligible(primitive.object as BarcodeObj, primitive.value)
     if (primitive.kind === 'rect') return !bplaNativeRectEligible(primitive.object as RectObj)
     if (primitive.kind === 'line') return !bplaNativeLineEligible(primitive.object as LineObj)
-    if (primitive.kind === 'ellipse') return !bplaNativeEllipseEligible(primitive.object as EllipseObj)
     return primitive.kind !== 'rfid'
   }
   if (primitive.kind === 'text') {

@@ -1,9 +1,9 @@
-// ---------- 新北洋 BPLA V1.7 指令适配器 ----------
+// ---------- 新北洋 BPLA V1.9 指令适配器 ----------
 //
-// 只消费 ResolvedPrintScene。原生优先（文字 0–9、条码 A–T/a–z、线框圆 X 记录），
-// 其余图元用对象位图/整页位图兜底。手册：docs/BPLA编程手册.pdf。
+// 只消费 ResolvedPrintScene。原生优先（文字 0–9、条码 A–T/a–z、线框 X 记录），
+// 其余图元用对象位图/整页位图兜底。手册：docs/BPLA编程手册V1.9.pdf。
 
-import type { BarcodeObj, EllipseObj, LineObj, RectObj, TextObj } from '../domain/objects'
+import type { BarcodeObj, LineObj, RectObj, TextObj } from '../domain/objects'
 import type { MonoBitmap } from '../domain/units'
 import type { PrinterConfig } from '../domain/printer'
 import { barcodeHumanTextBlockMm } from '../domain/objects'
@@ -22,7 +22,6 @@ import {
   bplaBufferWidth,
   bplaCopies,
   bplaDarkness,
-  bplaEllipseRecord,
   bplaEndPrint,
   bplaEnterFormat,
   bplaFeedOffset,
@@ -149,8 +148,9 @@ function nativeBarcodeRecord(bar: BarcodeObj, value: string, labelHeightDots: nu
   const heightDots = clamp(dots(bodyHeightMm, dpi), 1, 999)
   const row = clamp(labelHeightDots - dots(bounds.y + bodyHeightMm, dpi) + dots(offsetMm, dpi), 0, 9999)
   const col = clamp(dots(bounds.x, dpi), 0, 9999)
-  const { wide, narrow } = bar.symbology === 'qrcode' || bar.symbology === 'datamatrix' || bar.symbology === 'pdf417'
-    ? { wide: '1', narrow: '1' }
+  // 手册二维码示例使用 c/d = 00；一维码再按宽窄比换算。
+  const { wide, narrow } = bar.symbology === 'qrcode' || bar.symbology === 'pdf417'
+    ? { wide: '0', narrow: '0' }
     : upcEanNarrow(bar, dpi)
   return bplaBarcodeRecord({
     rotation: rotationCode(bar.rotation),
@@ -195,9 +195,9 @@ function nativeRectRecord(rect: RectObj, labelHeightDots: number, dpi: number): 
   const bounds = centeredObjectBounds(rect)
   const row = clamp(labelHeightDots - dots(bounds.y + bounds.h, dpi), 0, 9999)
   const col = clamp(dots(bounds.x, dpi), 0, 9999)
-  const w = clamp(dots(bounds.w, dpi), 0, 999)
-  const h = clamp(dots(bounds.h, dpi), 0, 999)
-  const t = clamp(dots(Math.max(0.1, rect.strokeWidth), dpi), 1, 999)
+  const w = clamp(dots(bounds.w, dpi), 0, 9999)
+  const h = clamp(dots(bounds.h, dpi), 0, 9999)
+  const t = clamp(dots(Math.max(0.1, rect.strokeWidth), dpi), 1, 9999)
   return bplaBoxRecord({ row, col, width: w, height: h, topBottom: t, leftRight: t })
 }
 
@@ -212,29 +212,9 @@ function nativeLineRecord(line: LineObj, labelHeightDots: number, dpi: number): 
   if (!bplaNativeLineEligible(line)) return null
   const row = clamp(labelHeightDots - dots(line.y + line.h, dpi), 0, 9999)
   const col = clamp(dots(line.x, dpi), 0, 9999)
-  const w = clamp(dots(line.w, dpi), 0, 999)
-  const h = clamp(dots(line.h, dpi), 0, 999)
+  const w = clamp(dots(line.w, dpi), 0, 9999)
+  const h = clamp(dots(line.h, dpi), 0, 9999)
   return bplaLineRecord({ row, col, width: w, height: h })
-}
-
-export function bplaNativeEllipseEligible(ellipse: EllipseObj): boolean {
-  if (ellipse.flipX || ellipse.flipY) return false
-  const deg = normalizedRotation(ellipse.rotation)
-  if (deg !== 0 && deg !== 180 && deg !== 90 && deg !== 270) return false
-  if (!isBlack(ellipse.stroke) || ellipse.strokeWidth <= 0) return false
-  if (ellipse.fillEnabled === true && !isPaperFill(ellipse.fill)) return false
-  return true
-}
-
-function nativeEllipseRecord(ellipse: EllipseObj, labelHeightDots: number, dpi: number): string | null {
-  if (!bplaNativeEllipseEligible(ellipse)) return null
-  const bounds = centeredObjectBounds(ellipse)
-  const centerRow = clamp(labelHeightDots - dots(bounds.y + bounds.h / 2, dpi), 0, 9999)
-  const centerCol = clamp(dots(bounds.x + bounds.w / 2, dpi), 0, 9999)
-  const radA = clamp(dots(bounds.w / 2, dpi), 0, 9999)
-  const radB = clamp(dots(bounds.h / 2, dpi), 0, 9999)
-  const t = clamp(dots(Math.max(0.1, ellipse.strokeWidth), dpi), 1, 999)
-  return bplaEllipseRecord({ thickness: t, row: centerRow, col: centerCol, radA, radB })
 }
 
 export function buildBPLA(
@@ -261,8 +241,20 @@ export function buildBPLA(
   }
   const outputMode = printer.mediaHandle === 'cut' ? 0x00 : printer.mediaHandle === 'peel' ? 0x10 : printer.mediaHandle === 'tear' ? 0x20 : undefined
   if (outputMode !== undefined) L.push(bplaSoftDip(2, 0x30, outputMode))
-  if (printer.topOffsetMm) L.push(bplaVerticalAdjust(clamp(Math.round(printer.topOffsetMm), -99, 99)))
-  if (printer.backfeedMm) L.push(bplaFeedOffset(clamp(-Math.round(printer.backfeedMm), -99, 99)))
+  // 作业已切到点制，毫米偏移必须先换算成点；JY 支持 4 位，Kf 仍为 2 位。
+  if (printer.topOffsetMm) L.push(bplaVerticalAdjust(clamp(dots(printer.topOffsetMm, dpi), -9999, 9999)))
+  if (printer.backfeedMm) {
+    const backfeedDots = -dots(printer.backfeedMm, dpi)
+    if (Math.abs(backfeedDots) > 99) {
+      pushProtocolWarning(
+        warnings,
+        'bpla-offset-clamped',
+        `回退距离 ${printer.backfeedMm} mm（${Math.abs(backfeedDots)} 点）超过 Kf 上限 99 点，已截断`,
+        'warning'
+      )
+    }
+    L.push(bplaFeedOffset(clamp(backfeedDots, -99, 99)))
+  }
 
   L.push(bplaEnterFormat())
   L.push(bplaCopies(Math.max(1, scene.copy)))
@@ -334,9 +326,8 @@ export function buildBPLA(
       continue
     }
     if (primitive.kind === 'ellipse') {
-      const record = nativeEllipseRecord(primitive.object, labelHeightDots, dpi)
-      if (record) { L.push(record); continue }
-      pushProtocolWarning(warnings, 'bpla-native-graphic-fallback', `椭圆 ${primitive.object.id} 需要位图输出，已跳过`, 'error')
+      // V1.9 手册标注椭圆记录不支持，只能依赖对象位图。
+      pushProtocolWarning(warnings, 'bpla-native-graphic-fallback', `椭圆 ${primitive.object.id} 需要位图输出（V1.9 手册标注椭圆记录不支持），已跳过`, 'error')
       missing++
       continue
     }

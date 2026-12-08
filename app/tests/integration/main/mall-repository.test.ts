@@ -7,12 +7,15 @@ import {
   abandonMallWechatScan,
   completeMallWechatProfile,
   createMallWechatScan,
+  createShareContent,
   createShareFolder,
   deleteMallTemplate,
   fetchMallCaptcha,
   fetchMallMember,
   fetchMallOrgRole,
   fetchMallPlans,
+  fetchMallPurchasedLabels,
+  searchMallProduct,
   fetchMallSharedTemplate,
   fetchMallSharedTemplates,
   fetchMallSubscription,
@@ -46,6 +49,18 @@ function ok<T>(data: T): { status: number; body: string } {
 beforeEach(() => request.mockReset())
 
 describe('mall repository', () => {
+  it.each([
+    [42, 42], ['42', 42], [{ id: 42 }, 42], [{ id: '42' }, 42],
+    [true, 0], [{ id: '1e2' }, 0], [null, 0], [Number.MAX_SAFE_INTEGER + 1, 0]
+  ])('parses the shared template create response %j as %d', async (response, id) => {
+    request.mockResolvedValue(ok(response))
+    await expect(createShareContent(context, 'access-1', {
+      scope: 1, contentType: 1, name: '标签.msdx', content: '{}'
+    })).resolves.toBe(id)
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request.mock.calls[0][0]).toContain('/member/share-content/create')
+  })
+
   it('sends tenant, terminal and bearer headers', async () => {
     request.mockResolvedValue(ok({ id: 9 }))
     await saveMallTemplate(context, 'access-1', {
@@ -376,6 +391,28 @@ describe('mall repository', () => {
         { memberId: 3, visible: true, canEdit: false, canDelete: true }
       ]
     })
+  })
+
+  it('collects purchased label specs from paid mall orders', async () => {
+    request.mockResolvedValue(ok({
+      total: 2,
+      list: [
+        { id: 1, no: 'O-1', status: 10, createTime: 1000, items: [{ spuName: '三防热敏标签纸 40×30mm', properties: [] }] },
+        { id: 2, no: 'O-2', status: 30, createTime: 2000, items: [{ spuName: '铜版标签纸', properties: [{ propertyName: '尺寸', valueName: '100mm x 70mm' }] }] }
+      ]
+    }))
+    const labels = await fetchMallPurchasedLabels(context, 'access-1')
+    expect(request.mock.calls[0][0]).toContain('/trade/order/page')
+    expect(labels.map((label) => `${label.widthMm}x${label.heightMm}`)).toEqual(['100x70', '40x30'])
+    expect(labels[0]).toMatchObject({ orderId: 2, orderNo: 'O-2' })
+  })
+
+  it('searches mall products by keyword without requiring a token', async () => {
+    request.mockResolvedValue(ok({ total: 1, list: [{ id: 88, name: '三防热敏标签纸 40×30mm', picUrl: 'x.png' }] }))
+    await expect(searchMallProduct(context, '热敏标签纸 40×30mm')).resolves.toMatchObject({ id: 88 })
+    expect(request.mock.calls[0][0]).toContain('/product/spu/page')
+    expect(request.mock.calls[0][0]).toContain('keyword=')
+    expect(request.mock.calls[0][3]).not.toHaveProperty('Authorization')
   })
 
   it('rejects remote plain HTTP and masks mobile numbers', async () => {

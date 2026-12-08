@@ -21,6 +21,7 @@ import type {
 } from '../shared/ipcContract'
 import { isEdition, type Edition } from '../shared/domain/entitlement'
 import { httpRequestJson, httpRequestMultipart } from './net'
+import { collectPurchasedLabels, type PurchasedLabelSpec } from './mallPurchasedLabels'
 import type { MallTokens } from './mallCredentials'
 import { normalizeServerUrl } from './serverUrlPolicy'
 
@@ -413,6 +414,43 @@ export async function fetchMallPlans(context: MallContext): Promise<MallPlan[]> 
   }))
 }
 
+/**
+ * 已购买标签：读取用户的商城订单（已支付/已发货/已完成），从标签纸商品名和规格属性里
+ * 解析出宽×高。尺寸解析是启发式（商品快照没有结构化尺寸字段）。
+ */
+export async function fetchMallPurchasedLabels(context: MallContext, token: string): Promise<PurchasedLabelSpec[]> {
+  const orders: unknown[] = []
+  for (let pageNo = 1; pageNo <= 3; pageNo += 1) {
+    const data = await requestMall<{ list?: unknown[]; total?: number }>(
+      context, token, 'GET', `/trade/order/page${query({ pageNo, pageSize: 100 })}`)
+    const list = Array.isArray(data.list) ? data.list : []
+    orders.push(...list)
+    if (list.length === 0 || (typeof data.total === 'number' && orders.length >= data.total)) break
+  }
+  return collectPurchasedLabels(orders)
+}
+
+export interface MallProductSearchHit {
+  id: number
+  name: string
+  picUrl?: string
+}
+
+/** 「去购买」用的商品搜索：按关键字取第一个匹配商品（公开接口，不需要登录）。 */
+export async function searchMallProduct(context: MallContext, keyword: string): Promise<MallProductSearchHit | undefined> {
+  const data = await requestMall<{ list?: Array<Record<string, unknown>> }>(
+    context, null, 'GET', `/product/spu/page${query({ pageNo: 1, pageSize: 1, keyword })}`)
+  const first = Array.isArray(data.list) ? data.list[0] : undefined
+  if (!first) return undefined
+  const id = Number(first.id)
+  if (!Number.isInteger(id) || id <= 0) return undefined
+  return {
+    id,
+    name: typeof first.name === 'string' ? first.name : '',
+    ...(typeof first.picUrl === 'string' ? { picUrl: first.picUrl } : {})
+  }
+}
+
 export async function fetchMallTemplates(context: MallContext, token: string, keyword?: string): Promise<MallTemplateMetadata[]> {
   const data = await requestMall<{ list?: MallTemplateMetadata[] }>(
     context, token, 'GET', `/member/cloud-template/page${query({ pageNo: 1, pageSize: 200, keyword })}`)
@@ -515,8 +553,14 @@ export async function createShareContent(
   context: MallContext, token: string,
   payload: { scope: number; folderId?: number | null; contentType: number; name: string; content: string; widthMm?: number; heightMm?: number; category?: string; keywords?: string }
 ): Promise<number> {
-  const data = await requestMall<{ id?: number }>(context, token, 'POST', '/member/share-content/create', payload)
-  return Number(data?.id ?? 0)
+  const data = await requestMall<unknown>(context, token, 'POST', '/member/share-content/create', payload)
+  return shareContentResponseId(data)
+}
+
+function shareContentResponseId(data: unknown): number {
+  const raw = data && typeof data === 'object' && 'id' in data ? data.id : data
+  const id = typeof raw === 'string' && /^\d+$/.test(raw.trim()) ? Number(raw) : raw
+  return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? id : 0
 }
 
 export async function updateShareContent(
@@ -555,8 +599,7 @@ export async function uploadShareContent(
     60000,
     32 * 1024 * 1024
   )
-  const envelope = parseUploadEnvelope<{ id?: number }>(response.status, response.body)
-  return Number(envelope?.id ?? 0)
+  return shareContentResponseId(parseUploadEnvelope<unknown>(response.status, response.body))
 }
 
 function positiveId(value: unknown): number | null {

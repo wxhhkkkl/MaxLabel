@@ -189,13 +189,25 @@ export async function setDocumentPortToDriver(page: Page): Promise<void> {
   await closePrintDialog(page)
 }
 
-export async function openFixture(window: Page): Promise<void> {
-  const startLink = window.locator('[title="打开本机上保存的标签格式模板"]')
-  const toolbarOpen = window.locator('[title="打开标签模版"]')
+export async function openFixture(
+  window: Page,
+  labels: { startOpen?: string; toolbarOpen?: string } = {}
+): Promise<void> {
+  const startLink = window.locator(`[title="${labels.startOpen ?? '打开本机上保存的标签格式模板'}"]`)
+  const toolbarOpen = window.locator(`[title="${labels.toolbarOpen ?? '打开标签模版'}"]`)
   for (let attempt = 0; attempt < 2; attempt++) {
     if (await startLink.count()) await startLink.click()
     else await toolbarOpen.click()
-    await window.waitForTimeout(500)
+    await window.waitForTimeout(300)
+    // 021：打开入口先进入统一打开页；本机文件入口再走原生选择器（E2E 用 MAXLABEL_OPEN_PATH 覆盖）。
+    const dialog = window.locator('[data-testid="open-template-dialog"]')
+    if (await dialog.count() && await dialog.isVisible().catch(() => false)) {
+      const localTab = window.locator('[data-testid="open-template-tab-local"]')
+      if (await localTab.count()) await localTab.click()
+      const browse = window.locator('[data-testid="open-template-local-browse"]')
+      if (await browse.count()) await browse.click()
+      await window.waitForTimeout(500)
+    }
     if (!(await window.locator('[data-testid="start-page"]').isVisible().catch(() => false))) break
     // A lingering first-run/other modal may have consumed the first click.
     await window.keyboard.press('Escape').catch(() => undefined)

@@ -12,6 +12,7 @@ test('opens a template, saves it and preserves the document', async () => {
     const before = statSync(path).mtimeMs
 
     await launched.window.keyboard.press('Control+s')
+    await launched.window.getByTestId('template-save-local').click()
     await expect.poll(() => statSync(path).mtimeMs, { timeout: 10_000 }).toBeGreaterThan(before)
 
     const saved = JSON.parse(readFileSync(path, 'utf8'))
@@ -20,6 +21,36 @@ test('opens a template, saves it and preserves the document', async () => {
     expect(saved.doc.widthMm).toBe(60)
     expect(saved.doc.heightMm).toBe(40)
     expect(saved.doc.objects).toHaveLength(1)
+  } finally {
+    await launched.close()
+    await rm(fixture.dir, { recursive: true, force: true }).catch(() => undefined)
+  }
+})
+
+test('closing a dirty document uses the same save dialog and respects cancellation', async () => {
+  const fixture = await makeFixtureTemplate()
+  const launched = await launchApp({ MAXLABEL_OPEN_PATH: fixture.path })
+  const w = launched.window
+  try {
+    await openFixture(w)
+    const before = readFileSync(fixture.path, 'utf8')
+    await launched.app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('dialog:confirmClose')
+      ipcMain.handle('dialog:confirmClose', () => 'save')
+    })
+    await w.locator('[data-tool="text"]').click()
+    await w.locator('canvas').first().click({ position: { x: 260, y: 240 }, force: true })
+    await w.keyboard.press('Control+w')
+    await expect(w.getByTestId('template-save-dialog')).toBeVisible()
+    await w.keyboard.press('Escape')
+    await expect(w.getByTestId('template-save-dialog')).toHaveCount(0)
+    await expect(w.getByTestId('start-page')).toHaveCount(0)
+    expect(readFileSync(fixture.path, 'utf8')).toBe(before)
+
+    await w.keyboard.press('Control+w')
+    await w.getByTestId('template-save-local').click()
+    await expect(w.getByTestId('start-page')).toBeVisible()
+    expect(readFileSync(fixture.path, 'utf8')).not.toBe(before)
   } finally {
     await launched.close()
     await rm(fixture.dir, { recursive: true, force: true }).catch(() => undefined)

@@ -29,6 +29,8 @@ export interface AppMenuDeps {
   activeTab?: DocTab
   selectedObj: boolean
   selectionCount: number
+  /** 当前选中的对象是否全部处于位置锁定状态（决定菜单显示「位置锁定」还是「解除锁定」）。 */
+  selectionLocked: boolean
   selectedGroup: boolean
   canUndo: boolean
   canRedo: boolean
@@ -207,11 +209,8 @@ function editorMenus(deps: AppMenuDeps): MenuSection[] {
       edit({ label: '新建(N)', shortcut: 'Ctrl+N', action: deps.requestNew }),
       { label: '打开(O)...', shortcut: 'Ctrl+O', action: () => void deps.handleOpen() },
       { label: '关闭(C)', shortcut: 'Ctrl+W', action: () => { if (!deps.isStart) void deps.closeTab(deps.active) }, disabled: deps.isStart },
-      edit({ label: '保存(S)', shortcut: 'Ctrl+S', action: () => void deps.handleSave(), disabled: deps.isStart || !deps.activeTab?.dirty }),
-      edit({ label: '另存为(A)...', action: () => void deps.handleSaveAs(), disabled: deps.isStart }),
-      /* 加速键取真机原文 `分享(T)...`（同态并排图 parity/review/cmp-menu-r119.png，两侧都是有文档态）：
-         文件菜单里 T 未被占用——`打印(P)` / `退出(X)` 用的是别的字母。 */
-      editFeature({ label: '分享(T)...', action: () => deps.setModal('cloudtpl'), disabled: deps.isStart }, 'cloudTemplates'),
+      edit({ label: '保存(S)', shortcut: 'Ctrl+S', action: () => void deps.handleSave(), disabled: deps.isStart }),
+      edit({ label: '另存为(A)...', shortcut: 'Ctrl+Shift+S', action: () => void deps.handleSaveAs(), disabled: deps.isStart }),
       { divider: true, label: '' },
       { label: '打印(P)...', shortcut: 'Ctrl+P', action: () => deps.handlePrint(false), disabled: deps.isStart || deps.busy },
       { label: '打印预览(V)', action: () => void deps.handlePreview(), disabled: deps.isStart || deps.busy },
@@ -301,7 +300,7 @@ function editorMenus(deps: AppMenuDeps): MenuSection[] {
       edit({ label: '间距', children: distChildren, disabled: noObj }),
       edit({ label: '旋转', children: rotateChildren, disabled: noObj }),
       { divider: true, label: '' },
-      edit({ label: '位置锁定', shortcut: 'Ctrl+L', action: deps.handleLockToggle, disabled: noObj }),
+      edit({ label: deps.selectionLocked ? '解除锁定' : '位置锁定', shortcut: 'Ctrl+L', action: deps.handleLockToggle, disabled: noObj }),
       { divider: true, label: '' },
       edit({ label: '移到最前', icon: I.IToFront, action: () => deps.handleOrder('front'), disabled: noObj }),
       edit({ label: '前移', icon: I.IForward, action: () => deps.handleOrder('forward'), disabled: noObj }),
@@ -427,7 +426,7 @@ function contextMenu(deps: AppMenuDeps): MenuItem[] {
     { divider: true, label: '' },
     edit({ label: '组合(G)', shortcut: 'Ctrl+G', action: deps.handleGroup, disabled: noObj }),
     edit({ label: '取消组合(U)', shortcut: 'Ctrl+U', action: deps.handleUngroup, disabled: noObj }),
-    edit({ label: '位置锁定', shortcut: 'Ctrl+L', action: deps.handleLockToggle, disabled: noObj }),
+    edit({ label: deps.selectionLocked ? '解除锁定' : '位置锁定', shortcut: 'Ctrl+L', action: deps.handleLockToggle, disabled: noObj }),
     { divider: true, label: '' },
     edit({ label: '对齐', children: alignmentItems(deps, noObj, !multi), disabled: noObj }),
     edit({ label: '尺寸与间距', children: sizeDist, disabled: noObj }),
@@ -441,7 +440,6 @@ function contextMenu(deps: AppMenuDeps): MenuItem[] {
     { label: '导出(E)...', shortcut: 'Ctrl+E', action: () => deps.setModal('export'), disabled: noObj },
     { divider: true, label: '' },
     edit({ label: '标签格式设置(L)...', action: () => deps.setModal(LABEL_FORMAT_SETTINGS_MODAL) }),
-    edit({ label: '模板属性设置(M)...', action: () => deps.setModal('tplprops') }),
     { divider: true, label: '' },
     { label: '放大(I)', action: deps.zoomIn },
     { label: '缩小(O)', shortcut: 'Ctrl+-', action: deps.zoomOut },

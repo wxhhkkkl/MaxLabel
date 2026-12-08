@@ -7,7 +7,7 @@ import { displayMfcCaption } from '../../../shared/mfcCaption'
 import { PT_TO_MM } from '../editor/FormatBar'
 import { useSystemFonts } from '../features/fonts/useSystemFonts'
 import { prepareQrIcon, qrIconSizePct } from '../editor/qrIcon'
-import { validateBarcodeContent } from '../../../shared/domain/barcodeCharset'
+import { normalizeBarcodeValue, validateBarcodeContent } from '../../../shared/domain/barcodeCharset'
 import { TWO_DIMENSIONAL_SYMBOLOGIES } from '../../../shared/domain/objects'
 import { SHAPE_CATEGORIES, SHAPE_LABELS, type RectShape } from '../../../shared/domain/shapes'
 
@@ -661,7 +661,10 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
   const barcodeObj = type === 'barcode' ? (obj as BarcodeObj) : null
   const barcodeHasConstantText = barcodeObj?.source.kind === 'constant'
   const barcodeConstantText = barcodeObj?.source.kind === 'constant' ? String(barcodeObj.source.value ?? '') : ''
-  const barcodeContentCheck = barcodeObj ? validateBarcodeContent(barcodeObj.symbology, barcodeConstantText) : null
+  // 定长数字码制会先按标准位数补 0 / 截前部；校验和画布都看规范化后的内容。
+  const barcodeContentCheck = barcodeObj
+    ? validateBarcodeContent(barcodeObj.symbology, normalizeBarcodeValue(barcodeObj.symbology, barcodeConstantText, barcodeObj.barcodeOptions))
+    : null
   const rfidObj = type === 'rfid' ? (obj as RfidObj) : null
   const rectObj = type === 'rect' ? (obj as RectObj) : null
   const ellipseObj = type === 'ellipse' ? (obj as EllipseObj) : null
@@ -1644,7 +1647,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                         </select>
                       </FormField>
                       <FormField label="终止符">
-                        <select value={bo.codabarStop ?? 'b'} onChange={(e) => patchBo({ codabarStop: e.target.value as BarcodeOptions['codabarStop'] })} style={selStyle}>
+                        <select value={bo.codabarStop ?? 'a'} onChange={(e) => patchBo({ codabarStop: e.target.value as BarcodeOptions['codabarStop'] })} style={selStyle}>
                           <option value="a">A</option>
                           <option value="b">B</option>
                           <option value="c">C</option>

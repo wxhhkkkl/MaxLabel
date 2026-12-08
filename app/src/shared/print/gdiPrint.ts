@@ -36,6 +36,12 @@ export interface GdiRectOp {
   strokeWidthMm: number
   color: string
   filled: boolean
+  /** 圆角矩形半径（毫米）；缺省 = 直角矩形。 */
+  radiusMm?: number
+  /** 打印标签边框：绘制前按驱动实际可打印区域重新定位，避免越界被裁。 */
+  printBorder?: boolean
+  /** printBorder 距可打印区域的内缩（毫米）。 */
+  insetMm?: number
 }
 
 export interface GdiLineOp {

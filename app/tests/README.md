@@ -21,10 +21,12 @@ listed in `specs/008-electronic-scale/quickstart.md`.
 Label-format coverage lives in `tests/unit/renderer/label-formats-{media,catalog}.test.ts`
 (media classification and catalog queries), `tests/unit/renderer/custom-label-format.test.ts`
 and `tests/unit/shared/domain/paper.test.ts` (custom size and paper geometry),
-`tests/unit/renderer/{template-props-geometry,label-format-entry-points}.test.ts`
-(preset read-only and entry points), `tests/unit/renderer/{preview-annotation,label-preview-geometry}.test.ts`
-(annotation sizing and roll/sheet preview), `tests/integration/renderer/new-label-mapping.test.ts`
-and the E2E specs `new-label-format`, `custom-label-format` and `template-props-geometry`.
+`tests/unit/renderer/label-format-entry-points.test.ts` (entry point),
+`tests/unit/renderer/{preview-annotation,label-preview-geometry}.test.ts`
+(annotation sizing and roll/sheet preview), `tests/unit/main/mall-purchased-labels.test.ts`
+(purchased label-paper size parsing), `tests/integration/renderer/new-label-mapping.test.ts`,
+`tests/integration/main/mall-repository.test.ts` and the E2E specs `new-label-format`,
+`custom-label-format` and `template-props-geometry`.
 
 Editor-shell coverage lives in `tests/unit/renderer/editor-{menus,availability,shortcuts}.test.ts`
 (menu structure, command availability, shortcuts and the editable-target guard),
@@ -128,7 +130,7 @@ Environment caveats:
 - Failure artifacts: `app/test-results/` (trace) and `app/playwright-report/`.
 - The fixture (`tests/e2e/fixtures/electron-app.ts`) isolates each run with its own
   `--user-data-dir` and bounded `app.exit(0)` teardown.
-- Native dialogs are bypassed with `MAXLABEL_OPEN_PATH` (open) and the template save
+- Native dialogs are bypassed with `MAXLABEL_OPEN_PATH` (open), `MAXLABEL_PICK_PATHS` (multi-select template upload), and the template save
   path flow; do not try to drive OS dialogs.
 - Never click the preview's print button; it contacts a real printer.
 

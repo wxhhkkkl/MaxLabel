@@ -255,6 +255,10 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
   const [editIdx, setEditIdx] = useState<number | null>(null)
   const curSource: DataSource = editIdx === null ? source : (subSources[editIdx] ?? source)
   const curKind = editIdx === null ? source.kind : curSource.kind
+  const datasetNames = Object.keys(datasets)
+  const sourceDataset = (curSource as { dataset?: string }).dataset ?? ''
+  // 单数据库模式：不再让用户选数据集；源里没写或写的是历史名称时，直接落到唯一的数据集上。
+  const effectiveDataset = datasets[sourceDataset] ? sourceDataset : (datasetNames[0] ?? sourceDataset)
   const [kind, setKind] = useState<string>(curKind)
   const currentKind = editIdx === null ? kind : curKind
   const currentKindLocked = !kindAllowed(currentKind)
@@ -732,44 +736,55 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
               </select>
             </FormField>
           )}
-          <FormField label="数据集" hint="在 数据库 → 数据管理 中添加数据集">
-            <select
-              data-testid="database-dataset"
-              style={inputStyle}
-              value={(curSource as { dataset?: string }).dataset ?? ''}
-              onChange={(e) => {
-                const next = e.target.value
-                // 换数据集时尽量保住字段绑定：新数据集里有同名字段就留着。
-                // 导入的 lsdx 已经带着原模板的数据集/字段名，重新引入数据后只要选数据集即可对上。
-                const field = (curSource as { field?: string }).field ?? ''
-                const keepField = field !== '' && (datasets[next]?.columns.includes(field) ?? false)
-                curOnChange({ ...(curSource as object), kind: 'database', dataset: next, field: keepField ? field : '' } as DataSource)
-              }}
-            >
-              <option value=""><LText text="（请选择数据集）"/></option>
-              {/* 模板里绑着的数据集还没引入时也要显示出来，别让下拉成为空白 */}
-              {(() => {
-                const dataset = (curSource as { dataset?: string }).dataset ?? ''
-                return dataset && !datasets[dataset] ? <option value={dataset}>{dataset}<LText text="（未导入）"/></option> : null
-              })()}
-              {Object.keys(datasets).map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
-            </select>
-          </FormField>
-          <FormField label="字段名" hint="指定当前子串从数据库中的哪个字段引入数据">
+          {datasetNames.length > 1 && (
+            <FormField label="数据集" hint="在 数据库 → 数据管理 中添加数据集">
+              <select
+                data-testid="database-dataset"
+                style={inputStyle}
+                value={sourceDataset}
+                onChange={(e) => {
+                  const next = e.target.value
+                  // 换数据集时尽量保住字段绑定：新数据集里有同名字段就留着。
+                  // 导入的 lsdx 已经带着原模板的数据集/字段名，重新引入数据后只要选数据集即可对上。
+                  const field = (curSource as { field?: string }).field ?? ''
+                  const keepField = field !== '' && (datasets[next]?.columns.includes(field) ?? false)
+                  curOnChange({ ...(curSource as object), kind: 'database', dataset: next, field: keepField ? field : '' } as DataSource)
+                }}
+              >
+                <option value=""><LText text="（请选择数据集）"/></option>
+                {/* 模板里绑着的数据集还没引入时也要显示出来，别让下拉成为空白 */}
+                {sourceDataset && !datasets[sourceDataset] ? <option value={sourceDataset}>{sourceDataset}<LText text="（未导入）"/></option> : null}
+                {datasetNames.map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+          )}
+          {datasetNames.length === 1 && (
+            <div data-testid="database-single-dataset" style={{ fontSize: 12, color: '#6B7280' }}>
+              <LText text="当前数据库："/>{datasetNames[0]}
+            </div>
+          )}
+          <FormField
+            label="字段名"
+            hint={datasetNames.length === 0 ? '在 数据库 → 数据管理 中添加数据集' : '指定当前子串从数据库中的哪个字段引入数据'}
+          >
             <select
               data-testid="database-field"
               style={inputStyle}
               value={(curSource as { field?: string }).field ?? ''}
-              disabled={!((curSource as { dataset?: string }).dataset ?? '')}
-              onChange={(e) => curOnChange({ ...(curSource as object), field: e.target.value } as never)}
+              disabled={!effectiveDataset}
+              onChange={(e) => curOnChange({
+                ...(curSource as object),
+                dataset: effectiveDataset,
+                field: e.target.value
+              } as never)}
             >
               <option value=""><LText text="（请选择字段）"/></option>
               {(() => {
-                const ds = datasets[(curSource as { dataset?: string }).dataset ?? ''] as Dataset | undefined
+                const ds = datasets[effectiveDataset] as Dataset | undefined
                 if (ds) {
                   return ds.columns.map((f: string) => (
                     <option key={f} value={f}>

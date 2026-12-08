@@ -34,6 +34,10 @@ interface Props {
   datasetNames: string[]
   datasetName: string
   onDatasetChange: (name: string) => void
+  /** 数据库当前记录（0 基）与总行数；无数据库时 total=0。 */
+  recordIndex: number
+  recordTotal: number
+  onRecordChange: (index: number) => void
   onPrinterSettings: () => void
   onPrinterChange?: (printer: PrinterConfig) => void
   /** 模板里的键盘输入项（已排除电子秤来源），直接显示在「输入数据」里 */
@@ -59,6 +63,24 @@ export default function PrintDock(props: Props) {
   const { state: entitlement } = useEntitlements()
   const features = entitlement.features
   const { doc, busy } = props
+  const currentRecord = props.recordTotal > 0
+    ? Math.min(Math.max(0, props.recordIndex), props.recordTotal - 1)
+    : 0
+  const [recordDraft, setRecordDraft] = useState('')
+  useEffect(() => {
+    setRecordDraft(props.recordTotal > 0 ? String(currentRecord + 1) : '')
+  }, [currentRecord, props.recordTotal])
+  const gotoRecord = (): void => {
+    if (props.recordTotal <= 0) return
+    const requested = Number(recordDraft)
+    if (!Number.isFinite(requested)) {
+      setRecordDraft(String(currentRecord + 1))
+      return
+    }
+    const index = Math.max(0, Math.min(props.recordTotal - 1, Math.trunc(requested) - 1))
+    props.onRecordChange(index)
+    setRecordDraft(String(index + 1))
+  }
   // 生效中的打印机：模板没存打印机时实际打印用的是「保存为默认值」那份。
   const activePrinter = props.effectivePrinter ?? doc.printer
   // 实时算当前打印方式：文档或打印机一变就重算，保证提示和真正打印用的是同一份判定。
@@ -116,7 +138,7 @@ export default function PrintDock(props: Props) {
   }
   useEffect(() => { void loadPrinters() /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [])
   /**
-   * 「设置」按生效中的打印机分流：Windows 打印队列打开 Windows 打印机属性；
+   * 「设置」按生效中的打印机分流：Windows 打印队列直接打开驱动的打印首选项；
    * MaxLabel 安装的内置驱动打印机、TCP/COM 直连端口仍在应用内设置页配置。
    */
   const settingsTarget = printerSettingsEntry(activePrinter, installedPrinters)
@@ -135,7 +157,7 @@ export default function PrintDock(props: Props) {
       return
     }
     try {
-      const result = await window.maxlabel.openPrinterDriverSettings({ printerName: entry.printerName, mode: 'properties' })
+      const result = await window.maxlabel.openPrinterDriverSettings({ printerName: entry.printerName, mode: entry.mode })
       if (!result.ok) setSettingsMessage(result.message || t('print.windowsSettingsFailed'))
     } catch (error) {
       setSettingsMessage(error instanceof Error ? error.message : String(error))
@@ -205,22 +227,102 @@ export default function PrintDock(props: Props) {
       <TabPanels>
       <TabPanel active={tab === 'params'}>
         <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {props.recordTotal > 0 && (
+            <div data-testid="print-db-position" style={{ border: '1px solid #E4E3DD', padding: '10px 10px 12px', boxSizing: 'border-box' }}>
+              <div style={{ fontSize: 12, color: '#6B7280', marginBottom: 8 }}>{t('print.database')}</div>
+              <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+                <span style={{ color: '#4B5563', fontSize: 12.5 }}><LText text="标签序号："/></span>
+                <span data-testid="print-record-position" style={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', fontSize: 12.5 }}>
+                  [ {currentRecord + 1} / {props.recordTotal} ]
+                </span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'auto auto 52px auto auto auto', alignItems: 'center', gap: 4 }}>
+                <button
+                  type="button"
+                  data-testid="print-record-first"
+                  title="第一条记录"
+                  disabled={currentRecord <= 0}
+                  onClick={() => props.onRecordChange(0)}
+                  style={{ height: 26, padding: '0 5px', borderRadius: 5, border: '1px solid #D5D4CD', background: '#fff', cursor: currentRecord <= 0 ? 'not-allowed' : 'pointer', color: '#1A1B1C', fontSize: 12, fontFamily: 'inherit' }}
+                >
+                  |&lt;
+                </button>
+                <button
+                  type="button"
+                  data-testid="print-record-prev"
+                  title="上一条记录"
+                  disabled={currentRecord <= 0}
+                  onClick={() => props.onRecordChange(currentRecord - 1)}
+                  style={{ height: 26, padding: '0 6px', borderRadius: 5, border: '1px solid #D5D4CD', background: '#fff', cursor: currentRecord <= 0 ? 'not-allowed' : 'pointer', color: '#1A1B1C', fontSize: 12, fontFamily: 'inherit' }}
+                >
+                  &lt;
+                </button>
+                <input
+                  type="number"
+                  data-testid="print-record-input"
+                  min={1}
+                  max={props.recordTotal}
+                  step={1}
+                  value={recordDraft}
+                  onChange={(e) => setRecordDraft(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') gotoRecord() }}
+                  style={{ width: '100%', height: 26, padding: '0 5px', border: '1px solid #D5D4CD', borderRadius: 5, fontSize: 12.5, textAlign: 'center', boxSizing: 'border-box' }}
+                />
+                <button
+                  type="button"
+                  data-testid="print-record-goto"
+                  onClick={gotoRecord}
+                  style={{ height: 26, padding: '0 7px', borderRadius: 5, border: '1px solid #D5D4CD', background: '#fff', cursor: 'pointer', color: '#1A1B1C', fontSize: 12.5, fontFamily: 'inherit', whiteSpace: 'nowrap' }}
+                >
+                  <LText text="转到"/>
+                </button>
+                <button
+                  type="button"
+                  data-testid="print-record-next"
+                  title="下一条记录"
+                  disabled={currentRecord >= props.recordTotal - 1}
+                  onClick={() => props.onRecordChange(currentRecord + 1)}
+                  style={{ height: 26, padding: '0 6px', borderRadius: 5, border: '1px solid #D5D4CD', background: '#fff', cursor: currentRecord >= props.recordTotal - 1 ? 'not-allowed' : 'pointer', color: '#1A1B1C', fontSize: 12, fontFamily: 'inherit' }}
+                >
+                  &gt;
+                </button>
+                <button
+                  type="button"
+                  data-testid="print-record-last"
+                  title="最后一条记录"
+                  disabled={currentRecord >= props.recordTotal - 1}
+                  onClick={() => props.onRecordChange(props.recordTotal - 1)}
+                  style={{ height: 26, padding: '0 5px', borderRadius: 5, border: '1px solid #D5D4CD', background: '#fff', cursor: currentRecord >= props.recordTotal - 1 ? 'not-allowed' : 'pointer', color: '#1A1B1C', fontSize: 12, fontFamily: 'inherit' }}
+                >
+                  &gt;|
+                </button>
+              </div>
+            </div>
+          )}
           <div data-testid="print-input-data" style={{ border: '1px solid #E4E3DD', minHeight: 132, padding: '10px 10px 12px', boxSizing: 'border-box' }}>
             <div style={{ fontSize: 12, color: '#6B7280', marginBottom: 8 }}>{t('print.inputData')}</div>
             <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
-              <select
-                value={props.datasetName}
-                onChange={(e) => props.onDatasetChange(e.target.value)}
-                aria-label={t('print.inputData')}
-                style={{ flex: 1, minWidth: 0, padding: '6px 8px', border: '1px solid #D5D4CD', borderRadius: 6, fontSize: 13, background: '#fff', color: '#1A1B1C' }}
-              >
-                {props.datasetNames.length === 0 && <option value="">{t('print.noDataset')}</option>}
-                {props.datasetNames.map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </select>
+              {props.datasetNames.length > 1 ? (
+                <select
+                  value={props.datasetName}
+                  onChange={(e) => props.onDatasetChange(e.target.value)}
+                  aria-label={t('print.inputData')}
+                  style={{ flex: 1, minWidth: 0, padding: '6px 8px', border: '1px solid #D5D4CD', borderRadius: 6, fontSize: 13, background: '#fff', color: '#1A1B1C' }}
+                >
+                  {props.datasetNames.map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div
+                  data-testid="print-dataset-name"
+                  style={{ flex: 1, minWidth: 0, padding: '6px 8px', border: '1px solid #E4E3DD', borderRadius: 6, fontSize: 13, background: '#FAFAF8', color: '#1A1B1C', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                >
+                  {props.datasetNames[0] ?? t('print.noDataset')}
+                </div>
+              )}
               <button
                 type="button"
                 onClick={props.onData}

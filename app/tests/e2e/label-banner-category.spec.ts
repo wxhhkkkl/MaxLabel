@@ -29,10 +29,12 @@ test('条幅/飘带：单联/双联，双联中间中缝不可打印', async () 
     await expect(w.locator('[data-testid="new-label-shape"]')).toHaveCount(0)
     await expect(w.locator('[data-testid="new-label-hole"]')).toHaveCount(0)
 
-    // 双联：宽/高仍是单条尺寸，成品自动变为 202×1000
+    // 双联：宽/高仍是单条尺寸，成品自动变为 202×1000（条数属于自定义参数，需切到自定义标签）
+    await w.locator('[data-testid="new-label-spec-mode"]').selectOption('custom')
     await w.locator('[data-testid="new-label-banner-joint"]').selectOption('double')
     await expect(w.locator('[data-testid="new-label-preview-joint"]')).toHaveCount(1)
-    await expect(w.locator('[data-testid="new-label-current-format"]')).toContainText('双联')
+    // 当前规格提示已去掉；双联由预览中缝证明
+    await expect(w.locator('[data-testid="new-label-current-format"]')).toHaveCount(0)
 
     await w.locator('[data-testid="new-label-select"]').click()
     await expect(w.locator('[data-testid="toolbar"]')).toBeVisible({ timeout: 10_000 })
@@ -55,6 +57,7 @@ test('横条双联按单条宽高自动上下堆叠', async () => {
     await w.locator('[data-testid="toolbar"] button[title="新建标签模版"]').click()
     await w.locator('[data-testid="new-label-dialog"]').waitFor({ timeout: 10_000 })
     await w.locator('[data-testid="new-label-media-banner"]').check()
+    await w.locator('[data-testid="new-label-spec-mode"]').selectOption('custom')
 
     await w.locator('[data-testid="new-label-param-width"]').fill('1000')
     await w.locator('[data-testid="new-label-param-height"]').fill('100')

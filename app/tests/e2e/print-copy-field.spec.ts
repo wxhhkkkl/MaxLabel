@@ -2,7 +2,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, expect } from '@playwright/test'
-import { launchApp } from './fixtures/electron-app'
+import { launchApp, openFixture } from './fixtures/electron-app'
 
 async function datasetTemplate(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'maxlabel-copy-field-'))
@@ -35,7 +35,7 @@ test('copy-count field is selected from dataset columns', async () => {
   const w = launched.window
   try {
     await w.locator('[data-testid="start-page"]').waitFor({ timeout: 15_000 })
-    await w.locator('[data-testid="toolbar"] [title="打开标签模版"]').click()
+    await openFixture(w)
     await w.locator('[data-testid="print-dock"]').waitFor({ timeout: 15_000 })
     await w.locator('[data-testid="toolbar"] [title="打印"]').click()
     await w.locator('[data-testid="print-dialog-advanced"]').click()
@@ -66,7 +66,7 @@ test('copy-count field is selected from dataset columns', async () => {
     // 模拟重启（页面重载）后仍保留：高级打印选项已写入 localStorage。
     await w.reload()
     await w.locator('[data-testid="start-page"]').waitFor({ timeout: 15_000 })
-    await w.locator('[data-testid="toolbar"] [title="打开标签模版"]').click()
+    await openFixture(w)
     await w.locator('[data-testid="print-dock"]').waitFor({ timeout: 15_000 })
     await w.locator('[data-testid="toolbar"] [title="打印"]').click()
     await w.locator('[data-testid="print-dialog-advanced"]').click()

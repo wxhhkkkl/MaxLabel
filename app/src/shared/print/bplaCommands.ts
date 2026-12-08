@@ -1,7 +1,7 @@
-// ---------- 新北洋 BPLA V1.7 指令构造 ----------
+// ---------- 新北洋 BPLA V1.9 指令构造 ----------
 //
 // 纯函数层：只负责把已校验的参数拼成 BPLA 指令/记录，不读取数据源、不访问端口。
-// 手册：docs/BPLA编程手册.pdf（印刷页码见各节注释）。
+// 手册：docs/BPLA编程手册V1.9.pdf（印刷页码见各节注释，PDF 页码 = 印刷页码 + 1）。
 
 export const BPLA_SOH = '\x01'
 export const BPLA_STX = '\x02'
@@ -63,7 +63,7 @@ function unitCommand(unit: BplaUnit): string {
   throw new BplaCommandError('format', 'unit', unit)
 }
 
-// ---------- 实时指令 <SOH>（手册 p4–7） ----------
+// ---------- 实时指令 <SOH>（手册 p8–11） ----------
 
 export function bplaSoftReset(): string { return `${BPLA_SOH}#` }
 export function bplaStatusQueryA(): string { return `${BPLA_SOH}A` }
@@ -75,7 +75,7 @@ export function bplaStatusQueryF(): string { return `${BPLA_SOH}F` }
 export function bplaStatusQueryG(): string { return `${BPLA_SOH}G` }
 export function bplaStatusQueryH(): string { return `${BPLA_SOH}H` }
 
-// ---------- 系统指令 <STX>（手册 p8–23） ----------
+// ---------- 系统指令 <STX>（手册 p12–30） ----------
 
 export function bplaInitFlag(flag: 0 | 1): string {
   if (flag !== 0 && flag !== 1) throw new BplaCommandError('range', 'initFlag', flag)
@@ -113,6 +113,75 @@ export function bplaPositionAdjust(): string { return `${BPLA_STX}%` }
 
 export function bplaFeedBack(distance: number, pauseMs: number): string {
   return `${BPLA_STX}&${pad(distance, 4, 'feedBack.distance', 0, 9999)}${pad(pauseMs, 4, 'feedBack.pauseMs', 0, 9999)}`
+}
+
+/** V1.9 `<STX>#D` 设置灰度模式。 */
+export function bplaGrayMode(enabled: boolean): string {
+  return `${BPLA_STX}#D${enabled ? 1 : 0}`
+}
+
+/** V1.9 `<STX>#E` 把已下载到 FLASH 的位图设为水印。 */
+export function bplaWatermark(name: string): string {
+  return `${BPLA_STX}#E${textValue(name, 'watermark', 8)}\r`
+}
+
+function dayOfYear(date: Date): number {
+  const start = Date.UTC(date.getFullYear(), 0, 1)
+  const current = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())
+  return Math.floor((current - start) / 86400000) + 1
+}
+
+/** V1.9 `<STX>B` 设置实时时钟：星期、月、日、年、时、分、儒略日。 */
+export function bplaDateTime(date: Date): string {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
+    throw new BplaCommandError('format', 'dateTime', date)
+  }
+  if (date.getFullYear() < 0 || date.getFullYear() > 9999) {
+    throw new BplaCommandError('range', 'dateTime.year', date.getFullYear())
+  }
+  const weekday = date.getDay() === 0 ? 7 : date.getDay()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  const year = String(date.getFullYear()).padStart(4, '0')
+  const hour = String(date.getHours()).padStart(2, '0')
+  const minute = String(date.getMinutes()).padStart(2, '0')
+  const julian = String(dayOfYear(date)).padStart(3, '0')
+  return `${BPLA_STX}B${weekday}${month}${day}${year}${hour}${minute}${julian}`
+}
+
+/** V1.9 `<STX>JX` 横向打印位置调整（4 位带符号，单位随当前计量单位）。 */
+export function bplaHorizontalAdjust(dots: number): string {
+  return `${BPLA_STX}JX${signed(dots, 4, 'horizontalAdjust', 0, 9999)}`
+}
+
+/** V1.9 `<STX>Js` 传感器定位模式：前沿/后沿。 */
+export function bplaSensorPositionMode(mode: 'front' | 'back'): string {
+  if (mode !== 'front' && mode !== 'back') throw new BplaCommandError('format', 'sensorPositionMode', mode)
+  return `${BPLA_STX}Js${mode === 'front' ? 0 : 1}`
+}
+
+/** V1.9 `<STX>JJ` 日文寻址模式。 */
+export function bplaJapaneseAddressing(mode: 0 | 1): string {
+  if (mode !== 0 && mode !== 1) throw new BplaCommandError('range', 'japaneseAddressing', mode)
+  return `${BPLA_STX}JJ${mode}`
+}
+
+/** V1.9 `<STX>X` 设置默认模块。 */
+export function bplaDefaultModule(module: BplaModule): string {
+  if (module !== 'A' && module !== 'B') throw new BplaCommandError('format', 'module', module)
+  return `${BPLA_STX}X${module}\r`
+}
+
+/** V1.9 扩展指令表 `<STX>KU` 查询 FLASH 型号（手册无响应格式说明）。 */
+export function bplaFlashModelQuery(): string {
+  return `${BPLA_STX}KU`
+}
+
+/** V1.9 标签格式 `<STX>T` 实时时钟打印模板。 */
+export function bplaRealtimeClock(template: string): string {
+  const value = textValue(template, 'clockTemplate', 128)
+  if (/[^\x20-\x7e]/.test(value)) throw new BplaCommandError('format', 'clockTemplate', template)
+  return `${BPLA_STX}T${value}\r`
 }
 
 export function bplaSmoothScaling(enabled: boolean): string {
@@ -229,30 +298,55 @@ export function bplaDownloadDotsFont(input: {
   width: number
   height: number
   startZone: string
-  startBit: string
+  /** 类型 0/1 的起始位码；类型 2/3 的位码并入 6 位字符数量，忽略此字段。 */
+  startBit?: string
   count: number
   data: Uint8Array
 }): { text: string; binary: Uint8Array } {
   if (input.module !== 'A' && input.module !== 'B') throw new BplaCommandError('format', 'font.module', input.module)
   integer(input.type, 'font.type', 0, 3)
+  // 手册：位图字体的类型 1、2、3 不支持下载到 RAM 区。
+  if (input.type > 0 && input.module === 'A') {
+    throw new BplaCommandError('unsupported', 'font.module', input.module, '类型 1/2/3 的字体只能下载到 FLASH（模块 B）')
+  }
   integer(input.id, 'font.id', 0, 99)
   const width = pad(input.width, 4, 'font.width', 0, 9999)
   const height = pad(input.height, 4, 'font.height', 0, 9999)
-  if (!/^[0-9A-F]{2}$/i.test(input.startZone) || !/^[0-9A-F]{2}$/i.test(input.startBit)) {
-    throw new BplaCommandError('format', 'font.encoding', `${input.startZone}/${input.startBit}`)
+
+  const hexValue = (value: string | undefined, field: string): number => {
+    if (!value || !/^[0-9A-F]{2}$/i.test(value)) throw new BplaCommandError('format', field, value)
+    return parseInt(value, 16)
   }
-  if (input.type === 0 && input.startZone.toUpperCase() !== '00') {
+  const zone = hexValue(input.startZone, 'font.startZone')
+  const bit = input.type <= 1 ? hexValue(input.startBit, 'font.startBit') : undefined
+  if (input.type === 0 && zone !== 0) {
     throw new BplaCommandError('format', 'font.startZone', input.startZone, '单字节字体的起始区码必须为 00')
   }
+  if (input.type === 1 && (zone < 0xb0 || zone > 0xf7)) {
+    throw new BplaCommandError('format', 'font.startZone', input.startZone, '双字节汉字的起始区码必须在 B0–F7')
+  }
+  if (input.type === 1 && (bit! < 0xa1 || bit! > 0xfe)) {
+    throw new BplaCommandError('format', 'font.startBit', input.startBit, '双字节汉字的起始位码必须在 A1–FE')
+  }
+  if (input.type === 2 && zone !== 0) {
+    throw new BplaCommandError('format', 'font.startZone', input.startZone, 'GB18030 字库的起始区码必须为 00')
+  }
+  if (input.type === 3 && zone !== 0x80) {
+    throw new BplaCommandError('format', 'font.startZone', input.startZone, '自定义双字节字体的起始区码必须为 80')
+  }
+
   const count = input.type >= 2
     ? String(integer(input.count, 'font.count', 0, 999999)).padStart(6, '0')
     : pad(input.count, 4, 'font.count', 0, 9999)
   const expected = Math.ceil(input.width / 8) * input.height * input.count
-  if (input.type <= 1 && input.data.length !== expected) {
+  if (input.data.length !== expected) {
     throw new BplaCommandError('format', 'font.data', input.data.length, `字形数据应为 ${expected} 字节，实际 ${input.data.length}`)
   }
+  const encoding = input.type <= 1
+    ? `${input.startZone.toUpperCase()}${input.startBit!.toUpperCase()}${count}`
+    : `${input.startZone.toUpperCase()}${count}`
   return {
-    text: `${BPLA_STX}b${input.module}${input.type}${String(input.id).padStart(2, '0')}${textValue(input.name, 'font.name', 8)}\r${width}${height}${input.startZone.toUpperCase()}${input.startBit.toUpperCase()}${count}`,
+    text: `${BPLA_STX}b${input.module}${input.type}${String(input.id).padStart(2, '0')}${textValue(input.name, 'font.name', 8)}\r${width}${height}${encoding}`,
     binary: input.data
   }
 }
@@ -264,7 +358,7 @@ export function bplaImageDownload(module: BplaModule, format: BplaByteFormat, na
   return { text: `${BPLA_STX}I${module}${ascii ? 'A' : ''}${format}${textValue(name, 'fileName', 8)}\r`, binary: data }
 }
 
-// ---------- 系统扩展指令 <STX>K（手册 p24–28） ----------
+// ---------- 系统扩展指令 <STX>K（手册 p30–35） ----------
 
 export function bplaPrintOffset(dots: number): string {
   return `${BPLA_STX}K${signed(dots, 2, 'printOffset', 0, 99)}`
@@ -300,10 +394,10 @@ export function bplaSoftDip(dip: number, mask: number, value: number, persist = 
 }
 
 export function bplaVerticalAdjust(dots: number): string {
-  return `${BPLA_STX}JY${signed(dots, 2, 'verticalAdjust', 0, 99)}`
+  return `${BPLA_STX}JY${signed(dots, 4, 'verticalAdjust', 0, 9999)}`
 }
 
-// ---------- 标签格式指令（手册 p29–37） ----------
+// ---------- 标签格式指令（手册 p35–45） ----------
 
 export function bplaEndPrint(): string { return 'E\r' }
 export function bplaEndNoFeed(): string { return 'e\r' }
@@ -417,7 +511,7 @@ export function bplaRecallFormat(name: string): string {
   return `r${textValue(name, 'formatName', 8)}\r`
 }
 
-// ---------- 记录（手册 p38–46） ----------
+// ---------- 记录（手册 p47–55） ----------
 
 export type BplaRotation = 1 | 2 | 3 | 4
 
@@ -470,8 +564,9 @@ export interface BplaBarcodeRecordInput {
 export function bplaBarcodeRecord(input: BplaBarcodeRecordInput): string {
   const rot = rotation(input.rotation)
   if (!/^[A-Ta-tuzvw]$/.test(input.code)) throw new BplaCommandError('format', 'barcode.code', input.code)
-  if (!/^[1-9A-O]$/.test(input.wide)) throw new BplaCommandError('format', 'barcode.wide', input.wide)
-  if (!/^[1-9A-O]$/.test(input.narrow)) throw new BplaCommandError('format', 'barcode.narrow', input.narrow)
+  // 一维码用 1–9/A–O；二维条码手册示例使用 00，因此允许 0。
+  if (!/^[0-9A-O]$/.test(input.wide)) throw new BplaCommandError('format', 'barcode.wide', input.wide)
+  if (!/^[0-9A-O]$/.test(input.narrow)) throw new BplaCommandError('format', 'barcode.narrow', input.narrow)
   const height = pad(input.height, 3, 'barcode.height', 1, 999)
   const data = textValue(input.data, 'barcode.data', 3000)
   if (/[^\x00-\x7e]/.test(data)) throw new BplaCommandError('format', 'barcode.data', input.data)
@@ -511,18 +606,30 @@ export function bplaImageRecord(input: BplaImageRecordInput): { text: string; bi
   }
 }
 
-// ---------- 图形记录（手册 p43–46） ----------
+// ---------- 图形记录（手册 p52–55） ----------
 
 export interface BplaLineRecordInput { row: number; col: number; width: number; height: number }
 
 export function bplaLineRecord(input: BplaLineRecordInput): string {
-  return `1X11000${coordinate(input.row, 'line.row')}${coordinate(input.col, 'line.col')}L${pad(input.width, 3, 'line.width', 0, 999)}${pad(input.height, 3, 'line.height', 0, 999)}\r`
+  const width = integer(input.width, 'line.width', 0, 9999)
+  const height = integer(input.height, 'line.height', 0, 9999)
+  const payload = width > 999 || height > 999
+    ? `l${String(width).padStart(4, '0')}${String(height).padStart(4, '0')}`
+    : `L${String(width).padStart(3, '0')}${String(height).padStart(3, '0')}`
+  return `1X11000${coordinate(input.row, 'line.row')}${coordinate(input.col, 'line.col')}${payload}\r`
 }
 
 export interface BplaBoxRecordInput extends BplaLineRecordInput { topBottom: number; leftRight: number }
 
 export function bplaBoxRecord(input: BplaBoxRecordInput): string {
-  return `1X11000${coordinate(input.row, 'box.row')}${coordinate(input.col, 'box.col')}B${pad(input.width, 3, 'box.width', 0, 999)}${pad(input.height, 3, 'box.height', 0, 999)}${pad(input.topBottom, 3, 'box.topBottom', 0, 999)}${pad(input.leftRight, 3, 'box.leftRight', 0, 999)}\r`
+  const width = integer(input.width, 'box.width', 0, 9999)
+  const height = integer(input.height, 'box.height', 0, 9999)
+  const topBottom = integer(input.topBottom, 'box.topBottom', 0, 9999)
+  const leftRight = integer(input.leftRight, 'box.leftRight', 0, 9999)
+  const payload = [width, height, topBottom, leftRight].some((value) => value > 999)
+    ? `b${String(width).padStart(4, '0')}${String(height).padStart(4, '0')}${String(topBottom).padStart(4, '0')}${String(leftRight).padStart(4, '0')}`
+    : `B${String(width).padStart(3, '0')}${String(height).padStart(3, '0')}${String(topBottom).padStart(3, '0')}${String(leftRight).padStart(3, '0')}`
+  return `1X11000${coordinate(input.row, 'box.row')}${coordinate(input.col, 'box.col')}${payload}\r`
 }
 
 export interface BplaCircleRecordInput { thickness: number; row: number; col: number; radius: number }
@@ -543,6 +650,7 @@ export function bplaPolygonRecord(input: BplaPolygonRecordInput): string {
 
 export interface BplaEllipseRecordInput { thickness: number; row: number; col: number; radA: number; radB: number; position?: 1 | 2 | 3 | 4 | 5; clear?: 0 | 1 }
 
+/** V1.9 正文标注“椭圆形（不支持）”；保留格式仅供文档/原始指令参考，打印链路不走此记录。 */
 export function bplaEllipseRecord(input: BplaEllipseRecordInput): string {
   const position = input.position ?? 5
   const clear = input.clear ?? 0
@@ -551,7 +659,7 @@ export function bplaEllipseRecord(input: BplaEllipseRecordInput): string {
   return `1X11${pad(input.thickness, 3, 'ellipse.thickness', 0, 999)}${coordinate(input.row, 'ellipse.row')}${coordinate(input.col, 'ellipse.col')}E${coordinate(input.radA, 'ellipse.radA')}${coordinate(input.radB, 'ellipse.radB')}${position}${clear}\r`
 }
 
-// ---------- 矢量字体记录（手册 p42） ----------
+// ---------- 矢量字体记录（手册 p50；BPLA 手册标注仅 BPLZ 支持） ----------
 
 export interface BplaVectorTextRecordInput {
   rotation: BplaRotation

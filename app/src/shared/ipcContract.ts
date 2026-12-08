@@ -21,7 +21,7 @@ export const IPC_CHANNELS = Object.freeze({
   dbTest: 'db:test', dbQuery: 'db:query', dbCancel: 'db:cancel', dbSaveSecret: 'db:save-secret',
   scaleRead: 'scale:read', scaleTest: 'scale:test', scaleCancel: 'scale:cancel', scaleListPorts: 'scale:list-ports',
   sharedTemplatesList: 'sharedTemplates:list', sharedTemplatesPublish: 'sharedTemplates:publish', sharedTemplatesLoad: 'sharedTemplates:load', sharedTemplatesDelete: 'sharedTemplates:delete',
-  logPrint: 'log:print', logList: 'log:list', imageRead: 'image:read', imageFetchCloud: 'image:fetchCloud', imageExportToDirectory: 'image:exportToDirectory', pickFile: 'dialog:pickFile', pickDir: 'dialog:pickDir', confirmClose: 'dialog:confirmClose',
+  logPrint: 'log:print', logList: 'log:list', imageRead: 'image:read', imageFetchCloud: 'image:fetchCloud', imageExportToDirectory: 'image:exportToDirectory', pickFile: 'dialog:pickFile', pickFiles: 'dialog:pickFiles', pickDir: 'dialog:pickDir', confirmClose: 'dialog:confirmClose',
   datasetOpenSource: 'dataset:openSource',
   closeRequested: 'app:close-requested', closeWindow: 'app:close-window', appConfigLoad: 'app:config-load', appConfigSave: 'app:config-save', logExport: 'log:export', logClear: 'log:clear', logOpen: 'log:open', logDelete: 'log:delete',
   appVersion: 'app:version', appWindowTitle: 'app:window-title',
@@ -31,6 +31,7 @@ export const IPC_CHANNELS = Object.freeze({
   mallSmsSend: 'mall:sms-send', mallCaptchaEnabled: 'mall:captcha-enabled', mallCaptchaGet: 'mall:captcha-get', mallCaptchaCheck: 'mall:captcha-check',
   mallWechatCreate: 'mall:wechat-create', mallWechatQuery: 'mall:wechat-query', mallWechatComplete: 'mall:wechat-complete', mallWechatAbandon: 'mall:wechat-abandon',
   mallTemplateList: 'mall:template-list', mallTemplateLoad: 'mall:template-load', mallTemplateSave: 'mall:template-save', mallTemplateDelete: 'mall:template-delete',
+  mallPurchasedLabels: 'mall:purchased-labels', mallOpenProduct: 'mall:open-product',
   mallSaveTextFile: 'mall:save-text-file',
   mallSharedList: 'mall:shared-list', mallSharedLoad: 'mall:shared-load',
   shareOverview: 'share:overview',
@@ -101,6 +102,18 @@ export interface MallMember {
   remainingDays?: number
   periodMonths?: number | null
   sourceOrderNo?: string | null
+}
+
+/** 商城订单里解析出的已购买标签纸规格（按尺寸去重）。 */
+export interface PurchasedLabelSpec {
+  widthMm: number
+  heightMm: number
+  /** 列表展示名（商品名 + 规格）。 */
+  name: string
+  productName: string
+  orderId?: number
+  orderNo?: string
+  createTime?: number | string
 }
 
 /** 私有云端模板元数据。 */
@@ -516,6 +529,13 @@ export interface MaxLabelAPI {
   /** 另存为时把云图片写进用户选择的本地目录。 */
   exportImagesToDirectory(payload: { items: Array<{ fileName: string; dataUrl: string }>; suggestedDir?: string }): Promise<{ ok: boolean; canceled?: boolean; dir?: string; files?: Array<{ fileName: string; path: string }>; message?: string } & IpcErrorFields>
   pickFile(opts?: { filters?: Array<{ name: string; extensions: string[] }> }): Promise<{ ok: boolean; path?: string; message?: string } & IpcErrorFields>
+  pickFiles(opts?: { filters?: Array<{ name: string; extensions: string[] }> }): Promise<{
+    ok: boolean
+    paths?: string[]
+    failures?: Array<{ path: string; message: string; messageKey?: string }>
+    message?: string
+    messageKey?: string
+  } & IpcErrorFields>
   /** 数据集「查看文件」：用系统默认程序打开导入时的源文件（CSV/TXT/Excel）。 */
   openDatasetSource(filePath: string): Promise<{ ok: boolean; message?: string } & IpcErrorFields>
   /** Electron 44 不再暴露 `File.path`，导入时通过 webUtils 取真实路径。 */
@@ -566,6 +586,10 @@ export interface MaxLabelAPI {
       list(context: MallContext, keyword?: string, category?: string): Promise<{ ok: boolean; items?: MallSharedTemplate[]; error?: string } & IpcErrorFields>
       load(context: MallContext, id: number): Promise<{ ok: boolean; item?: MallSharedTemplateContent; error?: string } & IpcErrorFields>
     }
+    /** 「选择规格 → 已购买标签」：商城订单里的标签纸规格。 */
+    purchasedLabels(context: MallContext): Promise<{ ok: boolean; items?: PurchasedLabelSpec[]; error?: string } & IpcErrorFields>
+    /** 「去购买」：按关键字搜索商品并打开详情页（无匹配则打开商城搜索页）。 */
+    openProduct(context: MallContext, keyword: string): Promise<{ ok: boolean; url?: string; productId?: number; error?: string } & IpcErrorFields>
   }
   share: {
     overview(context: MallContext): Promise<{ ok: boolean; overview?: ShareSpaceOverview; error?: string } & IpcErrorFields>
@@ -607,7 +631,7 @@ export interface MaxLabelAPI {
   openTemplate(language?: 'zh-CN' | 'en-US'): Promise<{ canceled: boolean; filePath?: string; content?: string; message?: string } & IpcErrorFields>
   openTemplatePath(filePath: string): Promise<{ ok: boolean; filePath?: string; content?: string; message?: string } & IpcErrorFields>
   saveTemplateTo(filePath: string, json: string): Promise<{ ok: boolean; filePath?: string; message?: string } & IpcErrorFields>
-  listTemplates(): Promise<{ ok: boolean; dir?: string; items?: Array<{ name: string; path: string; mtime: number; size: number; widthMm?: number; heightMm?: number; remark?: string; thumb?: string }>; message?: string }>
+  listTemplates(): Promise<{ ok: boolean; dir?: string; items?: Array<{ name: string; path: string; mtime: number; size: number; widthMm?: number; heightMm?: number; remark?: string; thumb?: string; customFormat?: boolean; formatKind?: string; objectCount?: number }>; message?: string }>
   saveTemplateToLib(name: string, json: string): Promise<{ ok: boolean; path?: string; message?: string } & IpcErrorFields>
   deleteTemplate(filePath: string): Promise<{ ok: boolean; message?: string } & IpcErrorFields>
 }

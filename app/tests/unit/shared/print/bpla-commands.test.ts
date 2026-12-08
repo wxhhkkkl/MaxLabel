@@ -4,13 +4,26 @@ import {
   bplaAutoCalibrate,
   bplaAutoStatus,
   bplaBackSpeed,
+  bplaBatchCountQuery,
   bplaBitMode,
   bplaBarcodeRecord,
   bplaBinaryBitmapDownload,
   bplaBoxRecord,
   bplaBuzzer,
+  bplaDateTime,
+  bplaDefaultModule,
+  bplaDisableRealtime,
+  bplaEnableRealtime,
+  bplaFlashModelQuery,
+  bplaGrayMode,
+  bplaHorizontalAdjust,
   bplaImageDownload,
+  bplaJapaneseAddressing,
+  bplaRealtimeClock,
+  bplaSensorPositionMode,
   bplaSystemBuffer,
+  bplaVerticalAdjust,
+  bplaWatermark,
   bplaBufferWidthSet,
   bplaResetMemoryConfig,
   bplaCompressModule,
@@ -56,6 +69,7 @@ import {
   bplaFeedEveryShort,
   bplaFeedLabel,
   bplaFeedOffset,
+  bplaFeedSpeed,
   bplaFieldReplace,
   bplaFieldTerminator,
   bplaForwardSpeed,
@@ -65,6 +79,7 @@ import {
   bplaImageRecord,
   bplaInitFlag,
   bplaMemoryConfig,
+  bplaMaxLabelLength,
   bplaMemoryFileList,
   bplaMemoryQuery,
   bplaMirrorFields,
@@ -77,6 +92,8 @@ import {
   bplaPrintPaused,
   bplaPrintStored,
   bplaRecallFormat,
+  bplaReflectiveSensor,
+  bplaRotateLabel,
   bplaRowOffset,
   bplaSlashedZero,
   bplaSoftDip,
@@ -93,7 +110,13 @@ import {
   bplaTransmissiveSensor,
   bplaUnit,
   bplaUnitInFormat,
-  bplaVersionQuery
+  bplaVersionQuery,
+  bplaCutterTest,
+  bplaRamTest,
+  bplaFlashTest,
+  bplaSelfTest,
+  bplaSensorValuesQuery,
+  bplaImagePayload
 } from '@shared/print/bplaCommands'
 
 const SOH = '\x01'
@@ -289,6 +312,66 @@ describe('BPLA full manual command coverage', () => {
   })
 })
 
+describe('BPLA V1.9 commands', () => {
+  it('builds the new system commands', () => {
+    expect(bplaGrayMode(true)).toBe(`${STX}#D1`)
+    expect(bplaGrayMode(false)).toBe(`${STX}#D0`)
+    expect(bplaWatermark('WM001')).toBe(`${STX}#EWM001\r`)
+    expect(bplaSensorPositionMode('front')).toBe(`${STX}Js0`)
+    expect(bplaSensorPositionMode('back')).toBe(`${STX}Js1`)
+    expect(bplaJapaneseAddressing(1)).toBe(`${STX}JJ1`)
+    expect(bplaDefaultModule('A')).toBe(`${STX}XA\r`)
+    expect(bplaFlashModelQuery()).toBe(`${STX}KU`)
+    expect(bplaHorizontalAdjust(1200)).toBe(`${STX}JX+1200`)
+    expect(bplaVerticalAdjust(-1200)).toBe(`${STX}JY-1200`)
+    expect(bplaRealtimeClock('RSTU/EF/PQ')).toBe(`${STX}TRSTU/EF/PQ\r`)
+  })
+
+  it('formats the real-time clock date with weekday and Julian day', () => {
+    const date = new Date(2026, 11, 2, 9, 30)
+    expect(bplaDateTime(date)).toBe(`${STX}B3120220260930336`)
+  })
+
+  it('validates V1.9 command parameters', () => {
+    expect(() => bplaWatermark('123456789')).toThrow(BplaCommandError)
+    expect(() => bplaSensorPositionMode('middle' as 'front')).toThrow(BplaCommandError)
+    expect(() => bplaJapaneseAddressing(2 as 0 | 1)).toThrow(BplaCommandError)
+    expect(() => bplaDefaultModule('C' as 'A')).toThrow(BplaCommandError)
+    expect(() => bplaHorizontalAdjust(10000)).toThrow(BplaCommandError)
+    expect(() => bplaDateTime(new Date('invalid'))).toThrow(BplaCommandError)
+    expect(() => bplaRealtimeClock('A\rB')).toThrow(BplaCommandError)
+  })
+
+  it('uses the long graphic record forms above 999 dots', () => {
+    expect(bplaLineRecord({ row: 8, col: 8, width: 1200, height: 0 })).toBe('1X1100000080008l12000000\r')
+    expect(bplaBoxRecord({ row: 8, col: 8, width: 1200, height: 464, topBottom: 2, leftRight: 2 }))
+      .toBe('1X1100000080008b1200046400020002\r')
+  })
+
+  it('allows 2D barcodes to use the manual c/d=00 header', () => {
+    expect(bplaBarcodeRecord({ rotation: 1, code: 'v', wide: '0', narrow: '0', height: 100, row: 20, col: 30, data: 'ABC' }))
+      .toBe('1v0010000200030ABC\r')
+    expect(() => bplaBarcodeRecord({ rotation: 1, code: 'E', wide: 'P', narrow: '1', height: 100, row: 0, col: 0, data: 'A' }))
+      .toThrow(BplaCommandError)
+  })
+
+  it('covers the remaining documented commands that had no direct test', () => {
+    expect(bplaDisableRealtime()).toBe(`${SOH}D`)
+    expect(bplaEnableRealtime()).toBe(`${STX}H`)
+    expect(bplaBatchCountQuery()).toBe(`${SOH}E`)
+    expect(bplaReflectiveSensor()).toBe(`${STX}r`)
+    expect(bplaFeedSpeed('T')).toBe(`${STX}ST`)
+    expect(bplaMaxLabelLength(3000)).toBe(`${STX}M3000`)
+    expect(bplaRotateLabel(1)).toBe(`${STX}u1`)
+    expect(bplaSelfTest()).toBe(`${STX}Z`)
+    expect(bplaSensorValuesQuery()).toBe(`${STX}Y`)
+    expect(bplaCutterTest()).toBe(`${STX}o`)
+    expect(bplaRamTest()).toBe(`${STX}t`)
+    expect(bplaFlashTest()).toBe(`${STX}w`)
+    expect(Array.from(bplaImagePayload(8, 2, Uint8Array.from([0xff, 0x00])))).toEqual([8, 0, 2, 0, 0xff, 0x00])
+  })
+})
+
 describe('BPLA resource commands', () => {
   it('builds dots-font download metadata and keeps glyph bytes binary', () => {
     const font = bplaDownloadDotsFont({
@@ -303,6 +386,35 @@ describe('BPLA resource commands', () => {
       width: 8, height: 8, startZone: '01', startBit: '41', count: 1,
       data: new Uint8Array(8)
     })).toThrow(BplaCommandError)
+    // V1.9：类型 1/2/3 不能下载到 RAM，且区码/位码有范围限制。
+    expect(() => bplaDownloadDotsFont({
+      module: 'A', type: 1, name: 'MYFONT', id: 5,
+      width: 16, height: 16, startZone: 'B0', startBit: 'A1', count: 1,
+      data: new Uint8Array(32)
+    })).toThrow(BplaCommandError)
+    expect(() => bplaDownloadDotsFont({
+      module: 'B', type: 1, name: 'MYFONT', id: 5,
+      width: 16, height: 16, startZone: 'AF', startBit: 'A1', count: 1,
+      data: new Uint8Array(32)
+    })).toThrow(BplaCommandError)
+    expect(() => bplaDownloadDotsFont({
+      module: 'B', type: 2, name: 'GBFONT', id: 6,
+      width: 16, height: 16, startZone: '01', startBit: '00', count: 1,
+      data: new Uint8Array(32)
+    })).toThrow(BplaCommandError)
+    expect(() => bplaDownloadDotsFont({
+      module: 'B', type: 3, name: 'CUSTOM', id: 7,
+      width: 16, height: 16, startZone: '81', startBit: '00', count: 1,
+      data: new Uint8Array(32)
+    })).toThrow(BplaCommandError)
+
+    // 类型 2/3 的 iicccc 是 6 位字符数量，不再单列起始位码。
+    const gb = bplaDownloadDotsFont({
+      module: 'B', type: 2, name: 'GBFONT', id: 6,
+      width: 16, height: 16, startZone: '00', count: 2,
+      data: new Uint8Array(64)
+    })
+    expect(gb.text).toBe(`${STX}bB206GBFONT\r0016001600000002`)
   })
 
   it('builds delete/compress/list commands', () => {

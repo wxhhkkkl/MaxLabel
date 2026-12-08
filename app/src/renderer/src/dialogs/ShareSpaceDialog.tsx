@@ -130,9 +130,9 @@ export default function ShareSpaceDialog({ options, onClose, onLoad, docName, do
     try {
       const result = await window.maxlabel.share.overview(context)
       if (result.ok && result.overview) setOverview(result.overview)
-      else setMessage(result.error || L('读取共享空间失败'))
+      else setMessage(result.error || L('读取模板库失败'))
     } catch (error) {
-      setMessage(L('读取共享空间失败：') + (error instanceof Error ? error.message : String(error)))
+      setMessage(L('读取模板库失败：') + (error instanceof Error ? error.message : String(error)))
     }
   }, [options.mallBaseUrl, options.mallTenantId])
 
@@ -388,7 +388,7 @@ export default function ShareSpaceDialog({ options, onClose, onLoad, docName, do
         category: category.trim() || undefined
       })
       if (result.ok) {
-        setMessage(L('已保存到共享空间'))
+        setMessage(L('已保存到模板库'))
         if (scope === 2) void loadContent(2, folderId)
         else void loadContent(1, personalFolderId)
         void loadOverview()
@@ -556,7 +556,7 @@ export default function ShareSpaceDialog({ options, onClose, onLoad, docName, do
     : ''
 
   return (
-    <Modal title={L('共享空间')} onClose={onClose} width={860}>
+    <Modal title={L('模板库')} onClose={onClose} width={860}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {!options.mallBaseUrl && <div style={{ color: '#B3261E' }}>{L('请先在「系统设置 → 商城地址」配置商城地址。')}</div>}
         <div style={{ display: 'flex', gap: 8 }}>

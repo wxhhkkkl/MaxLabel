@@ -7,6 +7,7 @@ import type { PrinterConfig } from '../../../../shared/domain/printer'
 import {
   bplaBatchCountQuery,
   bplaCutterTest,
+  bplaFlashModelQuery,
   bplaFlashTest,
   bplaMemoryQuery,
   bplaPause,
@@ -16,11 +17,20 @@ import {
   bplaSensorValuesQuery,
   bplaSoftReset,
   bplaStatusQueryA,
+  bplaStatusQueryF,
   bplaStatusQueryG,
+  bplaStatusQueryH,
   bplaStop,
   bplaVersionQuery
 } from '../../../../shared/print/bplaCommands'
-import { parseBplaBatchCount, parseBplaStatusA, parseBplaStatusG, type BplaStatus } from '../../../../shared/print/bplaStatus'
+import {
+  parseBplaBatchCount,
+  parseBplaStatusA,
+  parseBplaStatusF,
+  parseBplaStatusG,
+  parseBplaStatusH,
+  type BplaStatus
+} from '../../../../shared/print/bplaStatus'
 
 export type BplaStatusFailure = 'unsupported' | 'timeout' | 'invalid' | 'error'
 
@@ -74,7 +84,14 @@ async function query(printer: PrinterConfig, text: string, timeoutMs: number): P
   }
 }
 
-/** 读取 BPLA 状态：优先 SOH G（16 项），失败再试 SOH A（8 项）；批处理数量单独查询。 */
+/** 字节状态要求响应长度精确匹配，避免把回显/噪声误当成有效状态。 */
+function exactStatusBytes(raw: string | undefined, length: number): string | undefined {
+  if (!raw) return undefined
+  const clean = raw.replace(/[\r\n]+$/, '')
+  return clean.length === length ? clean : undefined
+}
+
+/** 读取 BPLA 状态：优先 SOH G（16 项）/ A（8 项），再退回 H/F 字节状态；批处理数量单独查询。 */
 export async function readBplaStatus(printer: PrinterConfig): Promise<BplaStatusReading> {
   if (!directPort(printer)) {
     return { ok: false, reason: 'unsupported', message: '当前端口类型不支持状态查询（请使用 TCP / COM / USB 原生直连）' }
@@ -83,20 +100,47 @@ export async function readBplaStatus(printer: PrinterConfig): Promise<BplaStatus
     return { ok: false, reason: 'unsupported', message: '当前客户端不支持读取打印机状态，请完全退出并重新启动应用' }
   }
 
+  let failure: QueryResponse | undefined
   const extended = await query(printer, bplaStatusQueryG(), 1500)
   if (extended.ok && extended.text) {
     const parsed = parseBplaStatusG(extended.text)
     if (parsed.ok) return finish(printer, parsed.status)
+  } else if (!extended.ok) {
+    failure = extended
   }
-  if (!extended.ok) return { ok: false, reason: classify(extended.message), message: extended.message }
 
   const basic = await query(printer, bplaStatusQueryA(), 1500)
   if (basic.ok && basic.text) {
     const parsed = parseBplaStatusA(basic.text)
     if (parsed.ok) return finish(printer, parsed.status)
-    return { ok: false, reason: 'invalid', message: '打印机返回了无法识别的状态数据' }
+  } else if (!basic.ok) {
+    failure ??= basic
   }
-  return { ok: false, reason: classify(basic.message), message: basic.message }
+
+  const twoByte = await query(printer, bplaStatusQueryH(), 800)
+  if (twoByte.ok && twoByte.text) {
+    const bytes = exactStatusBytes(twoByte.text, 2)
+    if (bytes) {
+      const parsed = parseBplaStatusH(bytes)
+      if (parsed.ok) return finish(printer, parsed.status)
+    }
+  } else if (!twoByte.ok) {
+    failure ??= twoByte
+  }
+
+  const oneByte = await query(printer, bplaStatusQueryF(), 800)
+  if (oneByte.ok && oneByte.text) {
+    const bytes = exactStatusBytes(oneByte.text, 1)
+    if (bytes) {
+      const parsed = parseBplaStatusF(bytes)
+      if (parsed.ok) return finish(printer, parsed.status)
+    }
+  } else if (!oneByte.ok) {
+    failure ??= oneByte
+  }
+
+  if (failure) return { ok: false, reason: classify(failure.message), message: failure.message }
+  return { ok: false, reason: 'invalid', message: '打印机返回了无法识别的状态数据' }
 }
 
 async function finish(printer: PrinterConfig, status: BplaStatus): Promise<BplaStatusReading> {
@@ -106,7 +150,7 @@ async function finish(printer: PrinterConfig, status: BplaStatus): Promise<BplaS
 }
 
 /** 实时控制：暂停/继续（同一 SOH B 切换）、停止/取消、软复位。 */
-export type BplaMaintenanceAction = 'version' | 'sensors' | 'memory' | 'self-test' | 'head-test' | 'ram-test' | 'flash-test' | 'cutter-test'
+export type BplaMaintenanceAction = 'version' | 'sensors' | 'memory' | 'flash-model' | 'self-test' | 'head-test' | 'ram-test' | 'flash-test' | 'cutter-test'
 
 export interface BplaMaintenanceResult {
   ok: boolean
@@ -118,7 +162,8 @@ export interface BplaMaintenanceResult {
 const QUERY_ACTIONS: Partial<Record<BplaMaintenanceAction, string>> = {
   version: bplaVersionQuery(),
   sensors: bplaSensorValuesQuery(),
-  memory: bplaMemoryQuery()
+  memory: bplaMemoryQuery(),
+  'flash-model': bplaFlashModelQuery()
 }
 
 const SEND_ACTIONS: Partial<Record<BplaMaintenanceAction, string>> = {
@@ -143,10 +188,18 @@ export async function bplaMaintenance(printer: PrinterConfig, action: BplaMainte
   }
   const sendText = SEND_ACTIONS[action]
   if (sendText === undefined) return { ok: false, reason: 'unsupported', message: '未知的维护指令' }
+  return bplaSendMaintenance(printer, sendText)
+}
+
+/** 发送自定义 BPLA 维护指令（灰度/水印/时钟/偏移/传感器/默认模块等）。 */
+export async function bplaSendMaintenance(printer: PrinterConfig, text: string): Promise<BplaMaintenanceResult> {
+  if (!directPort(printer)) {
+    return { ok: false, reason: 'unsupported', message: '当前端口类型不支持维护指令（请使用 TCP / COM / USB 原生直连）' }
+  }
   const api = maxlabelApi()
   if (!api?.printCommand) return { ok: false, reason: 'unsupported', message: '当前客户端不支持发送维护指令，请完全退出并重新启动应用' }
   try {
-    const result = await api.printCommand({ text: sendText, encoding: 'utf8', port: printer.port, language: 'zh-CN' })
+    const result = await api.printCommand({ text, encoding: 'utf8', port: printer.port, language: 'zh-CN' })
     return result.ok ? { ok: true } : { ok: false, reason: classify(result.message), message: result.message }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)

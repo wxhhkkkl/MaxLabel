@@ -84,6 +84,9 @@ $doc.add_PrintPage({
         $g.RotateTransform([single]$op.rotation)
         if (-not [bool]$op.wrap) {
           # 单行文本不能给 DrawString 矩形，否则 GDI+ 会按框宽自动换行。
+          # 点坐标重载下 Alignment 会把点当成文字中心/右边界；drawX 已按 align
+          # 手算过一次，这里必须回到 Near，否则居中文案会被二次左移贴到纸最左边。
+          $sf.Alignment = [System.Drawing.StringAlignment]::Near
           $size = $g.MeasureString([string]$op.text, $font, [single]100000, $sf)
           $drawX = [single]0
           if ($align -eq 'center') { $drawX = [single](([single]$op.wMm - $size.Width) / 2) }
@@ -99,7 +102,47 @@ $doc.add_PrintPage({
       'rect' {
         $color = [System.Drawing.ColorTranslator]::FromHtml([string]$op.color)
         $rect = New-Object System.Drawing.RectangleF([single]$op.xMm, [single]$op.yMm, [single]$op.wMm, [single]$op.hMm)
-        if ([bool]$op.filled) {
+        if ([bool]$op.printBorder) {
+          # 打印标签边框：按驱动实际可打印区域重新定位后内缩，避免先越界再被裁掉。
+          # PrintableArea 单位是 1/100 英寸；Graphics 是毫米。
+          $pa = $e.PageSettings.PrintableArea
+          if ($pa.Width -gt 0 -and $pa.Height -gt 0) {
+            $inset = 0.2
+            if ($null -ne $op.insetMm) { $inset = [double]$op.insetMm }
+            $px = [single]($pa.X * 25.4 / 100)
+            $py = [single]($pa.Y * 25.4 / 100)
+            $pw = [single]($pa.Width * 25.4 / 100)
+            $ph = [single]($pa.Height * 25.4 / 100)
+            $rect = New-Object System.Drawing.RectangleF(
+              [single]($px + $inset),
+              [single]($py + $inset),
+              [single]([Math]::Max(0.1, $pw - $inset * 2)),
+              [single]([Math]::Max(0.1, $ph - $inset * 2)))
+          }
+        }
+        $radius = 0.0
+        if ($null -ne $op.radiusMm) { $radius = [double]$op.radiusMm }
+        if ($radius -gt 0) {
+          # 圆角矩形必须原生描边：走位图会带白色背景，把框内已画好的内容整块盖掉。
+          $r = [Math]::Min($radius, [Math]::Min($rect.Width, $rect.Height) / 2)
+          $d = [single]($r * 2)
+          $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+          $path.AddArc($rect.X, $rect.Y, $d, $d, 180, 90)
+          $path.AddArc([single]($rect.Right - $d), $rect.Y, $d, $d, 270, 90)
+          $path.AddArc([single]($rect.Right - $d), [single]($rect.Bottom - $d), $d, $d, 0, 90)
+          $path.AddArc($rect.X, [single]($rect.Bottom - $d), $d, $d, 90, 90)
+          $path.CloseFigure()
+          if ([bool]$op.filled) {
+            $brush = New-Object System.Drawing.SolidBrush($color)
+            $g.FillPath($brush, $path)
+            $brush.Dispose()
+          } else {
+            $pen = New-Object System.Drawing.Pen($color, [single]$op.strokeWidthMm)
+            $g.DrawPath($pen, $path)
+            $pen.Dispose()
+          }
+          $path.Dispose()
+        } elseif ([bool]$op.filled) {
           $brush = New-Object System.Drawing.SolidBrush($color)
           $g.FillRectangle($brush, $rect)
           $brush.Dispose()

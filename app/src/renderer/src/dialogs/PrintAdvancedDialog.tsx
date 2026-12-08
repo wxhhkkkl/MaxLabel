@@ -6,6 +6,7 @@ import LText from '../features/i18n/LText'
 import type { PrintAdvancedOptions } from './PrintDialog'
 import { copyFieldOptions } from './printCopyField'
 import { TabPanel, TabPanels } from './Modal'
+import { useDialogDrag } from '../features/shell/useDialogDrag'
 
 interface Props {
   advanced: PrintAdvancedOptions
@@ -36,6 +37,7 @@ function Check({ checked, disabled, onChange, children, testId }: { checked: boo
 }
 
 export default function PrintAdvancedDialog({ advanced, datasetFields, onSave, onClose, onHelp }: Props) {
+  const drag = useDialogDrag()
   const { language } = useI18n()
   const L = (text: string) => localizePropertyLabel(text, language)
   const [tab, setTab] = useState<'header' | 'crop' | 'database'>('header')
@@ -45,8 +47,12 @@ export default function PrintAdvancedDialog({ advanced, datasetFields, onSave, o
 
   return (
     <div role="dialog" aria-modal="true" data-testid="print-advanced-dialog" style={{ position: 'fixed', inset: 0, zIndex: 700, background: 'rgba(0,0,0,0.42)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, boxSizing: 'border-box' }} onClick={onClose}>
-      <div style={{ width: 'min(720px, 96vw)', maxHeight: '92vh', overflow: 'hidden', display: 'flex', flexDirection: 'column', background: '#fff', borderRadius: 10, boxShadow: '0 10px 40px rgba(0,0,0,0.3)', color: '#1A1B1C' }} onClick={(event) => event.stopPropagation()}>
-        <div style={{ display: 'flex', flex: '0 0 auto', alignItems: 'center', justifyContent: 'space-between', padding: '13px 18px', borderBottom: '1px solid #E4E3DD' }}>
+      <div ref={drag.panelRef} style={{ width: 'min(720px, 96vw)', maxHeight: '92vh', overflow: 'hidden', display: 'flex', flexDirection: 'column', background: '#fff', borderRadius: 10, boxShadow: '0 10px 40px rgba(0,0,0,0.3)', color: '#1A1B1C', ...drag.panelStyle }} onClick={(event) => event.stopPropagation()}>
+        <div
+          data-testid="print-advanced-titlebar"
+          {...drag.titleBarProps}
+          style={{ display: 'flex', flex: '0 0 auto', alignItems: 'center', justifyContent: 'space-between', padding: '13px 18px', borderBottom: '1px solid #E4E3DD', ...drag.titleBarStyle }}
+        >
           <div style={{ fontSize: 15, fontWeight: 600 }}><LText text="高级打印选项"/></div>
           <button type="button" aria-label={L('关闭高级打印选项')} onClick={onClose} style={{ border: 'none', background: 'none', fontSize: 22, color: '#6B7280', cursor: 'pointer' }}>×</button>
         </div>

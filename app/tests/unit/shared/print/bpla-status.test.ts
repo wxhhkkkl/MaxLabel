@@ -16,7 +16,8 @@ describe('BPLA SOH A status', () => {
       interpreterBusy: false,
       paperOut: false,
       ribbonOut: false,
-      batchMode: false,
+      reservedD: false,
+      testSamplePrinted: false,
       printerBusy: false,
       paused: false,
       labelMissing: false
@@ -31,7 +32,7 @@ describe('BPLA SOH A status', () => {
       interpreterBusy: true,
       paperOut: true,
       ribbonOut: false,
-      batchMode: true,
+      reservedD: true,
       printerBusy: true,
       paused: false,
       labelMissing: true
@@ -66,6 +67,13 @@ describe('BPLA SOH G extended status', () => {
     })
   })
 
+  it('parses the final head-damage character', () => {
+    const result = parseBplaStatusG('NNNNNNNN' + 'NNNNNNNY' + '\r')
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.status).toMatchObject({ headDamaged: true })
+  })
+
   it('rejects responses shorter than 16 characters', () => {
     expect(parseBplaStatusG('NNNNNNNN')).toMatchObject({ ok: false, reason: 'short' })
   })
@@ -96,6 +104,13 @@ describe('BPLA byte status', () => {
       headOverheat: false,
       headUp: false
     })
+  })
+
+  it('parses the head-damage bit of SOH H', () => {
+    const result = parseBplaStatusH('\x00\x01\r')
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.status).toMatchObject({ headDamaged: true })
   })
 
   it('rejects SOH H responses without two status bytes', () => {

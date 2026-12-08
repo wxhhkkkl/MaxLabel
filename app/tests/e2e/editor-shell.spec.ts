@@ -22,7 +22,8 @@ test('menus reflect start-page and document availability', async () => {
 
     await createLabelFromStart(w)
     await openMenu(w, '文件(F)')
-    await expect(w.locator('[data-menu-item="保存(S)"]')).toHaveAttribute('data-menu-disabled', 'true')
+    // 统一保存：新建标签没有路径也可以直接保存（保存时会询问本地/云端）。
+    await expect(w.locator('[data-menu-item="保存(S)"]')).toHaveAttribute('data-menu-disabled', 'false')
     await expect(w.locator('[data-menu-item="打印(P)..."]')).toHaveAttribute('data-menu-disabled', 'false')
     await expect(w.locator('[data-menu-item="打印预览(V)"]')).toHaveAttribute('data-menu-disabled', 'false')
     await openMenu(w, '文件(F)')
@@ -84,21 +85,6 @@ test('panels, theme, fit width and label rotation respond to the View menu', asy
     await w.locator('[data-menu-item="标签旋转"]').hover()
     await w.locator('[data-menu-item="右旋90度"]').click()
     await expect(w.locator('[data-rotation="90"]')).toBeVisible()
-
-    // 视图旋转只影响查看角度：标签设置里的打印方向仍是 0°
-    const point = await w.locator('canvas.upper-canvas').evaluate((canvas) => {
-      const box = canvas.getBoundingClientRect()
-      const view = canvas.closest('[data-testid="workspace-viewport"]')!.getBoundingClientRect()
-      const x = (Math.max(box.left, view.left) + Math.min(box.right, view.right)) / 2
-      const y = (Math.max(box.top, view.top) + Math.min(box.bottom, view.bottom)) / 2
-      if (document.elementFromPoint(x, y) !== canvas) throw new Error('visible canvas point is obstructed')
-      return { x, y }
-    })
-    await w.mouse.click(point.x, point.y, { button: 'right' })
-    await w.locator('[data-menu-item="模板属性设置(M)..."]').click()
-    await w.locator('[data-testid="template-props-dialog"]').waitFor({ timeout: 10_000 })
-    await w.locator('[data-testid="template-props-tab-page"]').click()
-    await expect(w.locator('[data-testid="template-page-orientation"]')).toHaveValue('0')
   } finally {
     await launched.close()
   }

@@ -188,6 +188,125 @@ interface HumanTextLayout {
   textTop: number
   textWidth: number
   textHeight: number
+  /** 人读文字裁切区相对码区原点的偏移（像素）；EAN 标准布局用。 */
+  humanTextOriginPx?: { x: number; y: number }
+  /** 条码柱体（不含静区）在输出画布里的实际宽度（像素）；EAN 标准布局用。 */
+  barWidthPx?: number
+}
+
+/** 扫描条码画布的实际墨迹左右边界：bwip 的源图可能带静区/1px 边，直接按画布宽算模块会错位。 */
+function barcodeInkBounds(canvas: HTMLCanvasElement): { left: number; width: number } | null {
+  const context = canvas.getContext('2d')
+  if (!context) return null
+  const { width, height } = canvas
+  const data = context.getImageData(0, 0, width, height).data
+  let left = width
+  let right = -1
+  const stepY = Math.max(1, Math.floor(height / 40))
+  for (let y = 0; y < height; y += stepY) {
+    const row = y * width * 4
+    for (let x = 0; x < width; x++) {
+      const index = row + x * 4
+      if (data[index + 3] > 0 && data[index] < 128 && data[index + 1] < 128 && data[index + 2] < 128) {
+        if (x < left) left = x
+        if (x > right) right = x
+      }
+    }
+  }
+  return right >= left ? { left, width: right - left + 1 } : null
+}
+
+/**
+ * EAN-13 / EAN-8 / UPC-A 的标准人读文字布局。
+ * 与普通一维码不同：首位在条码左侧静区，左右各 6 位分组，保护条延伸到文字区。
+ */
+export interface EanHriSpec {
+  moduleCount: number
+  leftQuietModules: number
+  rightQuietModules: number
+  /** centerModule 以码区左边缘为 0，可为负（左静区）或大于 moduleCount（右静区）。 */
+  groups: Array<{ text: string; centerModule: number }>
+  /** 需要向下延伸的保护条模块序号。 */
+  guardModules: number[]
+}
+
+/** UPC-A 左半区 L 码（1=条），用于找出首位/校验位需要延伸的柱体。 */
+const UPCA_L_PATTERNS = [
+  '0001101', '0011001', '0010011', '0111101', '0100011',
+  '0110001', '0101111', '0111011', '0110111', '0001011'
+]
+
+export function eanHriSpec(symbology: string, text: string): EanHriSpec | null {
+  const digits = (text ?? '').trim()
+  if (!/^\d+$/.test(digits)) return null
+  if (symbology === 'ean13' && digits.length === 13) {
+    return {
+      moduleCount: 95,
+      leftQuietModules: 11,
+      rightQuietModules: 7,
+      groups: [
+        { text: digits[0], centerModule: -5.5 },
+        { text: digits.slice(1, 7), centerModule: 24 },
+        { text: digits.slice(7, 13), centerModule: 71 }
+      ],
+      guardModules: [0, 2, 46, 48, 92, 94]
+    }
+  }
+  if (symbology === 'ean8' && digits.length === 8) {
+    return {
+      moduleCount: 67,
+      leftQuietModules: 7,
+      rightQuietModules: 7,
+      groups: [
+        { text: digits.slice(0, 4), centerModule: 17 },
+        { text: digits.slice(4, 8), centerModule: 50 }
+      ],
+      guardModules: [0, 2, 32, 34, 64, 66]
+    }
+  }
+  if (symbology === 'upca' && digits.length === 12) {
+    // UPC-A 的保护条延伸：前后各 4 根、中间 2 根。
+    // 前后除 101 保护条外，还要把外侧号制位/校验位本身的柱体一起延伸，文字才能连上条码。
+    const guard = new Set([0, 2, 46, 48, 92, 94])
+    const leftBits = UPCA_L_PATTERNS[Number(digits[0])] ?? ''
+    for (let index = 0; index < 7; index++) {
+      if (leftBits[index] === '1') guard.add(3 + index)
+    }
+    const checkBits = (UPCA_L_PATTERNS[Number(digits[11])] ?? '')
+      .split('').map((bit) => (bit === '1' ? '0' : '1')).join('')
+    for (let index = 0; index < 7; index++) {
+      if (checkBits[index] === '1') guard.add(85 + index)
+    }
+    return {
+      moduleCount: 95,
+      leftQuietModules: 9,
+      rightQuietModules: 9,
+      // UPC-A 的左半区第一位是号制位、右半区最后一位是校验位，二者都印在条码外侧；
+      // 中间的 5+5 数据位分别占模块 10..45 / 50..85，中心是 27.5 / 67.5。
+      groups: [
+        { text: digits[0], centerModule: -4.5 },
+        { text: digits.slice(1, 6), centerModule: 27.5 },
+        { text: digits.slice(6, 11), centerModule: 67.5 },
+        { text: digits[11], centerModule: 99.5 }
+      ],
+      guardModules: [...guard].sort((a, b) => a - b)
+    }
+  }
+  if (symbology === 'upce' && digits.length === 8) {
+    return {
+      moduleCount: 51,
+      leftQuietModules: 9,
+      rightQuietModules: 7,
+      groups: [
+        { text: digits[0], centerModule: -4.5 },
+        { text: digits.slice(1, 7), centerModule: 24 },
+        { text: digits[7], centerModule: 54.5 }
+      ],
+      // UPC-E 首位不占柱体位，只有起始 101（2 根）和终止 010101（3 根）需要延伸。
+      guardModules: [0, 2, 46, 48, 50]
+    }
+  }
+  return null
 }
 
 function drawHumanText(canvas: HTMLCanvasElement, text: string, pixelsPerMm: number, style: BarcodeTextStyle, options?: import('../types').BarcodeOptions, color = '#000000', transparent = false): HTMLCanvasElement {
@@ -248,6 +367,95 @@ function drawHumanTextLayout(canvas: HTMLCanvasElement, text: string, pixelsPerM
   }
 }
 
+/**
+ * EAN/UPC 标准布局：把条码画布扩出左右静区，首位/校验位放在静区，
+ * 左右两组文字分别居中在各自半区，保护条向下延伸进文字区。
+ */
+function drawEanHumanTextLayout(
+  canvas: HTMLCanvasElement,
+  spec: EanHriSpec,
+  pixelsPerMm: number,
+  style: BarcodeTextStyle,
+  options?: import('../types').BarcodeOptions,
+  color = '#000000',
+  transparent = false
+): HumanTextLayout {
+  const measureCanvas = document.createElement('canvas')
+  const measure = measureCanvas.getContext('2d')!
+  const fontSize = Math.max(1, (style.fontSize ?? (8 * 25.4) / 72) * pixelsPerMm)
+  const font = `${style.italic ? 'italic ' : ''}${style.bold ? 'bold ' : ''}${fontSize}px ${JSON.stringify(style.fontFamily ?? 'Arial')}`
+  measure.font = font
+  const spacing = (style.charSpacing ?? 0) * pixelsPerMm
+  const widthScale = Math.max(0.1, style.fontWidthScale ?? 1)
+  const textHeight = Math.ceil(fontSize * BARCODE_HRI_LINE_HEIGHT)
+  const gap = Math.max(0, Math.round((options?.humanOffsetMm ?? 0) * pixelsPerMm))
+  // bwip 画布可能带左右静区/1px 边：以实际墨迹为条码柱体，否则按整张画布宽算模块会逐列累积错位。
+  const ink = barcodeInkBounds(canvas)
+  const symbolLeft = ink?.left ?? 0
+  const symbolWidth = ink?.width ?? canvas.width
+  const modulePx = symbolWidth / spec.moduleCount
+  const quietLeft = spec.leftQuietModules * modulePx
+  const quietRight = spec.rightQuietModules * modulePx
+  const barX = Math.round(quietLeft)
+  const barY = 0
+  const width = Math.ceil(barX + symbolWidth + quietRight)
+  const height = canvas.height + gap + textHeight
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width > MAX_TEXT_CANVAS_SIDE || height > MAX_TEXT_CANVAS_SIDE || width * height > MAX_TEXT_CANVAS_PIXELS) {
+    throw new Error('条码文字图片尺寸超限，请减小字号、字宽、间距或导出分辨率')
+  }
+  const output = document.createElement('canvas')
+  output.width = Math.max(1, width)
+  output.height = Math.max(1, height)
+  const context = output.getContext('2d')!
+  if (!transparent) { context.fillStyle = '#ffffff'; context.fillRect(0, 0, output.width, output.height) }
+  context.drawImage(canvas, symbolLeft, 0, symbolWidth, canvas.height, barX, barY, symbolWidth, canvas.height)
+  // 保护条向下延伸：只加在 guardModules 的黑色模块列上，文字分组避开这些列。
+  const guardHeight = Math.min(output.height - canvas.height, gap + Math.round(textHeight * 0.35))
+  if (guardHeight > 0) {
+    context.fillStyle = '#000000'
+    for (const index of spec.guardModules) {
+      const x0 = Math.round(barX + index * modulePx)
+      const x1 = Math.round(barX + (index + 1) * modulePx)
+      context.fillRect(x0, canvas.height, Math.max(1, x1 - x0), guardHeight)
+    }
+  }
+  const drawGroup = (text: string, centerX: number) => {
+    const chars = Array.from(text)
+    const rawWidth = Math.max(1, measure.measureText(text).width + Math.max(0, chars.length - 1) * spacing)
+    context.save()
+    context.translate(centerX - (rawWidth * widthScale) / 2, canvas.height + gap)
+    context.scale(widthScale, 1)
+    if (style.reverse) { context.fillStyle = color; context.fillRect(0, 0, rawWidth, textHeight) }
+    context.font = font
+    context.fillStyle = style.reverse ? '#ffffff' : color
+    context.textBaseline = 'top'
+    if (spacing === 0) context.fillText(text, 0, fontSize * 0.1)
+    else {
+      let x = 0
+      for (const char of chars) { context.fillText(char, x, fontSize * 0.1); x += context.measureText(char).width + spacing }
+    }
+    context.strokeStyle = context.fillStyle
+    context.lineWidth = Math.max(1, fontSize / 16)
+    for (const y of [style.underline ? fontSize * 1.02 : undefined, style.strikeout ? fontSize * 0.6 : undefined]) {
+      if (y === undefined) continue
+      context.beginPath(); context.moveTo(0, y); context.lineTo(rawWidth, y); context.stroke()
+    }
+    context.restore()
+  }
+  for (const group of spec.groups) drawGroup(group.text, barX + group.centerModule * modulePx)
+  return {
+    canvas: output,
+    barX,
+    barY,
+    textLeft: 0,
+    textTop: canvas.height,
+    textWidth: output.width,
+    textHeight: gap + textHeight,
+    humanTextOriginPx: { x: 0 - barX, y: canvas.height - barY },
+    barWidthPx: symbolWidth
+  }
+}
+
 export interface BarcodeCanvasResult {
   canvas: HTMLCanvasElement
   /** 码区（不含人读文字）在画布里的左上角（像素）。 */
@@ -257,6 +465,8 @@ export interface BarcodeCanvasResult {
   symbolHeightPx: number
   /** 人读文字区域的裁切范围（像素）；没有文字时为 undefined。 */
   humanTextPx?: { left: number; top: number; width: number; height: number }
+  /** 人读文字裁切区相对码区原点的偏移（像素）；EAN 标准布局下文字会伸到条码左侧静区。 */
+  humanTextOriginPx?: { x: number; y: number }
 }
 
 export interface QrModuleGrid {
@@ -453,17 +663,24 @@ export async function renderBarcodeCanvasAtDpi(bar: BarcodeObj, text: string, dp
   await drawQrIconOnCanvas(out, bar.symbology, bo, canvas.width, rawOptions)
   let symbolLeftPx = 0
   let symbolTopPx = 0
-  const symbolWidthPx = out.width
+  let symbolWidthPx = out.width
   const symbolHeightPx = out.height
   let humanTextPx: BarcodeCanvasResult['humanTextPx']
+  let humanTextOriginPx: BarcodeCanvasResult['humanTextOriginPx']
   if (customText) {
-    const layout = drawHumanTextLayout(out, displayBarcodeText(bar.symbology, rb.displayText ?? rb.text, bo), dpm, bar, bo, bar.color ?? '#000000', false)
+    const hriText = displayBarcodeText(bar.symbology, rb.displayText ?? rb.text, bo)
+    const ean = bo?.humanPosition === 'above' || bo?.inverse === true ? null : eanHriSpec(bar.symbology, hriText)
+    const layout = ean
+      ? drawEanHumanTextLayout(out, ean, dpm, bar, bo, bar.color ?? '#000000', false)
+      : drawHumanTextLayout(out, hriText, dpm, bar, bo, bar.color ?? '#000000', false)
     out = layout.canvas
     symbolLeftPx = layout.barX
     symbolTopPx = layout.barY
+    if (layout.barWidthPx) symbolWidthPx = layout.barWidthPx
     humanTextPx = { left: layout.textLeft, top: layout.textTop, width: layout.textWidth, height: layout.textHeight }
+    if (layout.humanTextOriginPx) humanTextOriginPx = layout.humanTextOriginPx
   }
-  return { canvas: out, symbolLeftPx, symbolTopPx, symbolWidthPx, symbolHeightPx, humanTextPx }
+  return { canvas: out, symbolLeftPx, symbolTopPx, symbolWidthPx, symbolHeightPx, humanTextPx, humanTextOriginPx }
 }
 
 let loadedBwip: BwipModule | null = null
@@ -523,7 +740,9 @@ export function resolveBarcode(
   bo?: import('../types').BarcodeOptions
 ): { bcid: string; text: string; displayText?: string } {
   let bcid = symbology
-  let t = text
+  // 先做码制级规范化（Code 39 大写、定长数字码补前导 0 / 截前部），
+  // 后续的 UPC-E / GS1 DataBar 前缀处理才能基于正确的长度。
+  let t = normalizeBarcodeValue(symbology, text, bo)
   let displayText: string | undefined
   if (symbology === 'codabar') bcid = 'rationalizedCodabar'
   // Pharmacode 的「双轨」在 bwip-js 里是另一个 bcid（pharmacode2）。
@@ -539,7 +758,7 @@ export function resolveBarcode(
   }
   if (symbology === 'codabar') {
     const start = bo?.codabarStart ? bo.codabarStart.toUpperCase() : 'A'
-    const stop = bo?.codabarStop ? bo.codabarStop.toUpperCase() : 'B'
+    const stop = bo?.codabarStop ? bo.codabarStop.toUpperCase() : 'A'
     let body = t
     if (bo?.codabarCheck === 'mod10') body += mod10CheckDigit(t)
     else if (bo?.codabarCheck === 'library') body += libraryCheckDigit(t)
@@ -555,15 +774,18 @@ export function resolveBarcode(
       t += mod10CheckDigit(t)
     }
   }
-  // UPC-E 的规范编码是「号制 1 位 + 6 位数据」，bwip-js 只接受 7/8 位。
-  // LabelShop 允许模板只存 6 位；补前导 0 后编码，供人识读文字仍显示原始 6 位。
-  if (symbology === 'upce' && /^\d{6}$/.test(t)) {
-    displayText = t
-    t = `0${t}`
+  // LabelShop 的 UPC-E：号制位固定为 0；6 位输入全部当数据；7 位输入**丢弃首位**，
+  // 后 6 位当数据（校验位由条码引擎按数据重算）。bwip-js 只接受 7/8 位，
+  // 因此都补一个 0 号制位后再编码；人读文字保留 LabelShop 的原始位序给 displayBarcodeText。
+  if (symbology === 'upce') {
+    if (/^\d{6}$/.test(t)) {
+      displayText = t
+      t = `0${t}`
+    } else if (/^\d{7}$/.test(t)) {
+      displayText = t
+      t = `0${t.slice(1)}`
+    }
   }
-  // Code 39 只允许大写字母；LabelShop 模板里存在小写内容（如 abc123456789），
-  // 打印机按大写编码，这里同样转成大写，避免编码器整份拒绝。
-  t = normalizeBarcodeValue(symbology, t)
   if (ANSI_ENCODED_SYMBOLOGIES.has(symbology) && bo?.encoding !== 'utf8') {
     // ANSI = 简体中文系统代码页（CP936/GBK）。bwip-js 用 binarytext 接收 8 位字符串，
     // 供人识读文字仍用原始 Unicode 文本。
@@ -892,13 +1114,16 @@ async function renderQrPreviewCanvas(
 }
 
 /** 条码画布（含人读文字 / 中心图标）的唯一渲染路径：dataURL 与尺寸测量共用。 */
-async function renderBarcodeCanvas(symbology: string, text: string, heightMm: number, opts?: BarcodeRenderOptions): Promise<HTMLCanvasElement> {
+async function renderBarcodeCanvas(symbology: string, text: string, heightMm: number, opts?: BarcodeRenderOptions): Promise<{ canvas: HTMLCanvasElement; symbolLeftPx: number; symbolWidthPx: number }> {
   const bwipjs = await loadBwip()
   const rb = resolveBarcode(symbology, text, opts?.barcodeOptions)
   const hriText = displayBarcodeText(symbology, rb.displayText ?? rb.text, opts?.barcodeOptions)
   const hriStyle = opts?.humanTextStyle ? clampHumanTextToCanvas(opts.humanTextStyle, hriText) : undefined
   const customText = opts?.showText === true && opts.barcodeOptions?.humanPosition !== 'none' && hriStyle !== undefined
-  if (symbology === 'qrcode') return renderQrPreviewCanvas(bwipjs, symbology, text, rb, heightMm, opts, hriText, hriStyle, customText)
+  if (symbology === 'qrcode') {
+    const qrCanvas = await renderQrPreviewCanvas(bwipjs, symbology, text, rb, heightMm, opts, hriText, hriStyle, customText)
+    return { canvas: qrCanvas, symbolLeftPx: 0, symbolWidthPx: qrCanvas.width }
+  }
   /** 反白：白码黑底。 */
   const inverse = opts?.barcodeOptions?.inverse === true
   const oneDim = !isTwoDimensional(symbology)
@@ -958,18 +1183,38 @@ async function renderBarcodeCanvas(symbology: string, text: string, heightMm: nu
     text: rb.text,
     ...toBwipOptions(rb.bcid, rb.text, opts)
   })
-  return customText
-    ? drawHumanText(rendered, hriText, BARCODE_PIXELS_PER_MM, hriStyle!, opts?.barcodeOptions, opts?.color, opts?.backgroundTransparent)
-    : rendered
+  if (!customText) return { canvas: rendered, symbolLeftPx: 0, symbolWidthPx: rendered.width }
+  // EAN/UPC：标准首位/分组/静区/保护条布局；条码柱体尺寸不变，画布向左右扩出静区。
+  const ean = opts?.barcodeOptions?.humanPosition === 'above' || opts?.barcodeOptions?.inverse === true ? null : eanHriSpec(symbology, hriText)
+  if (ean) {
+    const layout = drawEanHumanTextLayout(rendered, ean, BARCODE_PIXELS_PER_MM, hriStyle!, opts?.barcodeOptions, opts?.color, opts?.backgroundTransparent)
+    return { canvas: layout.canvas, symbolLeftPx: layout.barX, symbolWidthPx: layout.barWidthPx ?? rendered.width }
+  }
+  return {
+    canvas: drawHumanText(rendered, hriText, BARCODE_PIXELS_PER_MM, hriStyle!, opts?.barcodeOptions, opts?.color, opts?.backgroundTransparent),
+    symbolLeftPx: 0,
+    symbolWidthPx: rendered.width
+  }
 }
 
 /** 生成条码图片 dataURL（PNG） */
 export async function barcodeToDataURL(symbology: string, text: string, heightMm: number, opts?: BarcodeRenderOptions): Promise<string> {
   try {
-    return (await renderBarcodeCanvas(symbology, text, heightMm, opts)).toDataURL('image/png')
+    return (await renderBarcodeCanvas(symbology, text, heightMm, opts)).canvas.toDataURL('image/png')
   } catch (err) {
     throw err instanceof Error ? err : new Error(String(err))
   }
+}
+
+/** 编辑器位图通路需要知道码区在图片里的左偏移（EAN 标准布局的静区）。 */
+export async function barcodeImageWithMeta(
+  symbology: string,
+  text: string,
+  heightMm: number,
+  opts?: BarcodeRenderOptions
+): Promise<{ url: string; symbolLeftPx: number; symbolWidthPx: number }> {
+  const result = await renderBarcodeCanvas(symbology, text, heightMm, opts)
+  return { url: result.canvas.toDataURL('image/png'), symbolLeftPx: result.symbolLeftPx, symbolWidthPx: result.symbolWidthPx }
 }
 
 /**
@@ -981,7 +1226,7 @@ export async function measureBarcodeFrameMm(bar: BarcodeObj, text: string, dpi =
   if (isTwoDimensional(bar.symbology) || isSquareMatrixCode(bar.symbology, bar.barcodeOptions)) return null
   const extra = bar as BarcodeObj & { moduleWidthMm?: number; wideRatio?: number }
   try {
-    const canvas = await renderBarcodeCanvas(bar.symbology, text, bar.h, {
+    const rendered = await renderBarcodeCanvas(bar.symbology, text, bar.h, {
       humanTextStyle: bar,
       barcodeOptions: bar.barcodeOptions,
       moduleWidthMm: extra.moduleWidthMm,
@@ -993,7 +1238,8 @@ export async function measureBarcodeFrameMm(bar: BarcodeObj, text: string, dpi =
       widthMm: bar.w,
       renderDpi: dpi
     })
-    return { widthMm: canvas.width / BARCODE_PIXELS_PER_MM, heightMm: canvas.height / BARCODE_PIXELS_PER_MM }
+    // 对象框按「码区宽」量（EAN 的静区/HRI 溢出框外），高度仍含人读文字。
+    return { widthMm: rendered.symbolWidthPx / BARCODE_PIXELS_PER_MM, heightMm: rendered.canvas.height / BARCODE_PIXELS_PER_MM }
   } catch {
     return null
   }
