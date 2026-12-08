@@ -23,7 +23,7 @@ vi.mock('@/features/printing/printJobJournal', () => ({
 import { executePrint, type PrintExecutionDeps } from '@/features/printing/printExecutor'
 
 function tab(doc: LabelDoc): DocTab {
-  return { key: 'tab-1', title: '测试', doc, selectedId: null, count: 1, printCount: 1, copies: 1, datasetName: '', zoom: 1, tool: 'select', recordIdx: 0, startLabel: 0, path: 'C:/labels/test.msdx', dirty: false, revision: 1 }
+  return { key: 'tab-1', title: '测试', doc, selectedId: null, count: 1, copies: 1, datasetName: '', zoom: 1, tool: 'select', recordIdx: 0, startLabel: 0, path: 'C:/labels/test.msdx', dirty: false, revision: 1 }
 }
 
 function deps(doc: LabelDoc, logPrint = vi.fn(async () => undefined)): PrintExecutionDeps {

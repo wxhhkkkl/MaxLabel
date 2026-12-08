@@ -189,9 +189,12 @@ export async function setDocumentPortToDriver(page: Page): Promise<void> {
   await closePrintDialog(page)
 }
 
-export async function openFixture(window: Page): Promise<void> {
-  const startLink = window.locator('[title="打开本机上保存的标签格式模板"]')
-  const toolbarOpen = window.locator('[title="打开标签模版"]')
+export async function openFixture(
+  window: Page,
+  labels: { startOpen?: string; toolbarOpen?: string } = {}
+): Promise<void> {
+  const startLink = window.locator(`[title="${labels.startOpen ?? '打开本机上保存的标签格式模板'}"]`)
+  const toolbarOpen = window.locator(`[title="${labels.toolbarOpen ?? '打开标签模版'}"]`)
   for (let attempt = 0; attempt < 2; attempt++) {
     if (await startLink.count()) await startLink.click()
     else await toolbarOpen.click()

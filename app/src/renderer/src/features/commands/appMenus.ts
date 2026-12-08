@@ -29,6 +29,8 @@ export interface AppMenuDeps {
   activeTab?: DocTab
   selectedObj: boolean
   selectionCount: number
+  /** 当前选中的对象是否全部处于位置锁定状态（决定菜单显示「位置锁定」还是「解除锁定」）。 */
+  selectionLocked: boolean
   selectedGroup: boolean
   canUndo: boolean
   canRedo: boolean
@@ -298,7 +300,7 @@ function editorMenus(deps: AppMenuDeps): MenuSection[] {
       edit({ label: '间距', children: distChildren, disabled: noObj }),
       edit({ label: '旋转', children: rotateChildren, disabled: noObj }),
       { divider: true, label: '' },
-      edit({ label: '位置锁定', shortcut: 'Ctrl+L', action: deps.handleLockToggle, disabled: noObj }),
+      edit({ label: deps.selectionLocked ? '解除锁定' : '位置锁定', shortcut: 'Ctrl+L', action: deps.handleLockToggle, disabled: noObj }),
       { divider: true, label: '' },
       edit({ label: '移到最前', icon: I.IToFront, action: () => deps.handleOrder('front'), disabled: noObj }),
       edit({ label: '前移', icon: I.IForward, action: () => deps.handleOrder('forward'), disabled: noObj }),
@@ -424,7 +426,7 @@ function contextMenu(deps: AppMenuDeps): MenuItem[] {
     { divider: true, label: '' },
     edit({ label: '组合(G)', shortcut: 'Ctrl+G', action: deps.handleGroup, disabled: noObj }),
     edit({ label: '取消组合(U)', shortcut: 'Ctrl+U', action: deps.handleUngroup, disabled: noObj }),
-    edit({ label: '位置锁定', shortcut: 'Ctrl+L', action: deps.handleLockToggle, disabled: noObj }),
+    edit({ label: deps.selectionLocked ? '解除锁定' : '位置锁定', shortcut: 'Ctrl+L', action: deps.handleLockToggle, disabled: noObj }),
     { divider: true, label: '' },
     edit({ label: '对齐', children: alignmentItems(deps, noObj, !multi), disabled: noObj }),
     edit({ label: '尺寸与间距', children: sizeDist, disabled: noObj }),
@@ -438,7 +440,6 @@ function contextMenu(deps: AppMenuDeps): MenuItem[] {
     { label: '导出(E)...', shortcut: 'Ctrl+E', action: () => deps.setModal('export'), disabled: noObj },
     { divider: true, label: '' },
     edit({ label: '标签格式设置(L)...', action: () => deps.setModal(LABEL_FORMAT_SETTINGS_MODAL) }),
-    edit({ label: '模板属性设置(M)...', action: () => deps.setModal('tplprops') }),
     { divider: true, label: '' },
     { label: '放大(I)', action: deps.zoomIn },
     { label: '缩小(O)', shortcut: 'Ctrl+-', action: deps.zoomOut },

@@ -15,7 +15,7 @@ vi.mock('@/features/printing/printJobJournal', () => ({ printJobJournal: { begin
 import { executePrint } from '@/features/printing/printExecutor'
 
 function tab(doc: LabelDoc): DocTab {
-  return { key: 't', title: 't', doc, selectedId: null, count: 1, printCount: 1, copies: 2, datasetName: '', zoom: 1, tool: 'select', recordIdx: 0, startLabel: 2, path: '', dirty: false, revision: 1 }
+  return { key: 't', title: 't', doc, selectedId: null, count: 1, copies: 2, datasetName: '', zoom: 1, tool: 'select', recordIdx: 0, startLabel: 2, path: '', dirty: false, revision: 1 }
 }
 
 // 本地调试用的临时脚本：只读取作者机器上的模板并打印指令，没有断言。

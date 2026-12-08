@@ -148,7 +148,9 @@ const api: MaxLabelAPI = {
     shared: {
       list: (context: { baseUrl: string; tenantId: number }, keyword?: string, category?: string) => ipcRenderer.invoke(IPC_CHANNELS.mallSharedList, context, keyword, category),
       load: (context: { baseUrl: string; tenantId: number }, id: number) => ipcRenderer.invoke(IPC_CHANNELS.mallSharedLoad, context, id)
-    }
+    },
+    purchasedLabels: (context: { baseUrl: string; tenantId: number }) => ipcRenderer.invoke(IPC_CHANNELS.mallPurchasedLabels, context),
+    openProduct: (context: { baseUrl: string; tenantId: number }, keyword: string) => ipcRenderer.invoke(IPC_CHANNELS.mallOpenProduct, context, keyword)
   },
   share: {
     overview: (context: { baseUrl: string; tenantId: number }) => ipcRenderer.invoke(IPC_CHANNELS.shareOverview, context),

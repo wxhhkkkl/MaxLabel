@@ -5,6 +5,9 @@ import {
   barcodeCharsetLabel,
   barcodeCharsetName,
   eanCheckDigit,
+  normalizeBarcodeValue,
+  readableBarcodeText,
+  upceCheckDigit,
   validateBarcodeContent
 } from '@shared/domain/barcodeCharset'
 
@@ -39,6 +42,52 @@ check('B-112 中国商品条码 690-699 开头、13 位带校验字符可通过�
   const full = data + eanCheckDigit(data)
   assert.strictEqual(validateBarcodeContent('ean13', data).ok, true, '12 位数据应可自动补校验字符')
   assert.strictEqual(validateBarcodeContent('ean13', full).ok, true, `${full} 应通过校验`)
+})
+
+check('定长数字码制不足补前导 0、超出保留前部', () => {
+  assert.strictEqual(normalizeBarcodeValue('ean13', '123'), '000000000123')
+  assert.strictEqual(normalizeBarcodeValue('ean13', '12345678901'), '012345678901')
+  assert.strictEqual(normalizeBarcodeValue('ean8', '690'), '0000690')
+  assert.strictEqual(normalizeBarcodeValue('upca', '123'), '00000000123')
+  assert.strictEqual(normalizeBarcodeValue('itf14', '1234567890'), '0001234567890')
+  assert.strictEqual(normalizeBarcodeValue('databaromni', '1234567890'), '0001234567890')
+  // UPC-E 按 LabelShop 最多处理 7 位：超长值保留前 7 位。
+  assert.strictEqual(normalizeBarcodeValue('upce', '04252614'), '0425261')
+  assert.strictEqual(normalizeBarcodeValue('upce', '123456789'), '1234567')
+  assert.strictEqual(normalizeBarcodeValue('upce', '1234567899999'), '1234567')
+
+  // 超出总位数：保留前 dataChars 位，并按这些数据重算校验位。
+  assert.strictEqual(normalizeBarcodeValue('ean13', '69012345678901234'), '6901234567892')
+  assert.strictEqual(validateBarcodeContent('ean13', normalizeBarcodeValue('ean13', '69012345678901234')).ok, true)
+
+  // 正好等于总位数或数据位数时保持原样。
+  assert.strictEqual(normalizeBarcodeValue('ean13', '6901234567892'), '6901234567892')
+  assert.strictEqual(normalizeBarcodeValue('ean13', '690123456789'), '690123456789')
+
+  // 可变长码制和非数字内容不做补位/截取。
+  assert.strictEqual(normalizeBarcodeValue('code128', '123'), '123')
+  assert.strictEqual(normalizeBarcodeValue('ean13', 'ABC123'), 'ABC123')
+})
+
+check('UPC-E 校验位由扩展后的 UPC-A 计算，支持 6/7/8 位输入', () => {
+  assert.strictEqual(upceCheckDigit('0', '425261'), '4')
+  assert.strictEqual(validateBarcodeContent('upce', '425261').ok, true)
+  assert.strictEqual(validateBarcodeContent('upce', '0425261').ok, true)
+  assert.strictEqual(validateBarcodeContent('upce', '1234567').ok, true)
+  assert.strictEqual(validateBarcodeContent('upce', '04252614').ok, true)
+  assert.strictEqual(validateBarcodeContent('upce', '04252615').ok, false)
+  assert.match(validateBarcodeContent('upce', '04252615').message, /校验字符/)
+})
+
+check('Pharmacode 取值规范：单轨最大 131070，越界/多余空白按 LabelShop 规整', () => {
+  assert.strictEqual(validateBarcodeContent('pharmacode', '131070').ok, true)
+  assert.strictEqual(normalizeBarcodeValue('pharmacode', '131070'), '131070')
+  assert.strictEqual(normalizeBarcodeValue('pharmacode', ' 131070 '), '131070')
+  assert.strictEqual(normalizeBarcodeValue('pharmacode', '000131070'), '131070')
+  assert.strictEqual(normalizeBarcodeValue('pharmacode', '131071'), '131070')
+  assert.strictEqual(normalizeBarcodeValue('pharmacode', '1234567899999'), '131070')
+  assert.strictEqual(normalizeBarcodeValue('pharmacode', '999999', { pharmacodeTwoTrack: true }), '999999')
+  assert.strictEqual(readableBarcodeText('pharmacode', '131070'), '131070')
 })
 
 check('B-112 校验字符错误与位数错误都要给出提示', () => {

@@ -275,6 +275,21 @@ export async function run() {
   }
   check((await outlineEdge(true)) < 128, 'preview renders a dark label outline at the paper edge')
   check((await outlineEdge(false)) > 200, 'normal output keeps the paper edge white')
+  // 左空/上空把标签格右/下移；页面保留显式尺寸，预览轮廓右边线不能被画布裁掉。
+  const shiftedOutlineDoc = {
+    ...outlineDoc,
+    layout: {
+      rows: 1, cols: 1, rowGapMm: 0, colGapMm: 0, shape: 'rect' as const,
+      pageWidthMm: 22, pageHeightMm: 10, pageLeftMm: 1
+    }
+  }
+  const shiftedOutline = await renderLabel(shiftedOutlineDoc, { dpi: 203, outline: true, layout: shiftedOutlineDoc.layout })
+  const midY = Math.floor(shiftedOutline.height / 2)
+  const labelRightX = Math.round(21 * 203 / 25.4) - 1
+  const labelRight = shiftedOutline.getContext('2d')!.getImageData(labelRightX, midY, 1, 1).data[0]
+  const paperRight = shiftedOutline.getContext('2d')!.getImageData(shiftedOutline.width - 1, midY, 1, 1).data[0]
+  check(labelRight < 128, 'preview outline stays on the shifted label right edge when 左空 moves the cell')
+  check(paperRight > 200, 'the explicit paper width keeps the shifted outline inside the page')
   let failed = false
   try { await renderLabel({ ...doc, objects: [{ id: 'img', type: 'image', x: 0, y: 0, w: 5, h: 5, rotation: 0, src: '' }] }, { dpi: 203 }) } catch { failed = true }
   check(failed, 'missing image fails output instead of silently printing incomplete label')

@@ -35,7 +35,7 @@ function docWithSerial(overrides: Partial<SerialSource>): LabelDoc {
 
 function tab(doc: LabelDoc, count: number): DocTab {
   return {
-    key: 'tab-1', title: '测试', doc, selectedId: null, count, printCount: count, copies: 1,
+    key: 'tab-1', title: '测试', doc, selectedId: null, count, copies: 1,
     datasetName: '', zoom: 1, tool: 'select', recordIdx: 0, startLabel: 0,
     path: 'C:/labels/test.msdx', dirty: false, revision: 1
   }

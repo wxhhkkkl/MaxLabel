@@ -94,6 +94,22 @@ describe('editor menu structure', () => {
     expect(item(result.contextItems, '属性').disabled).toBe(false)
   })
 
+  it('shows 解除锁定 instead of 位置锁定 when the whole selection is locked', () => {
+    const unlocked = buildAppMenus(menuDeps({ contextMenu: { visible: true, x: 0, y: 0, hasSelection: true, selectionCount: 1 } }))
+    expect(item(section(unlocked.sections, '排列(A)').items, '位置锁定')).toBeTruthy()
+    expect(item(unlocked.contextItems, '位置锁定')).toBeTruthy()
+
+    const locked = buildAppMenus(menuDeps({
+      selectedObj: true,
+      selectionCount: 1,
+      selectionLocked: true,
+      contextMenu: { visible: true, x: 0, y: 0, hasSelection: true, selectionCount: 1 }
+    }))
+    expect(item(section(locked.sections, '排列(A)').items, '解除锁定')).toBeTruthy()
+    expect(item(locked.contextItems, '解除锁定')).toBeTruthy()
+    expect(locked.contextItems.some((candidate) => candidate.label === '位置锁定')).toBe(false)
+  })
+
   it('keeps 建议与反馈 inside the Help menu and points 在线网站 at the mall site', () => {
     const deps = menuDeps()
     const sections = buildAppMenus(deps).sections

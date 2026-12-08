@@ -40,6 +40,12 @@ export function applyLabelFormatToDoc(
       ...(typeof format?.pageLeftMm === 'number' && typeof format?.pageTopMm === 'number'
         ? { pageLeftMm: format.pageLeftMm, pageTopMm: format.pageTopMm }
         : {}),
+      ...(typeof format?.offsetXMm === 'number' && Number.isFinite(format.offsetXMm)
+        ? { offsetXMm: format.offsetXMm }
+        : {}),
+      ...(typeof format?.offsetYMm === 'number' && Number.isFinite(format.offsetYMm)
+        ? { offsetYMm: format.offsetYMm }
+        : {}),
       ...(format?.pagesPerBox ? { pagesPerBox: format.pagesPerBox } : {}),
       ...(format?.mediaType !== undefined ? { mediaType: format.mediaType } : {})
     }

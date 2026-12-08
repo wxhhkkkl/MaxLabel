@@ -9,7 +9,8 @@ import { localizePropertyLabel } from '../../../shared/i18n/property.en-US'
 import LText from '../features/i18n/LText'
 
 import type { Dataset, DbConnectionConfig, DbDriver } from '../types'
-import { fileToDataset } from '../editor/dataImport'
+import { fileToDataset, type TextEncoding } from '../editor/dataImport'
+import { TEXT_ENCODINGS } from '../editor/encodingCatalog'
 import { uid } from '../types'
 import Modal, { TabPanel, TabPanels } from './Modal'
 import { selectAllFromTable, tableNames, tablesQuery } from './dbTables'
@@ -20,6 +21,8 @@ interface Props {
   onClose: () => void
   onImport: (d: Dataset) => void
   onImportReplace: (name: string, d: Dataset) => void
+  /** 单数据库模式：导入第二个数据库时替换掉现有数据库。 */
+  onImportReplaceAll?: (d: Dataset) => void
   onDelete: (name: string) => void
   onConnectionSave: (c: DbConnectionConfig) => void
   onConnectionDelete: (id: string) => void
@@ -57,7 +60,7 @@ function blankConn(): DbConnectionConfig {
   return { id: uid(), name: '', driver: 'sqlserver', authMode: 'windows', server: '', database: '', user: '', password: '', timeoutSec: 15, tableName: '' }
 }
 
-export default function DataPanel({ datasets, connections, onClose, onImport, onImportReplace, onDelete, onConnectionSave, onConnectionDelete, onRenameField }: Props) {
+export default function DataPanel({ datasets, connections, onClose, onImport, onImportReplace, onImportReplaceAll, onDelete, onConnectionSave, onConnectionDelete, onRenameField }: Props) {
   const { t, language } = useI18n()
   const { state: entitlement } = useEntitlements()
   const databaseAllowed = entitlement.features.databaseSources && entitlement.editable
@@ -79,9 +82,35 @@ export default function DataPanel({ datasets, connections, onClose, onImport, on
   const [pendingImport, setPendingImport] = useState<PendingFileImport | null>(null)
   const [textDelimiter, setTextDelimiter] = useState<TextDelimiter>('auto')
   const [textHasHeader, setTextHasHeader] = useState(true)
-  const [textEncoding, setTextEncoding] = useState<'auto' | 'utf-8' | 'gb18030' | 'utf-16le'>('auto')
+  const [textEncoding, setTextEncoding] = useState<TextEncoding>('auto')
   const [excelSheet, setExcelSheet] = useState('')
   const [excelHasHeader, setExcelHasHeader] = useState(true)
+  const pendingFile = pendingImport?.file
+  const pendingSourcePath = pendingImport?.sourcePath
+
+  // 分隔符/字符集/首行字段名/工作页变化时重算预览；否则表格一直显示首次解析结果。
+  useEffect(() => {
+    if (!pendingFile) return
+    let cancelled = false
+    const isExcel = /\.(xlsx|xls)$/i.test(pendingFile.name)
+    const options = {
+      ...(!isExcel && textDelimiter !== 'auto' ? { delimiter: textDelimiter } : {}),
+      ...(!isExcel ? { encoding: textEncoding } : {}),
+      hasHeader: isExcel ? excelHasHeader : textHasHeader,
+      ...(isExcel && excelSheet ? { sheetName: excelSheet } : {}),
+      ...(pendingSourcePath ? { sourcePath: pendingSourcePath } : {})
+    }
+    void fileToDataset(pendingFile, options)
+      .then((preview) => {
+        if (!cancelled) {
+          setPendingImport((prev) => prev && prev.file === pendingFile ? { ...prev, preview } : prev)
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) setError(L('导入失败：') + localizeErrorText(language, err instanceof Error ? err.message : String(err)))
+      })
+    return () => { cancelled = true }
+  }, [pendingFile, pendingSourcePath, textDelimiter, textEncoding, textHasHeader, excelSheet, excelHasHeader, language])
 
   useEffect(() => () => {
     const requestId = requestRef.current
@@ -134,7 +163,12 @@ export default function DataPanel({ datasets, connections, onClose, onImport, on
         ...(pendingImport.sourcePath ? { sourcePath: pendingImport.sourcePath } : {})
       })
       if (!d.columns.length) throw new Error(L('文件为空或格式不正确'))
-      onImport(d)
+      const existing = Object.keys(datasets)
+      if (existing.length > 0 && onImportReplaceAll) {
+        onImportReplaceAll(d)
+      } else {
+        onImport(d)
+      }
       setPendingImport(null)
       setError('')
     } catch (err) {
@@ -236,13 +270,17 @@ export default function DataPanel({ datasets, connections, onClose, onImport, on
       }
       const name = (targetName ?? conn.datasetName ?? conn.name) || 'dbdata'
       if (!r.rows.length) {
-        onImportReplace(name, { name, columns: datasets[name]?.columns ?? [], rows: [] })
+        const empty = { name, columns: datasets[name]?.columns ?? [], rows: [] }
+        if (Object.keys(datasets).length > 0 && onImportReplaceAll) onImportReplaceAll(empty)
+        else onImportReplace(name, empty)
         setDbMsg(L('查询成功，但返回 0 行'))
         return name
       }
       const columns = Object.keys(r.rows[0])
       const rows = r.rows.map((row) => columns.map((c) => row[c] ?? ''))
-      onImportReplace(name, { name, columns, rows })
+      const imported = { name, columns, rows }
+      if (Object.keys(datasets).length > 0 && onImportReplaceAll) onImportReplaceAll(imported)
+      else onImportReplace(name, imported)
       setDbMsg(L('✓ 已导入数据集“') + name + L('”（') + rows.length + L(' 行）'))
       return name
     } catch (error) {
@@ -334,11 +372,20 @@ export default function DataPanel({ datasets, connections, onClose, onImport, on
                       <LText text="首行包含字段名称"/>
                     </label>
                     <label style={{ fontSize: 12, color: '#4B5563' }}><LText text="字符集"/>
-                      <select data-testid="database-import-encoding" value={textEncoding} onChange={(e) => setTextEncoding(e.target.value as typeof textEncoding)} style={{ ...inputStyle, marginTop: 4 }}>
+                      <select
+                        data-testid="database-import-encoding"
+                        value={typeof textEncoding === 'number' ? String(textEncoding) : textEncoding}
+                        onChange={(e) => {
+                          const value = e.target.value
+                          setTextEncoding(value === 'auto' || value === 'local' ? value : Number(value))
+                        }}
+                        style={{ ...inputStyle, marginTop: 4 }}
+                      >
                         <option value="auto"><LText text="自动检测"/></option>
-                        <option value="utf-8">UTF-8</option>
-                        <option value="gb18030"><LText text="简体中文（GBK / GB18030）"/></option>
-                        <option value="utf-16le">UTF-16 LE</option>
+                        <option value="local"><LText text="本机默认"/></option>
+                        {TEXT_ENCODINGS.map((encoding) => (
+                          <option key={encoding.code} value={encoding.code}>{encoding.code} ({encoding.label})</option>
+                        ))}
                       </select>
                     </label>
                     <div />
@@ -379,8 +426,15 @@ export default function DataPanel({ datasets, connections, onClose, onImport, on
                     </tbody>
                   </table>
                 </div>
+                {names.length > 0 && (
+                  <div data-testid="database-import-replace-warning" style={{ marginTop: 10, padding: '7px 9px', borderRadius: 6, border: '1px solid #E8C48A', background: '#FFF8EC', color: '#8A5A12', fontSize: 12, lineHeight: 1.6 }}>
+                    <LText text="已有数据库："/>{names.join(L('、'))}<LText text="。确定后会替换（顶掉）现有数据库，只保留本次导入的数据库。"/><br/>
+                    <LText text="本次导入名称："/>{pendingImport.preview.name}<br/>
+                    <LText text="原数据库中同名绑定会自动接到新数据上；字段名不同的话需要在对象属性里重新选择。"/>
+                  </div>
+                )}
                 <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-                  <button type="button" data-testid="database-import-confirm" onClick={() => void confirmFileImport()} style={{ padding: '6px 14px', borderRadius: 6, border: '1px solid #2E6E93', background: '#2E6E93', color: '#fff', cursor: 'pointer', fontSize: 12.5 }}><LText text="确定"/></button>
+                  <button type="button" data-testid="database-import-confirm" onClick={() => void confirmFileImport()} style={{ padding: '6px 14px', borderRadius: 6, border: '1px solid #2E6E93', background: '#2E6E93', color: '#fff', cursor: 'pointer', fontSize: 12.5 }}>{names.length > 0 ? <LText text="替换并导入"/> : <LText text="确定"/>}</button>
                   <button type="button" data-testid="database-import-cancel" onClick={() => { setPendingImport(null); setError('') }} style={{ padding: '6px 14px', borderRadius: 6, border: '1px solid #D5D4CD', background: '#fff', cursor: 'pointer', fontSize: 12.5 }}><LText text="取消"/></button>
                 </div>
               </div>

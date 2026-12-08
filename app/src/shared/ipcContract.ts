@@ -31,6 +31,7 @@ export const IPC_CHANNELS = Object.freeze({
   mallSmsSend: 'mall:sms-send', mallCaptchaEnabled: 'mall:captcha-enabled', mallCaptchaGet: 'mall:captcha-get', mallCaptchaCheck: 'mall:captcha-check',
   mallWechatCreate: 'mall:wechat-create', mallWechatQuery: 'mall:wechat-query', mallWechatComplete: 'mall:wechat-complete', mallWechatAbandon: 'mall:wechat-abandon',
   mallTemplateList: 'mall:template-list', mallTemplateLoad: 'mall:template-load', mallTemplateSave: 'mall:template-save', mallTemplateDelete: 'mall:template-delete',
+  mallPurchasedLabels: 'mall:purchased-labels', mallOpenProduct: 'mall:open-product',
   mallSaveTextFile: 'mall:save-text-file',
   mallSharedList: 'mall:shared-list', mallSharedLoad: 'mall:shared-load',
   shareOverview: 'share:overview',
@@ -101,6 +102,18 @@ export interface MallMember {
   remainingDays?: number
   periodMonths?: number | null
   sourceOrderNo?: string | null
+}
+
+/** 商城订单里解析出的已购买标签纸规格（按尺寸去重）。 */
+export interface PurchasedLabelSpec {
+  widthMm: number
+  heightMm: number
+  /** 列表展示名（商品名 + 规格）。 */
+  name: string
+  productName: string
+  orderId?: number
+  orderNo?: string
+  createTime?: number | string
 }
 
 /** 私有云端模板元数据。 */
@@ -573,6 +586,10 @@ export interface MaxLabelAPI {
       list(context: MallContext, keyword?: string, category?: string): Promise<{ ok: boolean; items?: MallSharedTemplate[]; error?: string } & IpcErrorFields>
       load(context: MallContext, id: number): Promise<{ ok: boolean; item?: MallSharedTemplateContent; error?: string } & IpcErrorFields>
     }
+    /** 「选择规格 → 已购买标签」：商城订单里的标签纸规格。 */
+    purchasedLabels(context: MallContext): Promise<{ ok: boolean; items?: PurchasedLabelSpec[]; error?: string } & IpcErrorFields>
+    /** 「去购买」：按关键字搜索商品并打开详情页（无匹配则打开商城搜索页）。 */
+    openProduct(context: MallContext, keyword: string): Promise<{ ok: boolean; url?: string; productId?: number; error?: string } & IpcErrorFields>
   }
   share: {
     overview(context: MallContext): Promise<{ ok: boolean; overview?: ShareSpaceOverview; error?: string } & IpcErrorFields>
@@ -614,7 +631,7 @@ export interface MaxLabelAPI {
   openTemplate(language?: 'zh-CN' | 'en-US'): Promise<{ canceled: boolean; filePath?: string; content?: string; message?: string } & IpcErrorFields>
   openTemplatePath(filePath: string): Promise<{ ok: boolean; filePath?: string; content?: string; message?: string } & IpcErrorFields>
   saveTemplateTo(filePath: string, json: string): Promise<{ ok: boolean; filePath?: string; message?: string } & IpcErrorFields>
-  listTemplates(): Promise<{ ok: boolean; dir?: string; items?: Array<{ name: string; path: string; mtime: number; size: number; widthMm?: number; heightMm?: number; remark?: string; thumb?: string }>; message?: string }>
+  listTemplates(): Promise<{ ok: boolean; dir?: string; items?: Array<{ name: string; path: string; mtime: number; size: number; widthMm?: number; heightMm?: number; remark?: string; thumb?: string; customFormat?: boolean; formatKind?: string; objectCount?: number }>; message?: string }>
   saveTemplateToLib(name: string, json: string): Promise<{ ok: boolean; path?: string; message?: string } & IpcErrorFields>
   deleteTemplate(filePath: string): Promise<{ ok: boolean; message?: string } & IpcErrorFields>
 }

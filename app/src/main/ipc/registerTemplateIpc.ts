@@ -121,7 +121,7 @@ export function registerTemplateIpc(getWindow: () => BrowserWindow | null): void
       await mkdir(dir, { recursive: true })
       const files = (await readdir(dir)).filter((file) => file.toLowerCase().endsWith('.json'))
       const truncated = files.length > MAX_LOCAL_TEMPLATES
-      const items: Array<{ name: string; path: string; mtime: number; size: number; widthMm?: number; heightMm?: number; remark?: string; thumb?: string }> = []
+      const items: Array<{ name: string; path: string; mtime: number; size: number; widthMm?: number; heightMm?: number; remark?: string; thumb?: string; customFormat?: boolean; formatKind?: string; objectCount?: number }> = []
       for (const file of files.slice(0, MAX_LOCAL_TEMPLATES)) {
         const path = join(dir, file)
         try {
@@ -129,10 +129,17 @@ export function registerTemplateIpc(getWindow: () => BrowserWindow | null): void
           const item: (typeof items)[number] = { name: file.replace(/\.json$/i, ''), path, mtime: info.mtimeMs, size: info.size }
           try {
             const parsed = JSON.parse((await readBoundedFile(path, 16 * 1024 * 1024)).toString('utf-8')) as Record<string, unknown>
-            if (typeof parsed.widthMm === 'number') item.widthMm = parsed.widthMm
-            if (typeof parsed.heightMm === 'number') item.heightMm = parsed.heightMm
-            if (typeof parsed.remark === 'string') item.remark = parsed.remark
-            if (typeof parsed.thumb === 'string' && parsed.thumb.length < 400000) item.thumb = parsed.thumb
+            // 模板库文件既有裸文档，也有 { format, version, app, doc } 信封；统一取文档层。
+            const doc = parsed.format === 'maxlabel-msdx' && parsed.doc && typeof parsed.doc === 'object'
+              ? parsed.doc as Record<string, unknown>
+              : parsed
+            if (typeof doc.widthMm === 'number') item.widthMm = doc.widthMm
+            if (typeof doc.heightMm === 'number') item.heightMm = doc.heightMm
+            if (typeof doc.remark === 'string') item.remark = doc.remark
+            if (typeof doc.thumb === 'string' && doc.thumb.length < 400000) item.thumb = doc.thumb
+            if (doc.customFormat === true) item.customFormat = true
+            if (typeof doc.formatKind === 'string') item.formatKind = doc.formatKind
+            if (Array.isArray(doc.objects)) item.objectCount = doc.objects.length
           } catch { /* 损坏模板仍列出，允许用户删除。 */ }
           items.push(item)
         } catch { /* 单个文件错误不影响模板库。 */ }

@@ -63,7 +63,7 @@ describe('AppOptions normalisation and persistence', () => {
       defaultPrintMode: 'command',
       defaultCommandSet: 'zpl',
       defaultDpi: 300,
-      useMultipleDatabaseConnections: true,
+      useMultipleDatabaseConnections: false,
       startWithWizard: true,
       showRulers: false,
       showGrid: true,

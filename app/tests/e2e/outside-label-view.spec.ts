@@ -4,6 +4,7 @@ import { launchApp } from './fixtures/electron-app'
 async function createLabel(page: Page): Promise<void> {
   await page.locator('[data-testid="toolbar"] button[title="新建标签模版"]').click()
   await page.locator('[data-testid="new-label-dialog"]').waitFor({ timeout: 10_000 })
+  await page.locator('[data-testid="new-label-spec-mode"]').selectOption('custom')
   await page.locator('[data-testid="new-label-param-width"]').fill('100')
   await page.locator('[data-testid="new-label-param-height"]').fill('70')
   await page.locator('[data-testid="new-label-select"]').click()

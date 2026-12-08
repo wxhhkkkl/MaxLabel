@@ -259,7 +259,7 @@ function resolveCompiledPrimitives(objects: readonly PrintableObject[], ctx: Dat
       const textValue = resolveObjectText(object, ctx)
       primitives.push({ kind: 'text', object, value: object.vertical ? verticalText(textValue) : textValue, bitmap: ctx.images?.[object.id], labelIndex: ctx.labelIndex, context: ctx })
     } else if (object.type === 'barcode') {
-      primitives.push({ kind: 'barcode', object, value: normalizeBarcodeValue(object.symbology, resolveObjectText(object, ctx)), bitmap: ctx.images?.[object.id], labelIndex: ctx.labelIndex, context: ctx })
+      primitives.push({ kind: 'barcode', object, value: normalizeBarcodeValue(object.symbology, resolveObjectText(object, ctx), object.barcodeOptions), bitmap: ctx.images?.[object.id], labelIndex: ctx.labelIndex, context: ctx })
     } else if (object.type === 'rfid') {
       primitives.push({ kind: 'rfid', object, value: resolveObjectText(object, ctx), labelIndex: ctx.labelIndex, context: ctx })
     } else if (object.type === 'image') {

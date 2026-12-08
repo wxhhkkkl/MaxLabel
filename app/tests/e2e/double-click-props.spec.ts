@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
-import { launchApp, pickShapeTool } from './fixtures/electron-app'
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { launchApp, openFixture, pickShapeTool } from './fixtures/electron-app'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -79,6 +79,62 @@ test('双击多行文字打开属性，且不会进入就地编辑', async () =>
   }
 })
 
+for (const edge of [{ label: '左', sceneX: 16 * 10 }, { label: '右', sceneX: 42 * 10 }]) {
+  test(`双击文字框${edge.label}侧溢出部分仍打开文字属性`, async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'maxlabel-text-overflow-'))
+    const path = join(dir, 'text-overflow.msdx')
+    await writeFile(path, JSON.stringify({
+      format: 'maxlabel-msdx',
+      version: 2,
+      app: 'MaxLabel',
+      doc: {
+        version: 2,
+        name: '文字溢出双击',
+        widthMm: 60,
+        heightMm: 40,
+        objects: [{
+          id: 'text-overflow',
+          type: 'text',
+          x: 21.1,
+          y: 17.4,
+          w: 16.5,
+          h: 4.64,
+          rotation: 0,
+          fontFamily: '微软雅黑',
+          fontSize: 4,
+          bold: false,
+          align: 'center',
+          color: '#000000',
+          source: { kind: 'constant', value: '我命由我不由天' }
+        }]
+      }
+    }), 'utf8')
+    const launched = await launchApp({ MAXLABEL_OPEN_PATH: path })
+    const w = launched.window
+    try {
+      await openFixture(w)
+      const row = w.locator('[data-testid="layer-object-row"]').first()
+      await expect(row).toHaveCount(1, { timeout: 10_000 })
+      await row.click()
+      const before = await snapshot(w)
+      const canvas = w.locator('canvas.upper-canvas').first()
+      const box = await canvas.boundingBox()
+      if (!box) throw new Error('canvas has no bounding box')
+      const centerY = (17.4 + 4.64 / 2) * 10
+      // 对象框是 21.1–37.6mm；文字实际约 15–44mm，两侧都已超出模型框。
+      await w.mouse.dblclick(
+        box.x + edge.sceneX * before.zoom,
+        box.y + centerY * before.zoom
+      )
+      await expect(w.locator('[data-testid="object-props-dialog"]')).toBeVisible({ timeout: 10_000 })
+      await expect(w.locator('[data-testid="new-label-dialog"]')).toHaveCount(0)
+    } finally {
+      await launched.close()
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+    }
+  })
+}
+
 test('双击图片模型框内、实际绘制区域外，仍打开对象属性', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'maxlabel-img-dblclick-'))
   const file = join(dir, 'dot.png')
@@ -134,8 +190,7 @@ test('双击无法绘制的图片（缺图/云图未下载）打开对象属性�
   const launched = await launchApp({ MAXLABEL_OPEN_PATH: path })
   const w = launched.window
   try {
-    await w.getByText('文件(F)', { exact: true }).first().click()
-    await w.locator('[data-menu-item="打开(Q)..."]').click()
+    await openFixture(w)
     await expect(w.locator('[data-object-id="missing-image"]')).toBeVisible({ timeout: 10_000 })
 
     // 用一个能绘制的矩形取当前缩放；缺图对象没有 Fabric 对象可读包围盒。
@@ -150,6 +205,35 @@ test('双击无法绘制的图片（缺图/云图未下载）打开对象属性�
 
     await expect(w.locator('[data-testid="object-props-dialog"]')).toBeVisible({ timeout: 10_000 })
     await expect(w.locator('[data-testid="new-label-dialog"]')).toHaveCount(0)
+  } finally {
+    await launched.close()
+  }
+})
+
+test('双击普通条码也默认打开条码属性页', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    await createLabel(w)
+    await w.locator('[data-tool="barcode"]').click()
+    const canvas = w.locator('canvas.upper-canvas').first()
+    const canvasBox = await canvas.boundingBox()
+    if (!canvasBox) throw new Error('canvas has no bounding box')
+    await w.mouse.click(canvasBox.x + 300, canvasBox.y + 240)
+    await expect(w.locator('[data-active-fabric-transform]')).toBeVisible({ timeout: 10_000 })
+
+    const raw = await w.locator('[data-active-fabric-transform]').first().getAttribute('data-active-fabric-transform')
+    const t = JSON.parse(raw ?? '{}') as { left: number; top: number; width: number; height: number; scaleX?: number; scaleY?: number; zoom?: number; originX?: string; originY?: string }
+    const zoom = t.zoom ?? 1
+    const widthPx = t.width * (t.scaleX ?? 1)
+    const heightPx = t.height * (t.scaleY ?? 1)
+    const offX = t.originX === 'center' ? 0 : t.originX === 'right' ? -widthPx / 2 : widthPx / 2
+    const offY = t.originY === 'center' || t.originY === 'middle' ? 0 : t.originY === 'bottom' ? -heightPx / 2 : heightPx / 2
+    await w.mouse.dblclick(canvasBox.x + (t.left + offX) * zoom, canvasBox.y + (t.top + offY) * zoom)
+
+    await expect(w.locator('[data-testid="object-props-dialog"]')).toBeVisible({ timeout: 10_000 })
+    await expect(w.locator('[data-testid="object-props-tab-barcode"]')).toHaveAttribute('data-active', 'true')
+    await expect(w.locator('[data-testid="barcode-symbology"]')).toBeVisible()
   } finally {
     await launched.close()
   }
@@ -184,6 +268,9 @@ test('双击二维码打开条码属性，而不是标签格式设置', async ()
 
     await expect(w.locator('[data-testid="object-props-dialog"]')).toBeVisible({ timeout: 10_000 })
     await expect(w.locator('[data-testid="new-label-dialog"]')).toHaveCount(0)
+    // 二维码双击默认落在「条码」属性页，而不是数据源页。
+    await expect(w.locator('[data-testid="object-props-tab-barcode"]')).toHaveAttribute('data-active', 'true')
+    await expect(w.locator('[data-testid="barcode-symbology"]')).toBeVisible()
   } finally {
     await launched.close()
   }
@@ -216,8 +303,7 @@ test('二维码码区超出对象框时，双击可见码区仍打开条码属�
   const launched = await launchApp({ MAXLABEL_OPEN_PATH: path })
   const w = launched.window
   try {
-    await w.getByText('文件(F)', { exact: true }).first().click()
-    await w.locator('[data-menu-item="打开(Q)..."]').click()
+    await openFixture(w)
     await expect(w.locator('[data-object-id="qr-overflow"]')).toBeVisible({ timeout: 10_000 })
     await w.locator('[data-object-id="anchor"]').click()
     const before = await snapshot(w)

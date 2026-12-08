@@ -359,8 +359,37 @@ export function eanCheckDigit(dataChars: string): string {
   return String((10 - (sum % 10)) % 10)
 }
 
+/**
+ * UPC-E 校验位：先按末位规则把 6 位压缩数据展开成 11 位 UPC-A 数据，再算 EAN 模 10 校验位。
+ * 标准展示形式是「号制位 + 6 位数据 + 校验位」共 8 位。
+ */
+export function upceCheckDigit(numberSystem: string, data: string): string {
+  const d = data.replace(/[^0-9]/g, '').padEnd(6, '0').slice(0, 6).split('')
+  const last = d[5]
+  let expanded: string
+  if (last === '0' || last === '1' || last === '2') expanded = d[0] + d[1] + last + '0000' + d[2] + d[3] + d[4]
+  else if (last === '3') expanded = d[0] + d[1] + d[2] + '00000' + d[3] + d[4]
+  else if (last === '4') expanded = d[0] + d[1] + d[2] + d[3] + '00000' + d[4]
+  else expanded = d[0] + d[1] + d[2] + d[3] + d[4] + '0000' + last
+  return eanCheckDigit(`${numberSystem}${expanded}`)
+}
+
 /** 供人识读的完整文本：EAN/UPC 补校验位（帮助 `barcode_summary.html`）。 */
 export function readableBarcodeText(symbology: string, text: string): string {
+  if (symbology === 'upce') {
+    const digits = (text ?? '').trim()
+    if (!/^\d+$/.test(digits)) return text
+    if (digits.length === 8) return digits
+    // LabelShop：号制位固定 0；6 位输入全部当数据；7 位输入丢弃首位，后 6 位当数据。
+    if (digits.length === 7) {
+      const data = digits.slice(1)
+      return `0${data}${upceCheckDigit('0', data)}`
+    }
+    if (digits.length === 6) return `0${digits}${upceCheckDigit('0', digits)}`
+    return text
+  }
+  // GS1 DataBar 编码器需要 (01) 应用标识符，但人读文字按 LabelShop 只显示 GTIN 数字。
+  if (symbology === 'databaromni') return (text ?? '').replace(/^\(01\)/, '')
   const dataLength = symbology === 'ean13' ? 12 : symbology === 'ean8' ? 7 : symbology === 'upca' ? 11 : symbology === 'itf14' ? 13 : undefined
   return dataLength !== undefined && text.length === dataLength && /^\d+$/.test(text) ? text + eanCheckDigit(text) : text
 }
@@ -374,19 +403,83 @@ export function displayBarcodeText(symbology: string, encodedText: string, bo?: 
   let text = readableBarcodeText(symbology, encodedText)
   if (symbology === 'codabar' && bo?.codabarShowStartStop === false) {
     const start = bo.codabarStart ? bo.codabarStart.toUpperCase() : 'A'
-    const stop = bo.codabarStop ? bo.codabarStop.toUpperCase() : 'B'
+    const stop = bo.codabarStop ? bo.codabarStop.toUpperCase() : 'A'
     if (text.length > 2 && text.startsWith(start) && text.endsWith(stop)) text = text.slice(1, -1)
   }
   return text
 }
 
 /**
+ * 定长数字码制的标准位数（含校验位）。ITF14 的帮助表没有 digits 元数据，单独补上。
+ * 不足 dataChars 位时左侧补 0；超过 totalChars 位时保留前 dataChars 位并重算校验位。
+ */
+const FIXED_LENGTH_DIGITS: Record<string, { dataChars: number; totalChars: number }> = {
+  ean13: { dataChars: 12, totalChars: 13 },
+  ean8: { dataChars: 7, totalChars: 8 },
+  upca: { dataChars: 11, totalChars: 12 },
+  upce: { dataChars: 6, totalChars: 7 },
+  databaromni: { dataChars: 13, totalChars: 14 },
+  itf14: { dataChars: 13, totalChars: 14 }
+}
+
+function normalizeFixedDigits(
+  value: string,
+  spec: { dataChars: number; totalChars: number },
+  checkDigit: boolean
+): string {
+  if (value.length < spec.dataChars) return value.padStart(spec.dataChars, '0')
+  if (value.length <= spec.totalChars) return value
+  // 超长：保留前部；校验位必须按保留的数据重算，否则定长码会整体校验失败。
+  const data = value.slice(0, spec.dataChars)
+  return checkDigit ? data + eanCheckDigit(data) : data
+}
+
+/**
+ * Pharmacode 取值范围：单轨 3–131070，双轨 3–999999。
+ * LabelShop 对超出范围的值会规整到边界值（例如 131071/更长数字显示为 131070）。
+ */
+export function normalizePharmacodeValue(value: string, twoTrack = false): string {
+  const digits = (value ?? '').trim()
+  if (!/^\d+$/.test(digits)) return value
+  const number = Number(digits)
+  if (!Number.isFinite(number)) return digits
+  const max = twoTrack ? 999999 : 131070
+  return String(Math.max(3, Math.min(max, Math.trunc(number))))
+}
+
+/**
  * 打印/编码前的码制级规范化（不改用户看到的内容语义）：
  * - Code 39 只允许大写字母；LabelShop 模板里存在小写内容，打印机按大写编码。
+ * - 定长数字码制（EAN/UPC/ITF14/GS1 DataBar）按标准位数补前导 0 或保留前部，
+ *   避免同一列里长短不一的数据直接被校验拦下。
+ * - Pharmacode 按单轨/双轨范围规整，避免超范围值直接让编码器报错。
  * 画布与原生指令必须共用这一份口径，否则预览和打印机会编出两种码。
  */
-export function normalizeBarcodeValue(symbology: string, value: string): string {
-  return symbology === 'code39' && /[a-z]/.test(value) ? value.toUpperCase() : value
+export function normalizeBarcodeValue(
+  symbology: string,
+  value: string,
+  options?: { pharmacodeTwoTrack?: boolean }
+): string {
+  let text = symbology === 'code39' && /[a-z]/.test(value) ? value.toUpperCase() : value
+  const charset = BARCODE_CHARSETS[symbology]
+  if (charset?.digitsOnly) text = text.trim()
+  if (symbology === 'pharmacode') return normalizePharmacodeValue(text, options?.pharmacodeTwoTrack === true)
+  // LabelShop 的 UPC-E 最多按 7 位处理：6 位是数据，7 位及以上保留前 7 位；
+  // 号制位固定 0，后续由 readableBarcodeText 丢弃首位、取后 6 位数据并重算校验位。
+  if (symbology === 'upce') {
+    if (!/^\d+$/.test(text)) return text
+    if (text.length < 6) return text.padStart(6, '0')
+    if (text.length === 6) return text
+    return text.slice(0, 7)
+  }
+  const spec = FIXED_LENGTH_DIGITS[symbology]
+  if (!spec || !/^\d+$/.test(text)) return text
+  // GS1 DataBar 允许模板里带 AI "01" 前缀；只规范化后面的 GTIN，不把前缀当数据。
+  if (symbology === 'databaromni') {
+    const prefixed = /^01(\d+)$/.exec(text)
+    if (prefixed) return '01' + normalizeFixedDigits(prefixed[1], spec, true)
+  }
+  return normalizeFixedDigits(text, spec, true)
 }
 
 /** 校验条码内容是否符合该码制的字符集与位数（帮助 `barcode_summary.html`） */
@@ -396,6 +489,23 @@ export function validateBarcodeContent(symbology: string, text: string): Barcode
   let value = (text ?? '').trim()
   if (value === '') return OK
   if (symbology === 'databaromni' && value.startsWith('(01)')) value = value.slice(4)
+
+  // UPC-E 的合法输入：6 位数据（号制位按 0）、7 位号制位+数据、8 位号制位+数据+校验位。
+  if (symbology === 'upce') {
+    if (!/^[0-9]+$/.test(value)) return { ok: false, message: 'UPC-E 只能使用数字 0-9，当前内容含非数字字符。' }
+    if (value.length === 6) return OK
+    // LabelShop：7 位输入丢弃首位，后 6 位当数据（号制位固定 0），不在这里校验首位。
+    if (value.length === 7) return OK
+    if (value.length === 8) {
+      if (value[0] !== '0' && value[0] !== '1') return { ok: false, message: 'UPC-E 号制位只能是 0 或 1。' }
+      const expected = upceCheckDigit(value[0], value.slice(1, 7))
+      if (value[7] !== expected) {
+        return { ok: false, message: `UPC-E 校验字符错误：应为 ${expected}，当前为 ${value[7]}。` }
+      }
+      return OK
+    }
+    return { ok: false, message: `UPC-E 需要 6 位数据（或 7/8 位含号制位/校验位），当前 ${value.length} 位。` }
+  }
 
   if (spec.reserved) {
     for (const ch of spec.reserved.chars) {

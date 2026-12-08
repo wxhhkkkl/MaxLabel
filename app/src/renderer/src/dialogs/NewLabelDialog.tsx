@@ -7,13 +7,13 @@ import { PAPER_HOLE_OPTIONS, PAPER_SHAPE_OPTIONS, holeSelectionOf, maxHoleSizeMm
 
 /** 预览 svg 的最大像素尺寸（字号按实际渲染尺寸换算，见 previewAnnotation.ts）。
  *  实际画框按 viewBox 等比收缩，避免固定 430×345 时四周大片空白。 */
-const PREVIEW_BOX_W = 420
-const PREVIEW_BOX_H = 260
+const PREVIEW_BOX_W = 380
+const PREVIEW_BOX_H = 230
 import { readDefaultPrinter, writeDefaultPrinter } from '../features/shell/printerPreferences'
 import { applyPrinterSelection } from '../features/printing/printerSelectMode'
 import { readLastLabelFormat, writeLastLabelFormat } from '../features/label-formats/lastFormat'
 import { loadPrinterList, peekPrinterList, type PrinterListSnapshot } from '../features/shell/printerCache'
-import { CONFIGURED_PRINTER_VALUE, DEFAULT_NEW_LABEL_MEDIA, mediaSupportOfSelection } from '../features/label-formats/mediaType'
+import { CONFIGURED_PRINTER_VALUE, mediaSupportOfSelection, mediaTypeOfSelection } from '../features/label-formats/mediaType'
 import { distinctBrands, distinctCategories, formatsByMedia, nextFormatForMedia } from '../features/label-formats/catalog'
 import { BANNER_FORMATS } from '../../../shared/domain/labelFormats.banner'
 import { computePreviewGeometry, labelCellPositions } from '../features/label-formats/previewGeometry'
@@ -27,9 +27,12 @@ import {
   usbPortForCatalogEntry
 } from '../features/shell/installedPrinters'
 import { localizePropertyLabel } from '../../../shared/i18n/property.en-US'
+import { useDialogDrag } from '../features/shell/useDialogDrag'
 import { useI18n } from '../features/i18n/useI18n'
 import LText from '../features/i18n/LText'
-import type { PrinterConfig } from '../types'
+import { blankTemplate } from '../editor/demoTemplate'
+import type { PurchasedLabelSpec } from '../../../shared/ipcContract'
+import type { LabelDoc, PrinterConfig } from '../types'
 
 export type LabelPreset = LabelFormatRecord
 
@@ -45,6 +48,9 @@ export interface LabelFormatSelection {
   pageHeightMm?: number
   pageLeftMm?: number
   pageTopMm?: number
+  /** 打印位置微调（毫米）。 */
+  offsetXMm?: number
+  offsetYMm?: number
   /** 介质：0 卷筒 / 1 平张 / 2 条幅·飘带；随文档保存，编辑格式时恢复介质页签。 */
   mediaType?: 0 | 1 | 2
 }
@@ -62,6 +68,9 @@ export interface LabelFormatInitial {
   pageHeightMm?: number
   pageLeftMm?: number
   pageTopMm?: number
+  /** 打印位置微调（毫米）。 */
+  offsetXMm?: number
+  offsetYMm?: number
   shape?: PaperShape
   innerShape?: 'circle' | 'rectangle'
   innerDiameterMm?: number
@@ -75,6 +84,61 @@ export interface LabelFormatInitial {
   jointOrientation?: 'vertical' | 'horizontal'
   labelColor?: string
   formatKind?: 'preset' | 'custom'
+}
+
+/** 「选择规格」下拉的四种来源。 */
+type SpecMode = 'brand' | 'purchased' | 'custom' | 'recent'
+
+export interface RecentLabelFormat {
+  code?: string
+  name: string
+  mediaType: 0 | 1 | 2
+  widthMm: number
+  heightMm: number
+  cols: number
+  rows: number
+  colGapMm: number
+  rowGapMm: number
+  pageWidthMm?: number
+  pageHeightMm?: number
+  pageLeftMm: number
+  pageTopMm: number
+  offsetXMm: number
+  offsetYMm: number
+  shape: PaperShape
+  hole: PaperHoleSelection
+  holeSizeMm: number
+  labelColor: string
+  savedAt: number
+}
+
+export const SPEC_MODE_STORAGE_KEY = 'maxlabel.labelFormatSpecMode'
+export const RECENT_FORMATS_STORAGE_KEY = 'maxlabel.recentLabelFormats'
+
+function readSpecMode(): SpecMode {
+  try {
+    const value = localStorage.getItem(SPEC_MODE_STORAGE_KEY)
+    return value === 'purchased' || value === 'custom' || value === 'recent' ? value : 'brand'
+  } catch {
+    return 'brand'
+  }
+}
+
+function readRecentFormats(): RecentLabelFormat[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RECENT_FORMATS_STORAGE_KEY) ?? '[]') as unknown
+    if (!Array.isArray(raw)) return []
+    return raw
+      .filter((item): item is RecentLabelFormat => Boolean(
+        item && typeof item === 'object' &&
+        typeof (item as RecentLabelFormat).name === 'string' &&
+        typeof (item as RecentLabelFormat).widthMm === 'number' &&
+        typeof (item as RecentLabelFormat).heightMm === 'number'
+      ))
+      .slice(0, 8)
+  } catch {
+    return []
+  }
 }
 
 interface Props {
@@ -91,6 +155,8 @@ interface Props {
   mode?: 'new' | 'edit'
   /** edit 模式的初值；不传则仍按打印机推断的目录默认值 */
   initial?: LabelFormatInitial
+  /** 商城上下文；用于「已购买标签」和「去购买」。 */
+  mallContext?: { baseUrl: string; tenantId: number }
 }
 
 /** 光盘类标签在格式库里标 corner=2，名称形如「…117mm/40mm…」，斜杠后即中心孔直径。
@@ -128,6 +194,9 @@ interface LabelFormatDraft {
   pageHeightMm: number
   pageLeftMm: number
   pageTopMm: number
+  /** 打印位置微调（毫米）：叠加在页面左空/上空之上的整页偏移。 */
+  offsetXMm: number
+  offsetYMm: number
   /** 标签形状 / 孔洞（与「标签格式设置」同一套语义） */
   shape: PaperShape
   hole: PaperHoleSelection
@@ -237,6 +306,8 @@ function draftFromInitial(initial: LabelFormatInitial, mediaType: 0 | 1 | 2, fal
     pageHeightMm: initial.pageHeightMm ?? (mediaType === 1 ? 297 : effective.heightMm),
     pageLeftMm,
     pageTopMm,
+    offsetXMm: initial.offsetXMm ?? 0,
+    offsetYMm: initial.offsetYMm ?? 0,
     shape: paper.shape ?? fallbackShape,
     hole: holeSelectionOf(paper, initial.widthMm, initial.heightMm),
     holeSizeMm: initial.innerDiameterMm ?? 0,
@@ -273,6 +344,8 @@ function draftFromFormat(format: LabelFormatRecord, mediaType: 0 | 1 | 2, fallba
       : mediaType === 2 ? bannerEffective.heightMm : (format.pageHeightMm || 297),
     pageLeftMm: format.pageLeftMm,
     pageTopMm: format.pageTopMm,
+    offsetXMm: 0,
+    offsetYMm: 0,
     shape: paper.shape ?? fallbackShape,
     hole: holeSelectionOf(paper, format.labelWidthMm, format.labelHeightMm),
     holeSizeMm: paper.innerDiameterMm ?? 0,
@@ -367,9 +440,29 @@ function FormatPickerDialog({ formats, onPick, onClose }: {
   )
 }
 
-export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, onInstallPrinter, defaultW, defaultH, defaultShape = 'rect', mode = 'new', initial }: Props) {
+export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, onInstallPrinter, defaultW, defaultH, defaultShape = 'rect', mode = 'new', initial, mallContext }: Props) {
   const { language } = useI18n()
   const L = (text: string) => localizePropertyLabel(text, language)
+  const drag = useDialogDrag()
+  const [specMode, setSpecModeState] = useState<SpecMode>(readSpecMode)
+  const [recentFormats, setRecentFormats] = useState<RecentLabelFormat[]>(readRecentFormats)
+  const [pickedLabelName, setPickedLabelName] = useState('')
+  const [purchasedLabels, setPurchasedLabels] = useState<PurchasedLabelSpec[]>([])
+  const [purchasedLoading, setPurchasedLoading] = useState(false)
+  const [purchasedError, setPurchasedError] = useState('')
+  const [customName, setCustomName] = useState('')
+  const [customMsg, setCustomMsg] = useState('')
+  const [specMsg, setSpecMsg] = useState('')
+  const [customTemplates, setCustomTemplates] = useState<Array<{ name: string; path: string }>>([])
+  const [customTemplatesLoading, setCustomTemplatesLoading] = useState(false)
+  const [pickedCustomPath, setPickedCustomPath] = useState('')
+  const [saveDialogOpen, setSaveDialogOpen] = useState(false)
+  /** 只有「用户自定义标签」允许手工编辑标签/行列/间距/形状。 */
+  const paramsEditable = specMode === 'custom'
+  const setSpecMode = (next: SpecMode) => {
+    setSpecModeState(next)
+    try { localStorage.setItem(SPEC_MODE_STORAGE_KEY, next) } catch { /* 偏好存不了不影响使用 */ }
+  }
   const savedPrinter = readDefaultPrinter()
   const [printerConfig] = useState<PrinterConfig>(() => savedPrinter)
   const [builtInPrinters, setBuiltInPrinters] = useState(() => installedBuiltInPrinters())
@@ -387,12 +480,13 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
     preferredPrinterName
   )
   const [printer, setPrinter] = useState(initialPrinterValue)
-  // 新建标签：介质一律默认卷筒标签（不再按驱动推断平张、也不再恢复上次的平张介质）；
-  // 标签尺寸/页面设置仍沿用"上次确定过的格式"。编辑现有标签时保留文档原来的介质。
+  // 新建标签：介质由目标打印机类别决定（LabelShop 没有独立介质项；Windows 驱动安装的
+  // 标签机按打印机名称命中识别）。标签尺寸/页面设置仍沿用"上次确定过的格式"，
+  // 但介质变了时不把另一种介质的页面尺寸（如 A4 / 卷筒纸宽）带过去。
+  // 编辑现有标签时保留文档原来的介质。
   const lastFormat = mode === 'new' ? readLastLabelFormat() : undefined
-  const initialMediaType: 0 | 1 | 2 = initial?.mediaType ?? DEFAULT_NEW_LABEL_MEDIA
-  // 上次是平张/条幅时，其页面尺寸（如 A4）不能带到卷筒上，页面按卷筒网格重算。
-  const lastFormatForDraft = lastFormat && lastFormat.mediaType !== undefined && lastFormat.mediaType !== 0
+  const initialMediaType: 0 | 1 | 2 = initial?.mediaType ?? mediaTypeOfSelection(printerConfig, initialPrinterValue)
+  const lastFormatForDraft = lastFormat && (lastFormat.mediaType ?? 0) !== initialMediaType
     ? { ...lastFormat, pageWidthMm: undefined, pageHeightMm: undefined }
     : lastFormat
   const initialForMedia = initialMediaType === 2
@@ -438,8 +532,8 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
   /** 用户是否从「查询常见品牌规格」里挑过一条（决定确认后是 preset 还是保留原 formatKind）。 */
   const [formatPicked, setFormatPicked] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
-  /** 页面设置默认收起，点标题才展开 */
-  const [pageExpanded, setPageExpanded] = useState(false)
+  /** 高级设置（孔洞 / 页面设置）默认收起，点标题才展开 */
+  const [advancedExpanded, setAdvancedExpanded] = useState(false)
   /** 用户显式选过纸张预设（含“自定义”）时优先；切换格式/介质后重新按尺寸推断。 */
   const [paperPresetOverride, setPaperPresetOverride] = useState<PaperPreset | null>(null)
   /** 确认过程中可能要等 USB 端口枚举；期间禁用「选择」防止重复提交。 */
@@ -449,6 +543,62 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
   const mediaSupport = mediaSupportOfSelection(printerConfig, printer)
   /** 介质：0 卷筒 / 1 平张 / 2 条幅·飘带（第三种介质，类型只有默认一种，联数单独设） */
   const [mediaType, setMediaType] = useState<0 | 1 | 2>(initialMediaType)
+  /** 用户手动改过介质后，异步回填打印机列表不再改写它。 */
+  const mediaTouchedRef = useRef(false)
+  const lastSyncedPrinterRef = useRef(initialPrinterValue)
+  /** 介质变化（用户点单选 / 换打印机 / 打印机列表异步回填）→ 解锁草稿，按新目录带默认值。 */
+  const prevMediaRef = useRef(mediaType)
+  useEffect(() => {
+    if (prevMediaRef.current === mediaType) return
+    prevMediaRef.current = mediaType
+    setDraftLocked(false)
+    setDefaultSizeApplied(false)
+  }, [mediaType])
+  /** 新建标签：打印机变化时按类别重选介质；编辑现有标签保留文档介质。 */
+  useEffect(() => {
+    if (mode === 'edit' || printer === lastSyncedPrinterRef.current) return
+    lastSyncedPrinterRef.current = printer
+    if (mediaTouchedRef.current) return
+    setMediaType(mediaTypeOfSelection(printerConfig, printer))
+  }, [printer, mode, printerConfig])
+
+  /** 「已购买标签」：读取商城订单里解析出的标签纸规格。 */
+  useEffect(() => {
+    if (specMode !== 'purchased' || !mallContext) return
+    let alive = true
+    setPurchasedLoading(true)
+    setPurchasedError('')
+    window.maxlabel.mall.purchasedLabels(mallContext)
+      .then((result) => {
+        if (!alive) return
+        if (result.ok) setPurchasedLabels(result.items ?? [])
+        else setPurchasedError(result.error || '无法读取商城订单')
+      })
+      .catch((error) => {
+        if (alive) setPurchasedError(error instanceof Error ? error.message : String(error))
+      })
+      .finally(() => {
+        if (alive) setPurchasedLoading(false)
+      })
+    return () => { alive = false }
+  }, [specMode, mallContext?.baseUrl, mallContext?.tenantId])
+
+  /** 「用户自定义标签」：列出本机模板库里保存过的自定义格式模板。 */
+  useEffect(() => {
+    if (specMode !== 'custom') return
+    let alive = true
+    setCustomTemplatesLoading(true)
+    window.maxlabel.listTemplates()
+      .then((result) => {
+        if (!alive || !result.ok) return
+        setCustomTemplates((result.items ?? [])
+          .filter((item) => item.customFormat === true || item.formatKind === 'custom' || item.objectCount === 0)
+          .map((item) => ({ name: item.name, path: item.path })))
+      })
+      .catch(() => { /* 模板库读不到就不显示历史自定义格式 */ })
+      .finally(() => { if (alive) setCustomTemplatesLoading(false) })
+    return () => { alive = false }
+  }, [specMode])
 
   /** 把一份打印机快照套到下拉：当前选中项还在就保留，否则回退到内置/系统第一台。 */
   const applyPrinterSnapshot = (snapshot: PrinterListSnapshot) => {
@@ -490,7 +640,7 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
   const [printerSettingsMsg, setPrinterSettingsMsg] = useState('')
   /**
    * 「打印机设置」：软件安装的打印机（MaxLabel 内置目录）打开应用内的配置页；
-   * 系统打印队列直接打开 Windows 打印机属性，不再在应用里重复一套驱动设置。
+   * 系统打印队列直接打开驱动的打印首选项（纸张、质量等），不再在应用里重复一套驱动设置。
    */
   const openSelectedPrinterSettings = async () => {
     const catalogId = parseBuiltInPrinterValue(printer)
@@ -515,7 +665,7 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
       return
     }
     try {
-      const result = await window.maxlabel.openPrinterDriverSettings({ printerName: systemName, mode: 'properties' })
+      const result = await window.maxlabel.openPrinterDriverSettings({ printerName: systemName, mode: 'preferences' })
       if (!result.ok) setPrinterSettingsMsg(result.message || L('无法打开系统打印机设置'))
     } catch (error) {
       setPrinterSettingsMsg(error instanceof Error ? error.message : String(error))
@@ -612,12 +762,13 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
   }
   // 留白要跟着标注字号走（长条标签的字号换算回 viewBox 后可能超过默认留白），
   // 所以先算页面尺寸 → 再按字号定留白 → 最后用该留白重算视图。
-  const baseGeometry = computePreviewGeometry(previewRecord, mediaType === 1 ? 1 : 0)
+  const previewMedia = mediaType === 1 ? 1 : 0
+  const baseGeometry = computePreviewGeometry(previewRecord, previewMedia, undefined, mediaType === 0)
   const annotationLayout = previewAnnotationLayout(baseGeometry.pageW, baseGeometry.pageH, PREVIEW_BOX_W, PREVIEW_BOX_H, baseGeometry.previewH)
-  const previewGeometry = computePreviewGeometry(previewRecord, mediaType === 1 ? 1 : 0, annotationLayout.margin)
+  const previewGeometry = computePreviewGeometry(previewRecord, previewMedia, annotationLayout.margin, mediaType === 0)
   const {
     previewW, previewH, cols, rows, colGap, rowGap, isRoll,
-    pageW, pageH, originX, originY, margin, viewW, viewH
+    pageW, pageH, originX, originY, margin, viewW, viewH, totalGridH, rollSliceH
   } = previewGeometry
   // 整版要画的标签格子：卷筒与平张共用（卷筒双列以前只画一格）
   const labelCells = labelCellPositions(previewGeometry)
@@ -644,6 +795,123 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
         : { jointMode: 'single' as const, jointWidthMm: 0 }
       : {})
   }
+  /** 「用户自定义标签」：把当前格式保存成一个空模板到本机模板库。 */
+  const saveCustomFormat = async (): Promise<boolean> => {
+    const name = customName.trim() || `${fixedMm(draft.widthMm)}×${fixedMm(draft.heightMm)}mm 自定义标签`
+    const bannerSize = mediaType === 2 ? effectiveDraftSize(draft, mediaType) : null
+    const doc = blankTemplate() as LabelDoc & { customFormat?: boolean }
+    doc.customFormat = true
+    doc.formatKind = 'custom'
+    doc.name = name
+    doc.widthMm = bannerSize ? bannerSize.widthMm : draft.widthMm
+    doc.heightMm = bannerSize ? bannerSize.heightMm : draft.heightMm
+    doc.layout = {
+      rows: mediaType === 2 ? 1 : draft.rows,
+      cols: mediaType === 2 ? 1 : draft.cols,
+      rowGapMm: draft.rowGapMm,
+      colGapMm: draft.colGapMm,
+      ...previewPaper,
+      shape: draft.shape,
+      mediaType,
+      pageWidthMm: draft.pageWidthMm,
+      pageHeightMm: draft.pageHeightMm,
+      pageLeftMm: draft.pageLeftMm,
+      pageTopMm: draft.pageTopMm,
+      offsetXMm: draft.offsetXMm,
+      offsetYMm: draft.offsetYMm,
+      ...(mediaType === 1 && draft.pagesPerBox ? { pagesPerBox: draft.pagesPerBox } : {})
+    }
+    setCustomMsg('')
+    try {
+      const result = await window.maxlabel.saveTemplateToLib(name, JSON.stringify(doc, null, 2))
+      if (!result.ok) {
+        setCustomMsg(result.message || '保存失败')
+        return false
+      }
+      setCustomMsg(`已保存到本机模板库：${name}`)
+      const savedPath = result.path ?? ''
+      setPickedLabelName(name)
+      // 先把刚保存的模板放进下拉，保证立即可选；随后再用磁盘列表校准。
+      if (savedPath) {
+        setCustomTemplates((prev) => prev.some((item) => item.path.toLowerCase() === savedPath.toLowerCase())
+          ? prev
+          : [...prev, { name, path: savedPath }])
+        setPickedCustomPath(savedPath)
+      } else {
+        setPickedCustomPath('')
+      }
+      try {
+        const list = await window.maxlabel.listTemplates()
+        if (list.ok) {
+          const next = (list.items ?? [])
+            .filter((item) => item.customFormat === true || item.formatKind === 'custom' || item.objectCount === 0)
+            .map((item) => ({ name: item.name, path: item.path }))
+          setCustomTemplates(next)
+          if (savedPath) {
+            const matched = next.find((item) => item.path.toLowerCase() === savedPath.toLowerCase())
+            if (matched) setPickedCustomPath(matched.path)
+          }
+        }
+      } catch { /* 保存成功但列表刷新失败不影响结果 */ }
+      return true
+    } catch (error) {
+      setCustomMsg(error instanceof Error ? error.message : String(error))
+      return false
+    }
+  }
+
+  /** 选中已保存的自定义格式模板：恢复到当前参数。 */
+  const pickCustomTemplate = async (path: string) => {
+    setPickedCustomPath(path)
+    setCustomMsg('')
+    if (!path) return
+    const result = await window.maxlabel.openTemplatePath(path)
+    if (!result.ok || !result.content) {
+      setCustomMsg(result.message || '无法读取自定义模板')
+      return
+    }
+    try {
+      const doc = JSON.parse(result.content) as LabelDoc
+      const layout = doc.layout
+      if (layout?.mediaType !== undefined && layout.mediaType !== mediaType) {
+        setCustomMsg('该自定义模板属于其他介质，请先切换介质类型')
+        return
+      }
+      const paperValue: PaperGeometry = {
+        shape: layout?.shape ?? 'rect',
+        ...(layout?.innerShape ? { innerShape: layout.innerShape } : {}),
+        ...(layout?.innerDiameterMm !== undefined ? { innerDiameterMm: layout.innerDiameterMm } : {}),
+        ...(layout?.labelColor ? { labelColor: layout.labelColor } : {})
+      }
+      setPickedLabelName(doc.name ?? customTemplates.find((item) => item.path === path)?.name ?? '')
+      patchDraft({
+        widthMm: doc.widthMm,
+        heightMm: doc.heightMm,
+        cols: layout?.cols ?? 1,
+        rows: layout?.rows ?? 1,
+        colGapMm: layout?.colGapMm ?? 0,
+        rowGapMm: layout?.rowGapMm ?? 0,
+        ...(layout?.pageWidthMm !== undefined ? { pageWidthMm: layout.pageWidthMm } : {}),
+        ...(layout?.pageHeightMm !== undefined ? { pageHeightMm: layout.pageHeightMm } : {}),
+        pageLeftMm: layout?.pageLeftMm ?? 0,
+        pageTopMm: layout?.pageTopMm ?? 0,
+        offsetXMm: layout?.offsetXMm ?? 0,
+        offsetYMm: layout?.offsetYMm ?? 0,
+        shape: paperValue.shape ?? 'rect',
+        hole: holeSelectionOf(paperValue, doc.widthMm, doc.heightMm),
+        holeSizeMm: layout?.innerDiameterMm ?? 0,
+        labelColor: layout?.labelColor ?? '#ffffff',
+        ...(layout?.jointMode === 'double' ? { bannerJoint: 'double' as const } : {})
+      })
+    } catch (error) {
+      setCustomMsg(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  const confirmSaveCustom = async () => {
+    if (await saveCustomFormat()) setSaveDialogOpen(false)
+  }
+
   /** 预览里的中缝用灰色带表示「这里不打印」；宽度为 0 时不画。 */
   const previewJointRect = (x: number, y: number) => {
     if (!bannerDouble || draftSize.jointWidthMm <= 0) return null
@@ -680,6 +948,68 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
     setDefaultSizeApplied(false)
     setDraft(draftForSelection(next, targetMedia, defaultShape))
     setPickerOpen(false)
+    setPickedLabelName('')
+    setSpecMsg('')
+  }
+
+  /** 「去购买」：按品牌/类型/尺寸搜索商城商品并打开详情（无匹配时商城会回退到搜索页）。 */
+  const buySelected = async () => {
+    if (!mallContext) {
+      setSpecMsg('未配置商城地址')
+      return
+    }
+    setSpecMsg('')
+    const keyword = `${selected.brandName} ${selected.categoryName} ${fixedMm(draft.widthMm)}×${fixedMm(draft.heightMm)}mm`
+    const result = await window.maxlabel.mall.openProduct(mallContext, keyword)
+    if (!result.ok) setSpecMsg(result.error || '无法打开商城商品')
+  }
+
+  /** 选中「已购买标签」：按解析出的宽高改当前规格（平张保持所选纸张）。 */
+  const pickPurchasedLabel = (value: string) => {
+    const item = purchasedLabels.find((label) => `${label.widthMm}x${label.heightMm}` === value)
+    if (!item) return
+    setPickedLabelName(item.name)
+    setSpecMsg('')
+    patchDraft({
+      widthMm: item.widthMm,
+      heightMm: item.heightMm,
+      cols: 1,
+      rows: 1,
+      ...(mediaType === 1 ? {} : {
+        pageWidthMm: item.widthMm + 2 * draft.pageLeftMm,
+        pageHeightMm: item.heightMm
+      })
+    })
+  }
+
+  /** 选中「最近使用」：按上次确认时的完整尺寸/页面参数恢复。 */
+  const pickRecentFormat = (value: string) => {
+    const item = recentFormats[Number(value)]
+    if (!item) return
+    setPickedLabelName(item.name)
+    setSpecMsg('')
+    if (item.mediaType !== mediaType) {
+      setSpecMsg('该最近规格属于其他介质，请先切换介质类型')
+      return
+    }
+    patchDraft({
+      widthMm: item.widthMm,
+      heightMm: item.heightMm,
+      cols: item.cols,
+      rows: item.rows,
+      colGapMm: item.colGapMm,
+      rowGapMm: item.rowGapMm,
+      pageLeftMm: item.pageLeftMm,
+      pageTopMm: item.pageTopMm,
+      ...(item.pageWidthMm !== undefined ? { pageWidthMm: item.pageWidthMm } : {}),
+      ...(item.pageHeightMm !== undefined ? { pageHeightMm: item.pageHeightMm } : {}),
+      offsetXMm: item.offsetXMm,
+      offsetYMm: item.offsetYMm,
+      shape: item.shape,
+      hole: item.hole,
+      holeSizeMm: item.holeSizeMm,
+      labelColor: item.labelColor
+    })
   }
 
   /** USB 端口枚举比打开对话框慢时，确认前补一次，避免把「USB + 空端口」写进偏好。 */
@@ -711,7 +1041,7 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
         // 条幅本身就是一张成品画布，不再走拼版行/列。
         rows: mediaType === 2 ? 1 : draft.rows,
         cols: mediaType === 2 ? 1 : draft.cols,
-        // 编辑现有标签且没挑新规格时保留原格式类型（模板属性页据此决定是否只读）；
+        // 编辑现有标签且没挑新规格时保留原格式类型；
         // 新建或从清单挑了规格 → preset。
         formatKind: mode === 'edit' && !formatPicked ? (initial?.formatKind ?? 'custom') : defaultSizeApplied ? 'custom' : 'preset',
         formatCode: selected.code,
@@ -721,6 +1051,8 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
         pageHeightMm: draft.pageHeightMm,
         pageLeftMm: draft.pageLeftMm,
         pageTopMm: draft.pageTopMm,
+        offsetXMm: draft.offsetXMm,
+        offsetYMm: draft.offsetYMm,
         mediaType,
         ...(mediaType === 1 && draft.pagesPerBox ? { pagesPerBox: draft.pagesPerBox } : {})
       }
@@ -737,10 +1069,41 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
         pageHeightMm: draft.pageHeightMm,
         pageLeftMm: draft.pageLeftMm,
         pageTopMm: draft.pageTopMm,
+        offsetXMm: draft.offsetXMm,
+        offsetYMm: draft.offsetYMm,
         shape: draft.shape,
         labelColor: draft.labelColor,
         mediaType
       })
+      // 记录最近使用：常见品牌保留目录 code，其它来源按尺寸恢复。
+      const recentEntry: RecentLabelFormat = {
+        ...(specMode === 'brand' ? { code: selected.code } : {}),
+        name: pickedLabelName || selected.name,
+        mediaType,
+        widthMm: draft.widthMm,
+        heightMm: draft.heightMm,
+        cols: draft.cols,
+        rows: draft.rows,
+        colGapMm: draft.colGapMm,
+        rowGapMm: draft.rowGapMm,
+        pageWidthMm: draft.pageWidthMm,
+        pageHeightMm: draft.pageHeightMm,
+        pageLeftMm: draft.pageLeftMm,
+        pageTopMm: draft.pageTopMm,
+        offsetXMm: draft.offsetXMm,
+        offsetYMm: draft.offsetYMm,
+        shape: draft.shape,
+        hole: draft.hole,
+        holeSizeMm: draft.holeSizeMm,
+        labelColor: draft.labelColor,
+        savedAt: Date.now()
+      }
+      const nextRecent = [
+        recentEntry,
+        ...recentFormats.filter((item) => !(item.name === recentEntry.name && item.mediaType === recentEntry.mediaType && item.code === recentEntry.code))
+      ].slice(0, 8)
+      setRecentFormats(nextRecent)
+      try { localStorage.setItem(RECENT_FORMATS_STORAGE_KEY, JSON.stringify(nextRecent)) } catch { /* 偏好存不了不影响使用 */ }
       // 选中的是内置驱动打印机时，把它的指令集/分辨率/型号写进偏好，模板随它保存（真机语义）。
       // USB 端口可能还在枚举中（打开对话框时才发起），必须等结果再写，否则会存成「USB + 空端口」，
       // 新建后直接打印就会报「请选择 USB 打印机端口」。
@@ -764,15 +1127,15 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
     }
   }
 
-  const field = { padding: '6px 8px', border: '1px solid #BDBDBD', borderRadius: 2, fontSize: 13, background: '#fff', color: '#1A1B1C', width: '100%', boxSizing: 'border-box' as const }
-  const button = { padding: '7px 20px', border: '1px solid #BDBDBD', borderRadius: 2, background: '#fff', color: '#1A1B1C', cursor: 'pointer', fontSize: 13, fontFamily: 'inherit' }
+  const field = { padding: '5px 7px', border: '1px solid #BDBDBD', borderRadius: 2, fontSize: 12, background: '#fff', color: '#1A1B1C', width: '100%', boxSizing: 'border-box' as const }
+  const button = { padding: '6px 14px', border: '1px solid #BDBDBD', borderRadius: 2, background: '#fff', color: '#1A1B1C', cursor: 'pointer', fontSize: 12, fontFamily: 'inherit' }
   /** 主按钮（选择）：实心主色 + 加长，视觉上最突出 */
   const primaryButton = { ...button, minWidth: 200, padding: '8px 32px', borderColor: '#2E6E93', background: '#2E6E93', color: '#fff', fontWeight: 600 }
   /** 次强调按钮（查询常见品牌规格） */
   const highlightedButton = { ...button, borderColor: '#2E6E93', background: '#EAF2F7', color: '#2E6E93', fontWeight: 600 }
   /** 参数分组样式：与「标签格式设置」的 标签 / 间距 / 行列 三栏一致 */
-  const paramGroup = { margin: 0, padding: '12px 12px 10px', border: '1px solid #D5D5D5' } as const
-  const paramLegend = { padding: '0 5px', fontSize: 13 } as const
+  const paramGroup = { margin: 0, padding: '8px 10px 7px', border: '1px solid #D5D5D5' } as const
+  const paramLegend = { padding: '0 5px', fontSize: 12 } as const
   /** 一行参数：标签（含快捷键字母）+ 输入框 + 单位「毫米」 */
   const paramRow = (
     testId: string,
@@ -781,8 +1144,8 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
     onChange: (raw: string) => void,
     opts: { min?: number; max?: number; step?: number; unit?: boolean } = {}
   ) => (
-    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
-      <span style={{ minWidth: 62 }}>{label}</span>
+    <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, whiteSpace: 'nowrap', opacity: paramsEditable ? 1 : 0.6 }}>
+      <span style={{ minWidth: 52 }}>{label}</span>
       <input
         data-testid={testId}
         type="number"
@@ -790,30 +1153,60 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
         max={opts.max}
         step={opts.step ?? 1}
         value={value}
+        disabled={!paramsEditable}
         onChange={(event) => onChange(event.target.value)}
-        style={{ ...field, width: 96 }}
+        style={{ ...field, width: 78, background: paramsEditable ? '#fff' : '#F2F1EC' }}
       />
       {opts.unit && <span>{L('毫米')}</span>}
     </label>
   )
 
+  const purchasedMatch = purchasedLabels.find((label) => label.name === pickedLabelName)
+  const purchasedValue = purchasedMatch ? `${purchasedMatch.widthMm}x${purchasedMatch.heightMm}` : ''
+  const recentIndex = recentFormats.findIndex((item) => item.name === pickedLabelName)
+  const recentValue = recentIndex >= 0 ? String(recentIndex) : ''
+
   return (
     <div data-testid="new-label-dialog-overlay" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 300 }}>
-      <div data-testid="new-label-dialog" role="dialog" aria-modal="true" aria-label={mode === 'edit' ? L('标签格式设置') : L('选择标签格式')} style={{ background: '#F5F5F5', width: 760, maxWidth: '96vw', maxHeight: '96vh', overflow: 'auto', boxShadow: '0 12px 48px rgba(0,0,0,0.35)', color: '#111' }}>
-        <div style={{ height: 38, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 14px', borderBottom: '1px solid #D7D7D7', background: '#F4F4F4', fontSize: 16 }}>
+      <div ref={drag.panelRef} data-testid="new-label-dialog" role="dialog" aria-modal="true" aria-label={mode === 'edit' ? L('标签格式设置') : L('选择标签格式')} style={{ background: '#F5F5F5', width: 740, maxWidth: '96vw', maxHeight: '88vh', overflow: 'auto', boxShadow: '0 12px 48px rgba(0,0,0,0.35)', color: '#111', ...drag.panelStyle }}>
+        <div
+          data-testid="new-label-dialog-titlebar"
+          {...drag.titleBarProps}
+          style={{ height: 34, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 14px', borderBottom: '1px solid #D7D7D7', background: '#F4F4F4', fontSize: 15, ...drag.titleBarStyle }}
+        >
           <span>{mode === 'edit' ? L('标签格式设置') : L('选择标签格式')}</span>
-          <button type="button" aria-label="关闭" onClick={onClose} style={{ border: 0, background: 'transparent', fontSize: 24, lineHeight: 1, cursor: 'pointer', color: '#333' }}>×</button>
+          <button type="button" aria-label="关闭" onClick={onClose} style={{ border: 0, background: 'transparent', fontSize: 22, lineHeight: 1, cursor: 'pointer', color: '#333' }}>×</button>
         </div>
 
-        <div style={{ padding: '10px 18px 6px' }}>
+        <div style={{ padding: '8px 14px 4px' }}>
           {/* 预览底白：真机 verifier-r43-choose-label.png 的预览区是白底（复刻版原是 #EFEFEF 灰）。 */}
-          <div data-testid="new-label-preview-area" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 20 }}>
+          <div data-testid="new-label-preview-area" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 14 }}>
           <div data-testid="new-label-preview" style={{ position: 'relative', flex: '0 0 auto', width: previewBoxW, height: previewBoxH, background: '#fff' }}>
             <svg width="100%" height="100%" viewBox={`0 0 ${viewW} ${viewH}`} preserveAspectRatio="xMidYMid meet" aria-label={L('标签预览')}>
               {isRoll ? (
-                /* 卷筒式：只画用户选择的 rows × cols，不再额外显示相邻行/上下露边。 */
+                /* 卷筒式：纸面上下各露一截相邻标签，示意连续走纸（真机 probe-11）。 */
                 <g data-testid="new-label-roll-strip">
                   <rect data-testid="new-label-preview-paper" data-paper-width-mm={pageW} data-paper-height-mm={pageH} x={margin} y={margin} width={pageW} height={pageH} fill={draft.labelColor} stroke="#111" strokeWidth={0.45} />
+                  {rollSliceH > 0 && labelCells.slice(0, cols).map((cell, col) => (
+                    <g key={`slice-${col}`}>
+                      <path
+                        data-testid="new-label-roll-slice"
+                        d={paperPath(previewW, rollSliceH, previewPaper)}
+                        transform={`translate(${margin + cell.x} ${margin + cell.y - rowGap - rollSliceH})`}
+                        fill={draft.labelColor}
+                        stroke="#111"
+                        strokeWidth={0.45}
+                      />
+                      <path
+                        data-testid="new-label-roll-slice"
+                        d={paperPath(previewW, rollSliceH, previewPaper)}
+                        transform={`translate(${margin + cell.x} ${margin + originY + totalGridH + rowGap})`}
+                        fill={draft.labelColor}
+                        stroke="#111"
+                        strokeWidth={0.45}
+                      />
+                    </g>
+                  ))}
                   {labelCells.map((cell, index) => (
                     <g key={`label-${index}`}>
                       <path
@@ -865,7 +1258,7 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
             </svg>
           </div>
           {/* 纸宽 / 标签尺寸放在示意图右侧，而不是图下方居中 */}
-          <div style={{ flex: '0 0 auto', minWidth: 156, fontSize: 13.5, lineHeight: 2, whiteSpace: 'nowrap' }}>
+          <div style={{ flex: '0 0 auto', minWidth: 140, fontSize: 12.5, lineHeight: 1.7, whiteSpace: 'nowrap' }}>
             <div data-testid="new-label-sheet-info">{sheetInfoText}</div>
             <div data-testid="new-label-label-info">
               {L('标签：')}{'  '}{fixedMm(previewW)}{' '}{L('毫米')}{' X '}{fixedMm(previewH)}{' '}{L('毫米')}
@@ -874,22 +1267,22 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
           </div>
         </div>
 
-        <div data-testid="new-label-choose-group" style={{ margin: '4px 18px 12px' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '7px 12px' }}>
-            <label style={{ fontSize: 13 }}><LText text="打印机(P):"/>
+        <div data-testid="new-label-choose-group" style={{ margin: '2px 14px 8px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '6px 10px' }}>
+            <label style={{ fontSize: 12 }}><LText text="打印机(P):"/>
               <div style={{ display: 'flex', gap: 6, marginTop: 3 }}>
                 <select
                   data-testid="new-label-printer"
                   value={printer}
                   onChange={(event) => {
-                    setPrinter(event.target.value)
-                    // 新建标签：换打印机后介质回到默认的卷筒标签（编辑现有标签保留文档介质）。
-                    // 已经是卷筒时不动，避免冲掉"上次格式"里记住的页面设置。
-                    if (mode !== 'edit' && mediaType !== 0) {
-                      setDraftLocked(false)
-                      setDefaultSizeApplied(false)
-                      setMediaType(0)
-                    }
+                    const nextPrinter = event.target.value
+                    // 换打印机 = 介质重新跟随打印机类别（由上面的 effect 统一切换，
+                    // 之后用户再手动改介质才由 mediaTouchedRef 保护）。
+                    mediaTouchedRef.current = false
+                    setPrinter(nextPrinter)
+                    // 编辑现有标签：打开时保留文档介质；但用户主动换打印机时同样按新打印机类别切换，
+                    // 避免平张打印机切到卷筒打印机后还停在平张格式。
+                    if (mode === 'edit') setMediaType(mediaTypeOfSelection(printerConfig, nextPrinter))
                   }}
                   disabled={printersLoading && mergedPrinterOptions.length === 0}
                   style={{ ...field, flex: 1 }}
@@ -915,7 +1308,7 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
               </div>
               {printerSettingsMsg && <div style={{ fontSize: 12, color: '#B91C1C', marginTop: 4 }}>{printerSettingsMsg}</div>}
             </label>
-            <label style={{ fontSize: 13 }}><LText text="介质类型"/>
+            <label style={{ fontSize: 12 }}><LText text="介质类型"/>
               <div style={{ display: 'flex', gap: 18, marginTop: 5, alignItems: 'center' }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 5, opacity: mediaSupport.roll ? 1 : 0.45 }}>
                   <input
@@ -924,7 +1317,7 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
                     disabled={!mediaSupport.roll}
                     title={mediaSupport.roll ? undefined : L('当前打印机不支持卷筒标签')}
                     checked={mediaType === 0}
-                    onChange={() => { if (mediaSupport.roll) { setDraftLocked(false); setDefaultSizeApplied(false); setMediaType(0) } }}
+                    onChange={() => { if (mediaSupport.roll) { mediaTouchedRef.current = true; setMediaType(0) } }}
                   />
                   <LText text="卷筒标签"/>
                 </label>
@@ -935,7 +1328,7 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
                     disabled={!mediaSupport.sheet}
                     title={mediaSupport.sheet ? undefined : L('当前打印机不支持平张标签')}
                     checked={mediaType === 1}
-                    onChange={() => { if (mediaSupport.sheet) { setDraftLocked(false); setDefaultSizeApplied(false); setMediaType(1) } }}
+                    onChange={() => { if (mediaSupport.sheet) { mediaTouchedRef.current = true; setMediaType(1) } }}
                   />
                   <LText text="平张标签"/>
                 </label>
@@ -946,18 +1339,135 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
                     disabled={!mediaSupport.roll}
                     title={mediaSupport.roll ? undefined : L('当前打印机不支持卷筒标签')}
                     checked={mediaType === 2}
-                    onChange={() => { if (mediaSupport.roll) { setDraftLocked(false); setDefaultSizeApplied(false); setMediaType(2) } }}
+                    onChange={() => { if (mediaSupport.roll) { mediaTouchedRef.current = true; setMediaType(2) } }}
                   />
                   <LText text="条幅/飘带"/>
                 </label>
-                <button type="button" data-testid="new-label-format-picker" onClick={() => setPickerOpen(true)} style={{ ...highlightedButton, marginLeft: 'auto', whiteSpace: 'nowrap' }}>
-                  <LText text="查询常见品牌规格..."/>
-                </button>
               </div>
             </label>
+            {/* 选择规格：四种来源；来源内容与下拉同一行 */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 10, marginTop: 4 }}>
+              <label style={{ fontSize: 12, flex: '0 0 auto' }}><LText text="选择规格"/>
+                <select
+                  data-testid="new-label-spec-mode"
+                  value={specMode}
+                  onChange={(event) => {
+                    const next = event.target.value as SpecMode
+                    setSpecMode(next)
+                    setSpecMsg('')
+                    setPickedLabelName('')
+                    setPickedCustomPath('')
+                    // 主动选「常见品牌标签」时直接弹出规格选择框；默认打开则保持安静。
+                    if (next === 'brand') setPickerOpen(true)
+                  }}
+                  style={{ ...field, marginTop: 3, width: 200 }}
+                >
+                  <option value="brand">{L('常见品牌标签')}</option>
+                  <option value="purchased">{L('已购买标签')}</option>
+                  <option value="custom">{L('用户自定义标签')}</option>
+                  <option value="recent">{L('最近使用')}</option>
+                </select>
+              </label>
+              <div style={{ flex: '1 1 360px', minWidth: 0, display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+                {specMode === 'brand' && (
+                  <>
+                    <button type="button" data-testid="new-label-format-picker" onClick={() => setPickerOpen(true)} style={highlightedButton}><LText text="选择品牌规格..."/></button>
+                    <span
+                      data-testid="new-label-spec-name"
+                      title={pickedLabelName || `${selected.brandName} · ${selected.name}`}
+                      style={{ flex: '0 1 auto', minWidth: 0, maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#2E6E93' }}
+                    >
+                      {pickedLabelName || `${selected.brandName} · ${selected.name}`}
+                    </span>
+                    <button type="button" data-testid="new-label-buy" onClick={() => void buySelected()} style={button}><LText text="去购买"/></button>
+                    {specMsg && <span style={{ color: '#B91C1C' }}>{specMsg}</span>}
+                  </>
+                )}
+                {specMode === 'purchased' && (
+                  <div data-testid="new-label-purchased" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: 12 }}>
+                    {!mallContext
+                      ? <span style={{ color: '#6B7280' }}>{L('未配置商城地址')}</span>
+                      : purchasedLoading
+                        ? <span style={{ color: '#6B7280' }}>{L('正在读取商城订单…')}</span>
+                        : purchasedError
+                          ? <span style={{ color: '#B91C1C' }}>{purchasedError}</span>
+                          : purchasedLabels.length === 0
+                            ? <span style={{ color: '#6B7280' }}>{L('暂无已购买标签')}</span>
+                            : (
+                              <select
+                                data-testid="new-label-purchased-select"
+                                value={purchasedValue}
+                                onChange={(event) => pickPurchasedLabel(event.target.value)}
+                                style={{ ...field, maxWidth: 320 }}
+                              >
+                                <option value="">{L('选择已购买的标签纸…')}</option>
+                                {purchasedLabels.map((label) => (
+                                  <option key={`${label.widthMm}x${label.heightMm}`} value={`${label.widthMm}x${label.heightMm}`}>{label.name}</option>
+                                ))}
+                              </select>
+                            )}
+                    {pickedLabelName && <span style={{ color: '#2E6E93' }}>{pickedLabelName}</span>}
+                  </div>
+                )}
+                {specMode === 'recent' && (
+                  <div data-testid="new-label-recent" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: 12 }}>
+                    {recentFormats.length === 0
+                      ? <span style={{ color: '#6B7280' }}>{L('暂无最近使用记录')}</span>
+                      : (
+                        <select
+                          data-testid="new-label-recent-select"
+                          value={recentValue}
+                          onChange={(event) => pickRecentFormat(event.target.value)}
+                          style={{ ...field, maxWidth: 320 }}
+                        >
+                          <option value="">{L('选择最近使用…')}</option>
+                          {recentFormats.map((item, index) => (
+                            <option key={`${item.name}-${index}`} value={String(index)}>{item.name}</option>
+                          ))}
+                        </select>
+                      )}
+                    {pickedLabelName && <span style={{ color: '#2E6E93' }}>{pickedLabelName}</span>}
+                    {specMsg && <span style={{ color: '#B91C1C' }}>{specMsg}</span>}
+                  </div>
+                )}
+                {specMode === 'custom' && (
+                  <div data-testid="new-label-custom" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, flexWrap: 'nowrap' }}>
+                    <select
+                      data-testid="new-label-custom-select"
+                      value={pickedCustomPath}
+                      disabled={customTemplatesLoading || customTemplates.length === 0}
+                      onChange={(event) => void pickCustomTemplate(event.target.value)}
+                      style={{ ...field, width: 200, background: customTemplates.length === 0 ? '#F2F1EC' : '#fff' }}
+                    >
+                      <option value="">
+                        {customTemplatesLoading
+                          ? L('正在读取自定义模板…')
+                          : customTemplates.length > 0 ? L('选择已有自定义标签…') : L('暂无自定义标签')}
+                      </option>
+                      {customTemplates.map((item) => (
+                        <option key={item.path} value={item.path}>{item.name}</option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      data-testid="new-label-save-custom"
+                      onClick={() => { setCustomName(pickedLabelName || ''); setSaveDialogOpen(true) }}
+                      style={{ ...button, whiteSpace: 'nowrap' }}
+                    >
+                      <LText text="保存自定义标签设置"/>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+            {!paramsEditable && (
+              <div style={{ fontSize: 11, color: '#6B7280', marginTop: 2 }}>
+                {L('标签/行列/间距/形状由所选规格决定；选「用户自定义标签」后可手动编辑。')}
+              </div>
+            )}
             {/* 参数：按「标签 / 行列 / 间距」三栏分组（与标签格式设置一致），选中类型时带出默认值，可直接改；
                 卷筒/条幅会按宽高×行列自动算纸面 */}
-            <div data-testid="new-label-params" style={{ display: 'grid', gridTemplateColumns: '1fr 0.9fr 1fr', gap: 16, marginTop: 8 }}>
+            <div data-testid="new-label-params" style={{ display: 'grid', gridTemplateColumns: mediaType === 2 ? '1.1fr 0.9fr 1.1fr' : '1.1fr 0.9fr 1.1fr 0.9fr', gap: 12, marginTop: 6, opacity: paramsEditable ? 1 : 0.65 }}>
               <fieldset style={paramGroup}>
                 <legend style={paramLegend}><LText text="标签"/></legend>
                 <div style={{ display: 'grid', gap: 10 }}>
@@ -971,13 +1481,14 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
                 <div style={{ display: 'grid', gap: 10 }}>
                   {mediaType === 2 ? (
                     // 条幅不再选排列方向：按单条宽高自动判断；条数改为单联/双联。
-                    <label style={{ display: 'block', fontSize: 13 }}>
+                    <label style={{ display: 'block', fontSize: 12 }}>
                       <LText text="条数"/>
                       <select
                         data-testid="new-label-banner-joint"
                         value={draft.bannerJoint}
+                        disabled={!paramsEditable}
                         onChange={(event) => patchDraft({ bannerJoint: event.target.value as 'single' | 'double' })}
-                        style={{ ...field, marginTop: 3 }}
+                        style={{ ...field, marginTop: 3, background: paramsEditable ? '#fff' : '#F2F1EC' }}
                       >
                         <option value="single">{L('单联')}</option>
                         <option value="double">{L('双联')}</option>
@@ -998,59 +1509,58 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
                   {paramRow('new-label-param-row-gap', L('行距(L):'), draft.rowGapMm, (raw) => patchDraft({ rowGapMm: Math.max(0, Number(raw) || 0) }), { min: 0, step: 0.1, unit: true })}
                 </div>
               </fieldset>
-            </div>
-
-            {/* 形状 / 孔洞：与「标签格式设置」同一套选项与语义；条幅没有纸张孔洞概念，隐藏 */}
-            {mediaType !== 2 && (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 16, marginTop: 12 }}>
+              {mediaType !== 2 && (
                 <fieldset style={paramGroup}>
                   <legend style={paramLegend}><LText text="形状"/></legend>
-                  <select data-testid="new-label-shape" aria-label={L('形状')} value={draft.shape} onChange={(event) => patchDraft({ shape: event.target.value as PaperShape })} style={{ ...field, width: '100%' }}>
+                  <select data-testid="new-label-shape" aria-label={L('形状')} value={draft.shape} disabled={!paramsEditable} onChange={(event) => patchDraft({ shape: event.target.value as PaperShape })} style={{ ...field, width: '100%', background: paramsEditable ? '#fff' : '#F2F1EC' }}>
                     {PAPER_SHAPE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{L(option.label)}</option>)}
                   </select>
                 </fieldset>
-                <fieldset style={paramGroup}>
-                  <legend style={paramLegend}><LText text="孔洞"/></legend>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-                    <select data-testid="new-label-hole" aria-label={L('孔洞')} value={draft.hole} onChange={(event) => patchDraft({ hole: event.target.value as PaperHoleSelection })} style={{ ...field, width: 150 }}>
-                      {PAPER_HOLE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{L(option.label)}</option>)}
-                    </select>
-                    <input
-                      data-testid="new-label-hole-size"
-                      type="number"
-                      min={0}
-                      step={0.1}
-                      max={maxHoleSizeMm(draft.widthMm, draft.heightMm)}
-                      disabled={draft.hole === 'none'}
-                      value={draft.holeSizeMm}
-                      onChange={(event) => patchDraft({ holeSizeMm: Math.max(0, Number(event.target.value) || 0) })}
-                      style={{ ...field, width: 86 }}
-                    />
-                    <span style={{ color: draft.hole === 'none' ? '#999' : '#111' }}>{L('毫米')}</span>
-                  </div>
-                </fieldset>
-              </div>
-            )}
+              )}
+            </div>
 
-            {/* 页面属性：平张可选纸张并显示整张纸；卷筒纸张自动计算；条幅隐藏整组 */}
+            {/* 高级设置：孔洞 + 页面设置（默认收起）；条幅没有纸张孔洞/页面设置，隐藏 */}
             {mediaType !== 2 && (
-            <div data-testid="new-label-page-group" style={{ marginTop: 12, border: '1px solid #D5D5D5', borderRadius: 2, overflow: 'hidden', background: '#F5F5F5' }}>
+            <div data-testid="new-label-advanced-group" style={{ marginTop: 8, border: '1px solid #D5D5D5', borderRadius: 2, overflow: 'hidden', background: '#F5F5F5' }}>
               <button
                 type="button"
-                data-testid="new-label-page-toggle"
-                aria-expanded={pageExpanded}
-                onClick={() => setPageExpanded((open) => !open)}
+                data-testid="new-label-advanced-toggle"
+                aria-expanded={advancedExpanded}
+                onClick={() => setAdvancedExpanded((open) => !open)}
                 style={{
-                  display: 'flex', alignItems: 'center', gap: 7, width: '100%', boxSizing: 'border-box',
-                  padding: '8px 12px', border: 0, background: pageExpanded ? '#ECECEC' : '#F0F0F0',
-                  cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, color: '#111', textAlign: 'left'
+                  display: 'flex', alignItems: 'center', gap: 6, width: '100%', boxSizing: 'border-box',
+                  padding: '6px 10px', border: 0, background: advancedExpanded ? '#ECECEC' : '#F0F0F0',
+                  cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, color: '#111', textAlign: 'left'
                 }}
               >
-                <span aria-hidden="true" style={{ display: 'inline-block', width: 10, fontSize: 9, color: '#555', transition: 'transform 120ms', transform: pageExpanded ? 'rotate(90deg)' : 'none' }}>▶</span>
-                <LText text="页面设置"/>
+                <span aria-hidden="true" style={{ display: 'inline-block', width: 10, fontSize: 9, color: '#555', transition: 'transform 120ms', transform: advancedExpanded ? 'rotate(90deg)' : 'none' }}>▶</span>
+                <LText text="高级设置"/>
               </button>
-              {pageExpanded && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, fontSize: 13, padding: '12px 12px 10px', borderTop: '1px solid #D5D5D5' }}>
+              {advancedExpanded && (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, padding: '8px 10px 8px', borderTop: '1px solid #D5D5D5', alignItems: 'start' }}>
+                  <fieldset style={{ ...paramGroup, gridColumn: '1 / 2', gridRow: '1' }}>
+                    <legend style={paramLegend}><LText text="孔洞"/></legend>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12 }}>
+                      <select data-testid="new-label-hole" aria-label={L('孔洞')} value={draft.hole} onChange={(event) => patchDraft({ hole: event.target.value as PaperHoleSelection })} style={{ ...field, width: 150 }}>
+                        {PAPER_HOLE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{L(option.label)}</option>)}
+                      </select>
+                      <input
+                        data-testid="new-label-hole-size"
+                        type="number"
+                        min={0}
+                        step={0.1}
+                        max={maxHoleSizeMm(draft.widthMm, draft.heightMm)}
+                        disabled={draft.hole === 'none'}
+                        value={draft.holeSizeMm}
+                        onChange={(event) => patchDraft({ holeSizeMm: Math.max(0, Number(event.target.value) || 0) })}
+                        style={{ ...field, width: 86 }}
+                      />
+                      <span style={{ color: draft.hole === 'none' ? '#999' : '#111' }}>{L('毫米')}</span>
+                    </div>
+                  </fieldset>
+                  <fieldset style={{ ...paramGroup, gridColumn: '1 / -1', gridRow: '2' }}>
+                    <legend style={paramLegend}><LText text="页面设置"/></legend>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, fontSize: 12 }}>
                   {mediaType === 1 ? (
                     <>
                       <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
@@ -1103,16 +1613,33 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
                       style={{ width: 42, height: 26, padding: 0, border: '1px solid #BDBDBD', background: '#fff' }}
                     />
                   </label>
+                    </div>
+                  </fieldset>
+                  <fieldset style={{ ...paramGroup, gridColumn: '2 / 3', gridRow: '1' }}>
+                    <legend style={paramLegend}><LText text="打印位置微调"/></legend>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, fontSize: 12 }}>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <span>{L('左侧')}</span>
+                        <input data-testid="new-label-offset-x" type="number" step={0.1} value={draft.offsetXMm} onChange={(event) => patchDraft({ offsetXMm: Number(event.target.value) || 0 })} style={{ ...field, width: 86 }} />
+                        <span>{L('毫米')}</span>
+                      </label>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <span>{L('顶部')}</span>
+                        <input data-testid="new-label-offset-y" type="number" step={0.1} value={draft.offsetYMm} onChange={(event) => patchDraft({ offsetYMm: Number(event.target.value) || 0 })} style={{ ...field, width: 86 }} />
+                        <span>{L('毫米')}</span>
+                      </label>
+                    </div>
+                  </fieldset>
                 </div>
               )}
             </div>
             )}
           </div>
-          <div data-testid="new-label-current-format" style={{ marginTop: 8, fontSize: 12.5, color: '#666' }}>
-            {mode === 'edit' && !formatPicked
-              ? `当前标签：${draft.widthMm}×${draft.heightMm}mm ${mediaType === 2 ? (draft.bannerJoint === 'double' ? '双联' : '单联') : `${draft.cols}列×${draft.rows}行`}`
-              : `当前规格：${selected.brandName} · ${selected.categoryName} · ${draft.widthMm}×${draft.heightMm}mm ${mediaType === 2 ? (draft.bannerJoint === 'double' ? `双联（中缝 ${draftSize.jointWidthMm}mm）` : '单联') : `${draft.cols}列×${draft.rows}行`}`}
-          </div>
+          {customMsg && (
+            <div data-testid="new-label-custom-msg" style={{ marginTop: 6, textAlign: 'center', fontSize: 12, color: customMsg.startsWith('已保存') ? '#2F7D4F' : '#B91C1C' }}>
+              {customMsg}
+            </div>
+          )}
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'center', gap: 18, padding: '2px 18px 18px' }}>
@@ -1125,6 +1652,35 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
           onPick={chooseFormat}
           onClose={() => setPickerOpen(false)}
         />
+      )}
+      {saveDialogOpen && (
+        <div
+          data-testid="new-label-save-dialog"
+          style={{ position: 'fixed', inset: 0, zIndex: 330, background: 'rgba(0,0,0,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          onClick={() => setSaveDialogOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={L('保存自定义标签设置')}
+            style={{ width: 380, maxWidth: '92vw', background: '#fff', borderRadius: 8, padding: 18, boxShadow: '0 12px 40px rgba(0,0,0,0.3)', color: '#1A1B1C' }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 10 }}><LText text="保存自定义标签设置"/></div>
+            <input
+              data-testid="new-label-custom-name"
+              autoFocus
+              value={customName}
+              onChange={(event) => setCustomName(event.target.value)}
+              placeholder={L('自定义标签名称')}
+              style={{ ...field, width: '100%' }}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+              <button type="button" onClick={() => setSaveDialogOpen(false)} style={button}><LText text="取消"/></button>
+              <button type="button" data-testid="new-label-save-confirm" onClick={() => void confirmSaveCustom()} style={{ ...button, borderColor: '#2E6E93', background: '#2E6E93', color: '#fff' }}><LText text="保存"/></button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )

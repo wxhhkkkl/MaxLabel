@@ -1,8 +1,9 @@
-import { useEffect, useRef } from 'react'
+import { useEffect } from 'react'
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import { displayMfcCaption } from '../../../shared/mfcCaption'
 import { useI18n } from '../features/i18n/useI18n'
 import { localizePropertyLabel } from '../../../shared/i18n/property.en-US'
+import { useDialogDrag } from '../features/shell/useDialogDrag'
 
 interface Props {
   title: string
@@ -20,9 +21,9 @@ interface Props {
 
 export default function Modal({ title, onClose, children, footer, width = 580, stableContentHeight, closeOnBackdrop = true, trapFocus = false, testId }: Props) {
   const { t } = useI18n()
-  const panelRef = useRef<HTMLDivElement>(null)
+  const drag = useDialogDrag()
   useEffect(() => {
-    const panel = panelRef.current
+    const panel = drag.panelRef.current
     if (!trapFocus || !panel) return
     const previous = document.activeElement
     panel.focus()
@@ -58,7 +59,7 @@ export default function Modal({ title, onClose, children, footer, width = 580, s
       onClick={closeOnBackdrop ? onClose : undefined}
     >
       <div
-        ref={panelRef}
+        ref={drag.panelRef}
         role={trapFocus ? 'dialog' : undefined}
         aria-modal={trapFocus || undefined}
         aria-label={trapFocus ? title : undefined}
@@ -77,11 +78,16 @@ export default function Modal({ title, onClose, children, footer, width = 580, s
           overflow: 'hidden',
           boxShadow: '0 8px 40px rgba(0,0,0,0.3)',
           display: 'flex',
-          flexDirection: 'column'
+          flexDirection: 'column',
+          ...drag.panelStyle
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div style={{ display: 'flex', flex: '0 0 auto', alignItems: 'center', justifyContent: 'space-between', padding: '14px 18px', borderBottom: '1px solid #E4E3DD' }}>
+        <div
+          data-testid="modal-titlebar"
+          {...drag.titleBarProps}
+          style={{ display: 'flex', flex: '0 0 auto', alignItems: 'center', justifyContent: 'space-between', padding: '14px 18px', borderBottom: '1px solid #E4E3DD', ...drag.titleBarStyle }}
+        >
           <div data-testid="modal-title" style={{ fontSize: 15, fontWeight: 600 }}>{title}</div>
           <button
             type="button"

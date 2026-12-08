@@ -692,7 +692,10 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
           ? selectedGroup.getObjects().find((object: fabric.Object) => object.containsPoint(scenePoint)) ?? null
           : null
         const clickTarget = directTarget ?? memberTarget
-        collapseClickTarget = noModifier && clickTarget && active.length > 1 ? clickTarget : null
+        // 只有左键「点一下」才把多选收敛为单选；右键（button=2）要保留多选供
+        // 右键菜单执行组合/对齐等命令。
+        const leftButton = (e.e?.button ?? 0) === 0
+        collapseClickTarget = leftButton && noModifier && clickTarget && active.length > 1 ? clickTarget : null
         collapseClickStart = collapseClickTarget
           ? { x: Number(e.e?.clientX ?? 0), y: Number(e.e?.clientY ?? 0) }
           : null
@@ -961,9 +964,10 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
       const model = findModelObjectById(docRef.current.objects, id)
       if (!model) return fabricObjectAtScenePoint(obj, pt)
       if (pointInModelFrame(model, pt)) return true
-      // 条码的可见码区可能因显式 X 尺寸或人读文字超出对象框；双击可见图形仍应
-      // 打开条码属性，不能落进「空白双击 → 标签格式设置」。
-      return model.type === 'barcode' && fabricObjectAtScenePoint(obj, pt)
+      // 条码的可见码区可能因显式 X 尺寸或人读文字超出对象框；文字也可能
+      // 从内容宽度渲染而超出可调整的对象框。双击这些可见部分仍应打开对象属性，
+      // 不能落进「空白双击 → 标签格式设置」。
+      return (model.type === 'barcode' || model.type === 'text') && fabricObjectAtScenePoint(obj, pt)
     }
 
     const modelObjectAt = (pt: { x: number; y: number }, includeChild: boolean): string | null => {
@@ -1110,8 +1114,10 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
       if (target) {
         const id = (target as any).dataId
         const active = fc.getActiveObject()
-        const isInSelection = active && active.type === 'activeSelection'
-          ? (active as fabric.ActiveSelection).getObjects().some((o: any) => o.dataId === id)
+        // Fabric 7 的 ActiveSelection 实例 type 是 "ActiveSelection"（首字母大写），
+        // 不能用小写字符串判断；否则右键多选中的任一对象会把多选缩成单选。
+        const isInSelection = active instanceof fabric.ActiveSelection
+          ? active.getObjects().some((o: any) => o.dataId === id)
           : (active as any)?.dataId === id
         if (!isInSelection) {
           fc.discardActiveObject()

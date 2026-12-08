@@ -205,16 +205,26 @@ export async function renderLabel(doc: LabelDoc, opts: RenderOptions): Promise<H
     }
     if (opts.outline) {
       // 预览专用：按纸型描一圈标签轮廓，否则白底页面上看不出标签边界。
+      // 卷筒「左空」会把标签格移出压回后的页面宽度；轮廓按可见页面边界裁一下，
+      // 否则右侧那条线会落在画布外，看起来像少了一条边。
       g.save()
       g.strokeStyle = '#000000'
       g.lineJoin = 'miter'
       for (const cell of cells) {
+        // 页面已经压回单枚标签（单元宽高等于页面）时轮廓贴着页面四边画，
+        // 不跟着左空偏移；否则按可见页面裁切，避免右边线落到画布外。
+        const spansPageWidth = cell.widthMm >= scene.widthMm - 0.01
+        const spansPageHeight = cell.heightMm >= scene.heightMm - 0.01
+        const x = spansPageWidth ? 0 : Math.max(0, cell.x)
+        const y = spansPageHeight ? 0 : Math.max(0, cell.y)
+        const widthMm = spansPageWidth ? scene.widthMm : Math.max(0.1, Math.min(cell.widthMm, scene.widthMm - x))
+        const heightMm = spansPageHeight ? scene.heightMm : Math.max(0.1, Math.min(cell.heightMm, scene.heightMm - y))
         g.save()
-        g.translate(cell.x * dpm, cell.y * dpm)
+        g.translate(x * dpm, y * dpm)
         g.scale(dpm, dpm)
         // 4px：描边压在画布边缘时外半圈被裁掉，内侧仍留 2px，缩放预览时也看得清。
         g.lineWidth = 4 / dpm
-        g.stroke(new Path2D(paperPath(cell.widthMm, cell.heightMm, { ...(scene.paperGeometry ?? doc.layout), shape })))
+        g.stroke(new Path2D(paperPath(widthMm, heightMm, { ...(scene.paperGeometry ?? doc.layout), shape })))
         g.restore()
       }
       g.restore()

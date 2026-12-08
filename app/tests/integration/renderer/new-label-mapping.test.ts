@@ -55,6 +55,12 @@ describe('new label selection → document mapping', () => {
     expect(next.layout).toMatchObject({ pageLeftMm: 4, pageTopMm: 5.5 })
   })
 
+  it('maps the dialog’s print-position fine tuning (打印位置微调) onto the document layout', () => {
+    const doc = customLayoutDoc({ layout: { rows: 1, cols: 1, rowGapMm: 2, colGapMm: 2, shape: 'rect', offsetXMm: 1, offsetYMm: 2 } })
+    const next = applyLabelFormatToDoc(doc, selection({ offsetXMm: -1.5, offsetYMm: 3.25 }), { shape: 'rect' }, defaults)
+    expect(next.layout).toMatchObject({ offsetXMm: -1.5, offsetYMm: 3.25 })
+  })
+
   it('re-applying a format to an existing document keeps objects and unrelated layout fields', () => {
     const doc = customLayoutDoc({
       layout: { rows: 1, cols: 2, rowGapMm: 2, colGapMm: 2, shape: 'rect', offsetXMm: 3, printOrder: 'col' }

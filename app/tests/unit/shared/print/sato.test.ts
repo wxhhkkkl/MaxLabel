@@ -73,7 +73,7 @@ describe('SATO SBPL command output', () => {
     // Code39/Codabar 与 golden 一致：BT 注册 2/6 比例，BW 选比例表 01。
     expect(build('code39', 'ABC-123')).toContain(`${ESC}BT102060206${ESC}BW01112*ABC-123*`)
     expect(build('code93', 'ABC123')).toContain(`${ESC}BC0211206ABC123`)
-    expect(build('codabar', '1234')).toContain(`${ESC}BT002060206${ESC}BW01112A1234B`)
+    expect(build('codabar', '1234')).toContain(`${ESC}BT002060206${ESC}BW01112A1234A`)
     // LabelShop 对 ITF/EAN/UPC 仍输出位图，这里保持一致。
     for (const [symbology, value] of [['interleaved2of5', '123456'], ['ean13', '123456789012'], ['ean8', '1234567'], ['upca', '12345678901']]) {
       const bar = { ...goldenDoc().objects[0], symbology } as BarcodeObj

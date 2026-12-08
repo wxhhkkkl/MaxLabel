@@ -5,10 +5,11 @@ import { open, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { promisify } from 'util'
-import { formatUsbPrinterPort, isRawPrinterPortName, SERIAL_DEFAULT_BAUD_RATE, usbPortName, type PortConfig } from '../../../shared/domain/printer'
+import { isRawPrinterPortName, SERIAL_DEFAULT_BAUD_RATE, usbPortName, type PortConfig } from '../../../shared/domain/printer'
 import type { PrintTransportResult } from '../../../shared/ipcContract'
 import type { PlatformTransportAdapter, PrinterFacts, PrinterQueryOptions, PrinterQueryResult, SerialDevice } from './types'
 import { queryTcp } from './tcpQuery'
+import { buildUsbPrinterPortList, type UsbPortEntry } from './usbPorts'
 
 const execFileAsync = promisify(execFile)
 
@@ -307,42 +308,42 @@ export async function listWindowsPrinterDevices(): Promise<WindowsPrinterDevice[
  * 「打印机属性 → 端口 → 类型 = USB 打印机端口」时，「端口(O)」下拉里的候选。
  * 真机显示形如 `USB001 (Gprinter GP-1324D)`（`parity/reference/labelshop/probe-14-printer-props-combos.txt`）：
  * Windows 只把 USB 标签机登记成 PnP 设备（`USBPRINT\...\7&3521C07E&0&USB001`），设备 ID 末尾就是端口名，
- * 因此这里从 DeviceID 里取端口、用 FriendlyName 当设备名，格式化成真机那种「端口 (设备)」。
+ * 因此这里从 InstanceId 里取端口、用 FriendlyName 当设备名，格式化成真机那种「端口 (设备)」。
+ *
+ * 两种来源：
+ *   - 已安装打印队列（RAW 直连最终按 PortName 找到队列）；
+ *   - 仅有 PnP 设备、还没装驱动/队列的 USB 打印机（如刚插上的芯烨 XP-424B）。
+ *     选中这类端口时渲染层会自动补建 Generic / Text Only 队列。
  */
 export async function listWindowsUsbPrinterPorts(): Promise<string[]> {
   if (process.platform !== 'win32') return []
-  // 以「已安装打印队列」为准：RAW 直连最终要按 PortName 找到队列。
-  // 只列 PnP 设备会把「有 USB 设备但没有队列」的端口也列出来（例如厂商驱动
-  // 把队列挂在自注册端口 BYUSBC_* 上时，USB003 上另有一个空队列，选了就丢数据）。
   const script = [
     "$ErrorActionPreference='Stop'",
-    "$items = @(Get-Printer | Where-Object { $_.PortName -and $_.PortName -match '^[A-Za-z0-9_.-]+$' -and $_.PortName -notmatch '^WSD-' } | ForEach-Object {",
+    "$queues = @(Get-Printer | Where-Object { $_.PortName -and $_.PortName -match '^[A-Za-z0-9_.-]+$' -and $_.PortName -notmatch '^WSD-' } | ForEach-Object {",
     "  [pscustomobject]@{ port = $_.PortName; device = $_.Name }",
     "})",
-    "$items | ConvertTo-Json -Compress"
+    // Get-PnpDevice 在 Windows 7 上不存在；失败时保留队列端口，不让整个枚举失败。
+    "$devices = @()",
+    "try { $devices = @(Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like 'USBPRINT\\*' } | ForEach-Object {",
+    "  [pscustomobject]@{ port = $_.InstanceId; device = [string]$_.FriendlyName }",
+    "}) } catch { }",
+    "[pscustomobject]@{ queues = @($queues); devices = @($devices) } | ConvertTo-Json -Depth 4 -Compress"
   ].join('; ')
   try {
     const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { timeout: 15000, windowsHide: true, maxBuffer: 1024 * 1024 })
-    const parsed = JSON.parse(stdout.trim() || '[]') as unknown
-    const items = Array.isArray(parsed) ? parsed : [parsed]
-    const seen = new Set<string>()
-    const ports = items.flatMap((item) => {
-      if (!item || typeof item !== 'object') return []
-      const value = item as Record<string, unknown>
-      const portName = typeof value.port === 'string' ? value.port.trim() : ''
-      const deviceName = typeof value.device === 'string' ? value.device : ''
-      if (!isRawPrinterPortName(portName)) return []
-      const label = formatUsbPrinterPort(portName, deviceName)
-      if (seen.has(label)) return []
-      seen.add(label)
-      return [label]
-    })
-    // USBxxx 排在前面；厂商端口（BYUSBC_*）紧随其后。
-    return ports.sort((a, b) => {
-      const au = /^USB\d+/i.test(a) ? 0 : 1
-      const bu = /^USB\d+/i.test(b) ? 0 : 1
-      return au - bu || a.localeCompare(b)
-    })
+    const parsed = JSON.parse(stdout.trim() || '{}') as unknown
+    const root = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {}
+    const entries = (value: unknown): UsbPortEntry[] => {
+      const items = Array.isArray(value) ? value : value ? [value] : []
+      return items.flatMap((item) => {
+        if (!item || typeof item !== 'object') return []
+        const record = item as Record<string, unknown>
+        const port = typeof record.port === 'string' ? record.port.trim() : ''
+        const device = typeof record.device === 'string' ? record.device : ''
+        return port ? [{ port, device }] : []
+      })
+    }
+    return buildUsbPrinterPortList(entries(root.queues), entries(root.devices))
   } catch { return [] }
 }
 

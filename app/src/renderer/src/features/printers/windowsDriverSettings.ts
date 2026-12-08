@@ -18,13 +18,14 @@ export function windowsDriverPrinterName(
 }
 
 export type PrinterSettingsEntry =
-  | { kind: 'windows'; printerName: string }
+  | { kind: 'windows'; printerName: string; mode: 'preferences' }
   | { kind: 'app' }
 
 /**
  * 打印面板「设置」按钮该打开哪个设置。
  *
- * - Windows 打印队列（驱动端口 + 本机确有这个队列）→ Windows 打印机属性；
+ * - Windows 打印队列（驱动端口 + 本机确有这个队列）→ 驱动的打印首选项
+ *   （纸张、质量等驱动打印实际使用的设置，对应 printui `/e`）；
  * - MaxLabel 安装的内置驱动打印机（USB 端口）、TCP/COM 等直连端口、或打印机名
  *   在本机已不存在 → 应用内打印机设置页（端口/指令集这些只能在我们的页面里改）。
  */
@@ -36,5 +37,5 @@ export function printerSettingsEntry(
   if (!name) return { kind: 'app' }
   const key = name.trim().toLowerCase()
   const inQueue = installed.some((item) => item.name.trim().toLowerCase() === key)
-  return inQueue ? { kind: 'windows', printerName: name } : { kind: 'app' }
+  return inQueue ? { kind: 'windows', printerName: name, mode: 'preferences' } : { kind: 'app' }
 }

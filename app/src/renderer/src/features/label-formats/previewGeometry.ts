@@ -21,7 +21,13 @@ export interface PreviewGeometry {
   margin: number
   viewW: number
   viewH: number
+  /** 卷筒预览上下各露出一截相邻标签的高度；平张为 0。 */
+  rollSliceH: number
 }
+
+/** 卷筒相邻标签露边高度：露出一半标签（50%），至少 4mm，作为上下相邻一行的示意。 */
+const ROLL_SLICE_RATIO = 0.5
+const MIN_ROLL_SLICE = 4
 
 /**
  * 起点限制在纸面内：整版网格比纸宽时从 0 起画，否则最多推到「网格右/下边贴纸边」。
@@ -35,10 +41,15 @@ function fitOrigin(preferred: number, page: number, grid: number): number {
 /**
  * Geometry of the “选择标签格式” preview.
  *
- * 预览只画用户当前选择的「行 × 列」，不再额外铺相邻行/卷筒上下露边 ——
- * 选一行就显示一行，选几列就显示几列。
+ * 预览画用户当前选择的「行 × 列」。卷筒额外在纸面上下各留出「行距 + 一截相邻标签」
+ * 的空间，用来示意连续走纸（真机 probe-11）；主标签网格在放大的纸面里居中。
  */
-export function computePreviewGeometry(record: LabelFormatRecord, mediaType: 0 | 1, margin = PREVIEW_MARGIN): PreviewGeometry {
+export function computePreviewGeometry(
+  record: LabelFormatRecord,
+  mediaType: 0 | 1,
+  margin = PREVIEW_MARGIN,
+  withRollSlices = mediaType === 0
+): PreviewGeometry {
   const previewW = Math.max(1, record.labelWidthMm)
   const previewH = Math.max(1, record.labelHeightMm)
   const cols = record.cols
@@ -51,13 +62,21 @@ export function computePreviewGeometry(record: LabelFormatRecord, mediaType: 0 |
   const pageW = mediaType === 1
     ? (record.pageWidthMm > 0 ? record.pageWidthMm : previewW)
     : Math.max(record.pageWidthMm, previewW)
-  const pageH = mediaType === 1
+  const basePageH = mediaType === 1
     ? (record.pageHeightMm > 0 ? record.pageHeightMm : previewH)
     : Math.max(record.pageHeightMm, previewH)
+  // 卷筒：上下各留一截相邻标签，纸面随之加高；主网格居中后正好落在中间。
+  // 条幅/飘带（调用方以 mediaType=0 传入）也走同一套纸面计算，但不画相邻切片。
+  const rollSliceH = withRollSlices && isRoll ? Math.max(MIN_ROLL_SLICE, previewH * ROLL_SLICE_RATIO) : 0
+  const pageH = basePageH + (rollSliceH > 0 ? 2 * (rowGap + rollSliceH) : 0)
   const totalGridW = cols * previewW + Math.max(0, cols - 1) * colGap
   const totalGridH = rows * previewH + Math.max(0, rows - 1) * rowGap
   const originX = fitOrigin(record.pageLeftMm || Math.max(0, (pageW - totalGridW) / 2), pageW, totalGridW)
-  const originY = fitOrigin(record.pageTopMm || Math.max(0, (pageH - totalGridH) / 2), pageH, totalGridH)
+  // 卷筒的「上空」没有意义（帮助 label_page_page.html）：为了让上下露边对称，主网格强制居中。
+  const preferredTop = isRoll && withRollSlices
+    ? Math.max(0, (pageH - totalGridH) / 2)
+    : record.pageTopMm || Math.max(0, (pageH - totalGridH) / 2)
+  const originY = fitOrigin(preferredTop, pageH, totalGridH)
   return {
     previewW,
     previewH,
@@ -74,7 +93,8 @@ export function computePreviewGeometry(record: LabelFormatRecord, mediaType: 0 |
     originY,
     margin,
     viewW: pageW + margin * 2,
-    viewH: pageH + margin * 2
+    viewH: pageH + margin * 2,
+    rollSliceH
   }
 }
 

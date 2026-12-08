@@ -207,9 +207,12 @@ check('卷筒判定：内置驱动打印机一律卷筒；Windows 驱动按名�
   assert.strictEqual(isRollPrinter(configFromCatalogEntry(builtInPrinterById('ls-001')!)), true)
   assert.strictEqual(isRollPrinter({ ...defaultPrinterConfig(), printerName: 'Microsoft Print to PDF' }), false)
   assert.strictEqual(isRollPrinter({ ...defaultPrinterConfig(), printerName: 'OneNote (Desktop)' }), false)
-  // 装的是标签机驱动（佳博/斑马…）→ 卷筒
+  // 装的是标签机驱动（佳博/斑马/新北洋 BTP…）→ 卷筒
   assert.strictEqual(isRollPrinter({ ...defaultPrinterConfig(), printerName: 'Gprinter  GP-1324D' }), true)
   assert.strictEqual(isRollPrinter({ ...defaultPrinterConfig(), printerName: 'Zebra ZD421' }), true)
+  assert.strictEqual(isRollPrinter({ ...defaultPrinterConfig(), printerName: 'SNBC BTP-L630 (203 dpi)' }), true)
+  assert.strictEqual(isRollPrinter({ ...defaultPrinterConfig(), printerName: 'BTP-2002NP' }), true)
+  assert.strictEqual(isRollPrinter({ ...defaultPrinterConfig(), printerName: '新北洋 BTP-L630' }), true)
 })
 
 check('补充目录：SNBC BTP-L630 出现在新北洋列表，安装后默认 TSPL + 克隆机方向', () => {
@@ -243,6 +246,19 @@ check('切换内置机型时不沿用上一台打印机的 USB 端口，并按�
   assert.strictEqual(usbPortForCatalogEntry(entry, ['USB001 (Zenpert 4T530)']), undefined)
   const gpl = PRINTER_CATALOG.find((item) => item.name === 'Gprinter GPL-N (203 dpi)')!
   assert.strictEqual(usbPortForCatalogEntry(gpl, ['USB001 (Gprinter GP-1324D)']), 'USB001 (Gprinter GP-1324D)')
+})
+
+check('通用指令集型号不会把机型误绑到别的品牌队列', () => {
+  const xprinter = PRINTER_CATALOG_ALL.find((item) => item.name === 'XPrinter TSPL-N (203 dpi)')!
+  // model 是 "TSPL"：不能因为 HPRT 队列名里也含 TSPL-N 就认为它是同一台打印机。
+  assert.strictEqual(usbPortForCatalogEntry(xprinter, [
+    'USB001 (Zenpert 4T530)',
+    'USB002 (MaxLabel HPRT TSPL-N (203 dpi) (USB002))',
+    'USB003 (MaxLabel SNBC BPLA-L (203 dpi) (USB003))',
+    'BYUSBC_BTP-L630_1 (BTP-L630(U)1)'
+  ]), undefined)
+  // 真正属于该品牌的队列（含 PnP 设备名）仍然可以匹配。
+  assert.strictEqual(usbPortForCatalogEntry(xprinter, ['USB004 (Xprinter XP-424B)']), 'USB004 (Xprinter XP-424B)')
 })
 
 check('补充目录的机型可以安装/移除', () => {

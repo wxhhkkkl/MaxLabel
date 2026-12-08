@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
-import { launchApp, makeFixtureTemplate } from './fixtures/electron-app'
+import { launchApp, makeFixtureTemplate, openFixture } from './fixtures/electron-app'
 
 test('switches to English, localizes the shell/help and persists after reload', async () => {
   const launched = await launchApp()
@@ -79,7 +79,7 @@ test('keeps the document and print settings while switching language', async () 
     await w.locator('[data-testid="options-language"]').selectOption('en-US')
     await w.locator('[data-testid="options-save"]').click()
 
-    await w.locator('[data-testid="toolbar"] [title="Open Label Template"]').click()
+    await openFixture(w, { startOpen: 'Open a label template saved on this computer', toolbarOpen: 'Open Label Template' })
     await w.locator('[data-testid="print-dock"]').waitFor({ timeout: 15_000 })
     await w.locator('[title="Print"]').click()
     await expect(w.locator('[data-testid="print-dialog"]')).toBeVisible()
@@ -91,9 +91,11 @@ test('keeps the document and print settings while switching language', async () 
     expect(printText).not.toMatch(/[一-鿿]/)
 
     // The printer position and count are independent of the UI language.
-    // The label itself is the localized fallback because this fixture has no bound printer.
-    await expect(w.locator('[data-testid="print-dialog-printer"]')).toHaveText('Printer')
-    await expect(w.locator('[data-testid="print-dialog-printer-position"]')).toHaveText('Windows printer driver port')
+    // 有可用打印机时显示打印机名/端口（跨语言不变）；没有打印机时才回退到本地化文案。
+    const printerName = ((await w.locator('[data-testid="print-dialog-printer"]').textContent()) ?? '').trim()
+    const printerPosition = ((await w.locator('[data-testid="print-dialog-printer-position"]').textContent()) ?? '').trim()
+    expect(printerName.length).toBeGreaterThan(0)
+    expect(printerPosition.length).toBeGreaterThan(0)
     const count = await w.locator('[data-testid="print-dialog-count"]').inputValue()
 
     await w.locator('[data-testid="print-dialog"] button[aria-label="Close print dialog"]').click()
@@ -108,8 +110,10 @@ test('keeps the document and print settings while switching language', async () 
 
     await w.locator('[data-testid="toolbar"] [title="打印"]').click()
     await expect(w.locator('[data-testid="print-dialog"]')).toBeVisible()
-    await expect(w.locator('[data-testid="print-dialog-printer"]')).toHaveText('打印机')
-    await expect(w.locator('[data-testid="print-dialog-printer-position"]')).toHaveText('Windows 打印机驱动端口')
+    await expect(w.locator('[data-testid="print-dialog-printer"]')).toHaveText(printerName === 'Printer' ? '打印机' : printerName)
+    await expect(w.locator('[data-testid="print-dialog-printer-position"]')).toHaveText(
+      printerPosition === 'Windows printer driver port' ? 'Windows 打印机驱动端口' : printerPosition
+    )
     expect(await w.locator('[data-testid="print-dialog-count"]').inputValue()).toBe(count)
     expect(await readFile(fixture.path, 'utf8')).toBe(before)
   } finally {
@@ -153,7 +157,7 @@ test('fits the English print, printer-settings and object-properties dialogs at 
     await w.evaluate(() => localStorage.setItem('maxlabel.options', JSON.stringify({ language: 'en-US' })))
     await w.reload()
     await w.locator('[data-testid="start-page"]').waitFor({ timeout: 15_000 })
-    await w.locator('[data-testid="toolbar"] [title="Open Label Template"]').click()
+    await openFixture(w, { startOpen: 'Open a label template saved on this computer', toolbarOpen: 'Open Label Template' })
     await w.locator('[data-testid="print-dock"]').waitFor({ timeout: 15_000 })
     await w.setViewportSize({ width: 1024, height: 700 })
 
@@ -209,7 +213,7 @@ test('opens the print preview window in English', async () => {
     await w.evaluate(() => localStorage.setItem('maxlabel.options', JSON.stringify({ language: 'en-US' })))
     await w.reload()
     await w.locator('[data-testid="start-page"]').waitFor({ timeout: 15_000 })
-    await w.locator('[data-testid="toolbar"] [title="Open Label Template"]').click()
+    await openFixture(w, { startOpen: 'Open a label template saved on this computer', toolbarOpen: 'Open Label Template' })
     await w.locator('[data-testid="print-dock"]').waitFor({ timeout: 15_000 })
 
     const previewPromise = launched.app.waitForEvent('window', { timeout: 15_000 })

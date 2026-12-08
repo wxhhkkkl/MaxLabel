@@ -81,7 +81,7 @@ function satoBarcodePayload(bar: BarcodeObj, value: string): string | undefined 
       if (options.codabarCheck && options.codabarCheck !== 'none') return undefined
       if (!/^[0-9\-$:/.+]+$/.test(value)) return undefined
       const start = (options.codabarStart ?? 'a').toUpperCase()
-      const stop = (options.codabarStop ?? 'b').toUpperCase()
+      const stop = (options.codabarStop ?? 'a').toUpperCase()
       return start + value + stop
     }
     default:

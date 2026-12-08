@@ -29,7 +29,6 @@ function tab(doc: LabelDoc): DocTab {
     doc,
     selectedId: null,
     count: 1,
-    printCount: 1,
     copies: 1,
     datasetName: '',
     zoom: 1,

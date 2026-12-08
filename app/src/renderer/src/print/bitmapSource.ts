@@ -460,9 +460,15 @@ async function humanTextBitmapFor(
   let originXMm: number
   let originYMm: number
   if (!TWO_DIMENSIONAL_SYMBOLOGIES.has(bar.symbology)) {
-    const origin = oneDimHumanTextOrigin(bar, rendered.symbolWidthPx / dpm, human.width / dpm)
-    originXMm = origin.xMm
-    originYMm = origin.yMm
+    if (rendered.humanTextOriginPx) {
+      // EAN/UPC 标准布局：文字位图包含左侧静区/首位和保护条延伸，按码区原点换算。
+      originXMm = bar.x + rendered.humanTextOriginPx.x / dpm
+      originYMm = bar.y + rendered.humanTextOriginPx.y / dpm
+    } else {
+      const origin = oneDimHumanTextOrigin(bar, rendered.symbolWidthPx / dpm, human.width / dpm)
+      originXMm = origin.xMm
+      originYMm = origin.yMm
+    }
   } else {
     // 与 barcodePlacement 的规则一致：整张图按 barcodeAlign 落位，垂直居中。
     const align = bar.barcodeAlign ?? 'center'
@@ -475,10 +481,18 @@ async function humanTextBitmapFor(
     originXMm = imageLeftMm + Math.max(0, Math.floor(human.left)) / dpm
     originYMm = imageTopMm + Math.max(0, Math.floor(human.top)) / dpm
   }
-  const cropX = Math.max(0, Math.floor(human.left))
+  let cropX = Math.max(0, Math.floor(human.left))
   const cropY = Math.max(0, Math.floor(human.top))
-  const cropW = Math.min(rendered.canvas.width - cropX, Math.ceil(human.width))
+  let cropW = Math.min(rendered.canvas.width - cropX, Math.ceil(human.width))
   const cropH = Math.min(rendered.canvas.height - cropY, Math.ceil(human.height))
+  // EAN 的 HRI 位图包含左侧静区，贴标签左边界放置时原点可能为负；
+  // TSPL BITMAP 不接受负 X，裁掉标签外的静区部分并把原点归零。
+  if (originXMm < 0) {
+    const extraLeft = Math.min(cropW, Math.ceil(-originXMm * dpm))
+    cropX += extraLeft
+    cropW -= extraLeft
+    originXMm = 0
+  }
   if (cropW <= 0 || cropH <= 0) return null
   const crop = document.createElement('canvas')
   crop.width = cropW
@@ -685,6 +699,35 @@ export async function prepareBitmapsForScene(scene: ResolvedPrintScene, printer:
       !/^#(?:000|000000)$/i.test(object.color) || scene.labelShape !== 'rect' && scene.labelShape !== undefined)
   })
   const mask = [scene.paperGeometry, scene.widthMm, scene.heightMm, scene.labelCells]
+  /**
+   * 条码人读文字按画布字体叠加。
+   *
+   * 原生 BARCODE 的 HRI 字宽/字高随固件变化；非整页位图路径一直用文字位图叠加。
+   * 整页位图路径里被标记为 overlayNative 的条码不在页面位图中，同样必须补上文字位图，
+   * 否则会退回原生 TEXT —— 与「整页位图」输出相比人读文字明显变小。
+   */
+  const attachHumanTextOverlays = async (
+    target: ResolvedPrintScene,
+    onlyOverlay: boolean,
+    skip?: { has(key: string): boolean }
+  ): Promise<ResolvedPrintScene> => {
+    if (!['tspl', 'epl', 'zpl', 'cpcl', 'sato', 'pgl', 'bpla'].includes(printer.driver)) return target
+    const humanText = new Map<string, SceneHumanTextBitmap>()
+    for (const primitive of target.primitives) {
+      if (primitive.kind !== 'barcode') continue
+      if (onlyOverlay && primitive.overlayNative !== true) continue
+      const key = `${primitive.labelIndex}:${primitive.object.id}`
+      if (skip?.has(key)) continue
+      if (primitiveNeedsRasterization(primitive, printer)) continue
+      const bar = primitive.object as BarcodeObj
+      if (bar.showText !== true || bar.barcodeOptions?.humanPosition === 'none') continue
+      if (Math.abs(bar.rotation % 360) >= 0.001) continue
+      if (!primitive.value || !/^[\x00-\x7F]*$/.test(primitive.value)) continue
+      const entry = await humanTextBitmapFor(primitive, coordinateDpi)
+      if (entry) humanText.set(key, entry)
+    }
+    return attachSceneHumanTextBitmaps(target, humanText)
+  }
   // 同一页重复逻辑标签（拷贝铺满多联槽位）时，对象位图 key 会冲突（labelIndex+objectId 相同），
   // 只能整页位图，否则后一个拷贝会覆盖前一个、另一个槽位空白。
   if (gdiPage || sceneNeedsPageBitmap(scene, printer) || sceneHasRepeatedObjectInstances(scene)) {
@@ -696,7 +739,7 @@ export async function prepareBitmapsForScene(scene: ResolvedPrintScene, printer:
     const fingerprint = sceneFingerprint(pageScene)
     const key = `page|${printer.driver}|${coordinateDpi}|${gdiMode}|${scene.widthMm}|${scene.heightMm}|${fingerprint}|overlay:${overlayIds.join(',')}`
     const bitmap = await getPrintBitmap(key, (report) => sceneToMonoBitmap(pageScene, printer, report), onQualityWarning)
-    return attachScenePageBitmap(overlayScene, bitmap)
+    return attachHumanTextOverlays(attachScenePageBitmap(overlayScene, bitmap), true)
   }
   const bitmaps = new Map<string, MonoBitmap>()
   const resolvedImages = new Map<ResolvedPrintPrimitive, ImageObj>()
@@ -735,24 +778,8 @@ export async function prepareBitmapsForScene(scene: ResolvedPrintScene, printer:
     const cacheKey = `obj|${printer.driver}|${coordinateDpi}|${gdiMode}|${primitiveFingerprint(primitive)}|${hashValues(mask)}`
     bitmaps.set(key, await getPrintBitmap(cacheKey, (report) => objectToMonoBitmap(primitive, coordinateDpi, scene, report), onQualityWarning))
   }
-  // TSPL 原生 BARCODE 的固件人读文字宽度因机型而异；把文字按画布字体单独位图化，
-  // 柱体保持原生。整条已位图化的条码跳过（文字已经在对象位图里）。
-  const humanText = new Map<string, SceneHumanTextBitmap>()
-  if (printer.driver === 'tspl' || printer.driver === 'epl' || printer.driver === 'zpl' || printer.driver === 'cpcl' || printer.driver === 'sato' || printer.driver === 'pgl' || printer.driver === 'bpla') {
-    for (const primitive of scene.primitives) {
-      if (primitive.kind !== 'barcode') continue
-      const key = `${primitive.labelIndex}:${primitive.object.id}`
-      if (bitmaps.has(key)) continue
-      if (primitiveNeedsRasterization(primitive, printer)) continue
-      const bar = primitive.object as BarcodeObj
-      if (bar.showText !== true || bar.barcodeOptions?.humanPosition === 'none') continue
-      if (Math.abs(bar.rotation % 360) >= 0.001) continue
-      if (!primitive.value || !/^[\x00-\x7F]*$/.test(primitive.value)) continue
-      const entry = await humanTextBitmapFor(primitive, coordinateDpi)
-      if (entry) humanText.set(key, entry)
-    }
-  }
-  const prepared = attachSceneHumanTextBitmaps(attachSceneBitmaps(scene, bitmaps), humanText)
+  // 原生 BARCODE 的固件人读文字宽度因机型而异；整条已位图化的条码跳过（文字已经在对象位图里）。
+  const prepared = await attachHumanTextOverlays(attachSceneBitmaps(scene, bitmaps), false, bitmaps)
   if (!imageOverlapsEarlierInk(prepared, coordinateDpi, (primitive) => opaqueImages.has(primitive))) return prepared
   const overlayScene = await markOverlayBarcodes(scene, printer)
   const composed = {
@@ -763,7 +790,7 @@ export async function prepareBitmapsForScene(scene: ResolvedPrintScene, printer:
   const pageScene = composed.primitives.some((primitive) => primitive.overlayNative)
     ? ({ ...composed, primitives: composed.primitives.filter((primitive) => !primitive.overlayNative) } as ResolvedPrintScene)
     : composed
-  return attachScenePageBitmap(overlayScene, await sceneToMonoBitmap(pageScene, printer, onQualityWarning))
+  return attachHumanTextOverlays(attachScenePageBitmap(overlayScene, await sceneToMonoBitmap(pageScene, printer, onQualityWarning)), true)
 }
 
 /** Prepare only the current batch. The returned scenes are the same values used by protocol adapters. */

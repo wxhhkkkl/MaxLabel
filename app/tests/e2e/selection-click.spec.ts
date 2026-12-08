@@ -5,6 +5,7 @@ async function createLabel(page: Page): Promise<void> {
   await page.locator('[data-testid="toolbar"] button[title="新建标签模版"]').click()
   await page.locator('[data-testid="new-label-dialog"]').waitFor({ timeout: 10_000 })
   // 两个对象要互不重叠：默认卷筒 40×30 上，300px 与 620px 两处点击会落在同一片区域。
+  await page.locator('[data-testid="new-label-spec-mode"]').selectOption('custom')
   await page.locator('[data-testid="new-label-param-width"]').fill('100')
   await page.locator('[data-testid="new-label-param-height"]').fill('70')
   await page.locator('[data-testid="new-label-select"]').click()

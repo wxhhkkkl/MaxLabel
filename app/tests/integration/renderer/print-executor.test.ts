@@ -38,7 +38,6 @@ function tab(doc: LabelDoc, overrides: Partial<DocTab> = {}): DocTab {
     doc,
     selectedId: null,
     count: 1,
-    printCount: 1,
     copies: 1,
     datasetName: '',
     zoom: 1,
@@ -258,7 +257,7 @@ describe('driver printing', () => {
     const { printLabel } = installWindow()
     const doc = sampleDoc()
     const d = deps(doc, printerConfig({ driver: 'tspl', port: { type: 'driver', encoding: 'utf8' }, printerName: 'Zenpert 4T530' }), {
-      printTab: tab(doc, { count: 2, printCount: 2 })
+      printTab: tab(doc, { count: 2 })
     })
     await executePrint(false, d, {})
 

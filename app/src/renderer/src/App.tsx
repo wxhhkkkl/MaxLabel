@@ -39,6 +39,7 @@ import { cloudContentKind, fromDocJson, looksLikeLsdx, toMsdx, toMsdxForLocalSav
 import { resolveDocumentImagePaths } from './io/documentImagePaths'
 import { buildCloudImageLinks, collectCloudImages, suggestCloudImageDir } from './io/cloudImageExport'
 import { useDocumentWorkspace, WORKSPACE_START_KEY as START, type CloudOrigin, type DocTab } from './features/workspace/useDocumentWorkspace'
+import { useNumericInputDraft } from './features/shell/useNumericInputDraft'
 import { useDocumentHistory, type DocumentMutation, type DocumentMutationOptions } from './features/workspace/useDocumentHistory'
 import { assertDocumentSavePathAvailable, canonicalDocumentPath, confirmDocumentClosures, DocumentSaveQueue, savedTemplatePath } from './features/workspace/documentPersistence'
 import { useRecentTemplates } from './features/workspace/useRecentTemplates'
@@ -67,7 +68,7 @@ import { buildAppMenus, type EditorTool } from './features/commands/appMenus'
 import { normalizeDocument, redactDocumentSecrets } from '../../shared/domain'
 import type { SerialAdvanceCounts } from '../../shared/domain/datasource'
 import type { DbConnectionConfig } from '../../shared/domain/printer'
-import { findObjectById } from '../../shared/domain/objects'
+import { findObjectById, updateObjectById } from '../../shared/domain/objects'
 import type { RectShape } from '../../shared/domain/shapes'
 import { propagateSharedSources } from '../../shared/domain/sharedSources'
 import { shouldProceedClose } from '../../shared/domain/closeGuard'
@@ -155,6 +156,7 @@ function openMallStore(options: AppOptions, onError?: (message: string) => void,
 }
 
 export default function App() {
+  useNumericInputDraft()
   const { tabs, setTabs, tabsRef, active, setActive, activeTab: activeDocumentTab, isStart, patchTab, patchDocument: patchDocumentBase, setActiveDoc } = useDocumentWorkspace()
   const [options, setOptions] = useState<AppOptions>(() => loadOptions())
   // Stable translator: callbacks read the current language through a ref so a
@@ -560,6 +562,10 @@ export default function App() {
     language: options.language
   })
   const selectedObjectIds = selectedIds()
+  const selectionLocked = selectedObjectIds.length > 0 && selectedObjectIds.every((id) => {
+    const object = doc ? findObjectById(doc.objects, id) : undefined
+    return object?.locked === true
+  })
   const editorState = editorAvailability({
     isStart,
     editable: entitlement.editable,
@@ -754,9 +760,12 @@ export default function App() {
         return
       }
       patchTab(active, (t) => ({ ...t, selectedId: objId }))
+      // 条码（含二维码）双击默认打开「条码」属性页；其他对象回到默认首屏。
+      const target = doc ? findObjectById(doc.objects, objId) : undefined
+      setPropsTab(target?.type === 'barcode' ? 'barcode' : '')
       setModal('props')
     },
-    [active, entitlement.editable, patchTab, tr]
+    [active, doc, entitlement.editable, patchTab, tr]
   )
 
   /** 双击画布空白区域 → 「标签格式设置」（系统设置可关闭；只读时提示）。 */
@@ -889,9 +898,7 @@ export default function App() {
     const safeDocument = redactDocumentSecrets(normalizeDocument(d))
     const key = uid()
     const name = title ?? safeDocument.name ?? tr('common.untitledLabel')
-    // 打印对话框的「打印数量」默认一页的枚数（真机 8 = A4 2×4），停靠面板的「打印数量」默认 1，两处独立。
-    const pageLabels = Math.max(1, (safeDocument.layout?.rows ?? 1) * (safeDocument.layout?.cols ?? 1))
-    setTabs((ts) => [...ts, { key, title: name, doc: safeDocument, selectedId: null, count: 1, printCount: pageLabels, copies: 1, datasetName: '', zoom: 1, tool: 'select', recordIdx: 0, startLabel: 1, path, ...(cloudOrigin ? { cloudOrigin } : {}), dirty: false, revision: 0 }])
+    setTabs((ts) => [...ts, { key, title: name, doc: safeDocument, selectedId: null, count: 1, copies: 1, datasetName: '', zoom: 1, tool: 'select', recordIdx: 0, startLabel: 1, path, ...(cloudOrigin ? { cloudOrigin } : {}), dirty: false, revision: 0 }])
     setActive(key)
     setSelectedIn(key, null)
     // 原版 的“最近的文件”只记录已打开/保存的文件；新建的未命名文档不进入该列表。
@@ -975,7 +982,6 @@ export default function App() {
       return
     }
     // 「标签格式设置」里选中的打印机同样落到当前文档（对话框已把完整配置写进共享偏好）。
-    const formatPrinter = _printerName ? readDefaultPrinter() : undefined
     applyDocument((current) => {
       const layout = current.layout
       const next = applyLabelFormatToDoc(current, format, paper, {
@@ -985,6 +991,11 @@ export default function App() {
         colGapMm: layout?.colGapMm ?? 0,
         labelShape: layout?.shape ?? options.labelShape
       })
+      // 只是改格式（例如打印位置微调）而打印机没换时，保留文档现有打印机配置，
+      // 不要用全局默认偏好整份覆盖（默认偏好可能带内置 BTP 的 rotate180）。
+      const selectedName = (_printerName ?? '').trim().toLowerCase()
+      const currentName = (current.printer?.printerName ?? '').trim().toLowerCase()
+      const formatPrinter = selectedName && selectedName !== currentName ? readDefaultPrinter() : undefined
       return {
         ...next,
         widthMm: w,
@@ -1506,6 +1517,7 @@ export default function App() {
     refreshAutoDb,
     handleDbRefresh,
     handleDataImport,
+    handleDataReplaceAll,
     handleDataDelete,
     handleImportReplace,
     handleConnectionSave,
@@ -1788,6 +1800,7 @@ export default function App() {
     activeTab,
     selectedObj: Boolean(selectedObj),
     selectionCount: selectedObjectIds.length,
+    selectionLocked,
     selectedGroup: selectedObj?.type === 'group' && selectedObjectIds.length === 1,
     canUndo,
     canRedo,
@@ -1872,7 +1885,7 @@ export default function App() {
     openCloud: () => openCloud(options.language, setStatus),
     cloudSignedIn
   }), [
-    isStart, active, activeTab, selectedObj, selectedObjectIds, canUndo, canRedo, canPaste, doc, busy, entitlement, buyMallMembership, loginMallMember, tabs, recents, dbRecordCount,
+    isStart, active, activeTab, selectedObj, selectedObjectIds, selectionLocked, canUndo, canRedo, canPaste, doc, busy, entitlement, buyMallMembership, loginMallMember, tabs, recents, dbRecordCount,
     labelRotation, appTheme, showToolbar, showFormatBar, showAlignBar, showStatusBar,
     options.mallBaseUrl, options.mallTenantId,
     showPrintPanel, showLayerPanel, showObjectInfo, contextMenu, setModal, setActive, setStatus,
@@ -1984,7 +1997,7 @@ export default function App() {
           onDelete={() => { const ids = selectedIds(); if (ids.length) deleteObjects(ids) }}
           onUndo={isStart ? startHint : undo}
           onRedo={isStart ? startHint : redo}
-          onLabelFormat={isStart ? startHint : () => setModal('tplprops')}
+          onLabelFormat={isStart ? startHint : () => setModal('labelFormat')}
           onPreview={isStart ? startHint : () => void handlePreview()}
           onPrint={isStart ? startHint : () => handlePrint(false)}
           onAddImage={isStart ? startHint : handleAddImage}
@@ -2013,10 +2026,38 @@ export default function App() {
           obj={isStart || !entitlement.editable ? null : selectedObj}
           onPatch={(p) => {
             // 多选时格式栏的修改要落到所有选中的文字对象，而不是只有第一个。
+            // 条码的人读文字与文字对象共用字体/字号/粗斜体等字段，同样接受格式栏补丁。
             const live = selectedIds()
             const ids = (live.length ? live : selectedObj ? [selectedObj.id] : [])
-              .filter((id) => findObjectById(doc?.objects ?? [], id)?.type === 'text')
-            if (ids.length) updateObjects(ids, p)
+              .filter((id) => {
+                const type = findObjectById(doc?.objects ?? [], id)?.type
+                return type === 'text' || type === 'barcode'
+              })
+            if (!ids.length) return
+            const barcodeOptions = (p as { barcodeOptions?: { humanAlign?: 'left' | 'center' | 'right' | 'justify' } }).barcodeOptions
+            if (barcodeOptions) {
+              // 对齐补丁嵌在 barcodeOptions 里，按每个对象各自合并，避免覆盖各码的其余选项；
+              // 同一次多选里若混有文字对象，对齐值改写到它的 align 字段。
+              const key = `objects:${[...ids].sort().join(',')}`
+              applyDocument((current) => ({
+                ...current,
+                objects: ids.reduce((objects, id) => {
+                  const target = findObjectById(objects, id)
+                  if (target?.type === 'barcode') {
+                    return updateObjectById(objects, id, { barcodeOptions: { ...target.barcodeOptions, ...barcodeOptions } })
+                  }
+                  if (target?.type === 'text' && barcodeOptions.humanAlign) {
+                    return updateObjectById(objects, id, { align: barcodeOptions.humanAlign })
+                  }
+                  return objects
+                }, current.objects)
+              }), { coalesceKey: key })
+              return
+            }
+            // 背景色只有文字对象有对应字段，条码不接收这条补丁。
+            const backgroundColor = (p as { backgroundColor?: string }).backgroundColor
+            const targets = backgroundColor !== undefined ? ids.filter((id) => findObjectById(doc?.objects ?? [], id)?.type === 'text') : ids
+            if (targets.length) updateObjects(targets, p)
           }}
           onGroup={isStart ? startHint : handleGroup}
           onUngroup={isStart ? startHint : handleUngroup}
@@ -2180,6 +2221,9 @@ export default function App() {
                           datasetNames={datasetNames}
                           datasetName={datasetName}
                           onDatasetChange={(name) => patchTab(active, (t) => ({ ...t, datasetName: name }))}
+                          recordIndex={activeTab.recordIdx}
+                          recordTotal={dbRecordCount}
+                          onRecordChange={setRecord}
                           onPrinterSettings={() => setModal('printer')}
                           onPrinterChange={(next) => {
                             // 右侧面板的打印机与「标签格式设置」/新建标签共用同一份偏好。
@@ -2286,6 +2330,7 @@ export default function App() {
         }}
         onDataImport={handleDataImport}
         onImportReplace={handleImportReplace}
+        onImportReplaceAll={handleDataReplaceAll}
         onDataDelete={handleDataDelete}
         onConnectionSave={handleConnectionSave}
         onConnectionDelete={handleConnectionDelete}
@@ -2325,13 +2370,13 @@ export default function App() {
         }, { coalesceKey: 'shared-variable-sync' })}
         onKeyOrderSave={(order) => applyDocument((doc) => ({ ...doc, keyboardOrder: order }), { coalesceKey: 'keyboard-order' })}
         onLocate={setRecord}
-        onPreview={() => { if (!isStart && activeTab) void handlePreview(activeTab.printCount) }}
+        onPreview={() => { if (!isStart && activeTab) void handlePreview(activeTab.count) }}
         onTestPrint={() => { if (!isStart && activeTab) handlePrintNow(true) }}
         printTitle={activeTab?.title ?? activeDoc?.name ?? tr('common.untitledLabel')}
         printPrinterLabel={isStart ? tr('status.printer') : printPrinterInfo.label}
         printPrinterPosition={isStart ? '—' : printPrinterInfo.position}
-        printCount={isStart ? 1 : Math.max(1, activeTab?.printCount ?? 1)}
-        setPrintCount={(value) => { if (activeTab) patchTab(active, (tab) => ({ ...tab, printCount: value })) }}
+        printCount={isStart ? 1 : Math.max(1, activeTab?.count ?? 1)}
+        setPrintCount={(value) => { if (activeTab) patchTab(active, (tab) => ({ ...tab, count: value })) }}
         printCopies={activeTab?.copies ?? 1}
         setPrintCopies={(value) => { if (activeTab) patchTab(active, (tab) => ({ ...tab, copies: value })) }}
         printStartRecord={(activeTab?.recordIdx ?? 0) + 1}

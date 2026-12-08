@@ -33,6 +33,16 @@ describe('文本导入编码', () => {
     const gbk = new Uint8Array([0xd6, 0xd0, 0xce, 0xc4])
     expect(decodeDelimitedText(gbk, 'gb18030')).toBe('中文')
     expect(decodeDelimitedText(utf8('中文'), 'utf-8')).toBe('中文')
+    expect(decodeDelimitedText(gbk, 'local')).toBe('中文')
+  })
+
+  it('按 Windows 码页解码 Big5 / EBCDIC / UTF-16LE', () => {
+    // 「中文」的 Big5：中 A4A4、文 A4E5
+    expect(decodeDelimitedText(new Uint8Array([0xa4, 0xa4, 0xa4, 0xe5]), 950)).toBe('中文')
+    // EBCDIC 037 的 HELLO
+    expect(decodeDelimitedText(new Uint8Array([0xc8, 0xc5, 0xd3, 0xd3, 0xd6]), 37)).toBe('HELLO')
+    // UTF-16LE 的「中文」：2D4E 8765
+    expect(decodeDelimitedText(new Uint8Array([0x2d, 0x4e, 0x87, 0x65]), 1200)).toBe('中文')
   })
 })
 

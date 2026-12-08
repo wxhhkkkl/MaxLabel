@@ -9,6 +9,7 @@ import { FIXED_MALL_ENTRY_URL, FIXED_MALL_ORIGIN, FIXED_SERVER_URL, MALL_PURCHAS
 
 import type { Language } from '../../../shared/i18n/types'
 import { TabPanel, TabPanels } from './Modal'
+import { useDialogDrag } from '../features/shell/useDialogDrag'
 import {
   TOOLBAR_GROUPS,
   TOOLBAR_GROUP_KEYS,
@@ -173,7 +174,8 @@ export function normalizeAppOptions(value: unknown): AppOptions {
     defaultPrintMode: printMode,
     defaultCommandSet: commandSet,
     defaultDpi: [203, 300, 600].includes(Number(raw.defaultDpi)) ? Number(raw.defaultDpi) : DEFAULTS.defaultDpi,
-    useMultipleDatabaseConnections: raw.useMultipleDatabaseConnections === true,
+    // 暂时只支持一个数据库连接；旧配置即使保存过 true 也强制关闭。
+    useMultipleDatabaseConnections: false,
     startWithWizard: raw.startWithWizard === true,
     updateCheckOnStartup: raw.updateCheckOnStartup === undefined ? DEFAULTS.updateCheckOnStartup : raw.updateCheckOnStartup !== false,
     lastOpenTemplateSource: raw.lastOpenTemplateSource === 'personal' || raw.lastOpenTemplateSource === 'enterprise'
@@ -283,6 +285,7 @@ function ExtGroup({ children }: { children: React.ReactNode }) {
 
 export default function OptionsDialog({ options, onSave, onClose, onHelp }: Props) {
   const { t } = useI18n()
+  const drag = useDialogDrag()
   const { state: entitlement } = useEntitlements()
   const [o, setO] = useState<AppOptions>(options)
   // 页签按真机「系统设置」原文与顺序：常规 / 打印和数据库 / 编辑 / 系统（probe-r112-sysset.md 第一节）。
@@ -292,9 +295,15 @@ export default function OptionsDialog({ options, onSave, onClose, onHelp }: Prop
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 300 }}>
-      <div data-testid="options-dialog" style={{ background: '#fff', borderRadius: 12, width: 520, maxWidth: '94vw', maxHeight: '90vh', boxShadow: '0 16px 60px rgba(0,0,0,0.3)', padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+      <div ref={drag.panelRef} data-testid="options-dialog" style={{ background: '#fff', borderRadius: 12, width: 520, maxWidth: '94vw', maxHeight: '90vh', boxShadow: '0 16px 60px rgba(0,0,0,0.3)', padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column', ...drag.panelStyle }}>
         {/* 真机窗口标题是「系统设置」（菜单项叫「系统选项(C)...」）—— 见 65-dlg-options.png / probe-r112-sysset.png */}
-        <div style={{ padding: '12px 16px', borderBottom: '1px solid #ECEBE6', fontSize: 15, fontWeight: 600, color: '#1A1B1C' }}><LText text="系统设置"/></div>
+        <div
+          data-testid="options-titlebar"
+          {...drag.titleBarProps}
+          style={{ padding: '12px 16px', borderBottom: '1px solid #ECEBE6', fontSize: 15, fontWeight: 600, color: '#1A1B1C', ...drag.titleBarStyle }}
+        >
+          <LText text="系统设置"/>
+        </div>
 
         <div style={{ display: 'flex', gap: 4, borderBottom: '1px solid #ECEBE6', padding: '0 16px' }}>
           <button type="button" data-testid="options-tab-general" style={TAB_STYLE(tab === 'general')} onClick={() => setTab('general')}>{t('options.general')}</button>
@@ -412,11 +421,6 @@ export default function OptionsDialog({ options, onSave, onClose, onHelp }: Prop
               {/* 真机「系统设置 → 打印和数据库」的分组框与字段原文见 probe-r112-sysset-tab2.png。
                   复刻版只渲染已有真实行为可挂的项；其余（打印到文件 / 打印设置(S) / 使用常规 Excel engine /
                   发现重复数据时允许打印）登记为待实现，见 parity/diffs.md DIFF-71，不做空壳控件。 */}
-              <Group title="数据库">
-                <Row label="默认使用多个数据库连接(M)" hint="打开后，数据源可以按对象选择数据库连接；关闭时沿用单连接模式">
-                  <input data-testid="use-multiple-database-connections" type="checkbox" checked={o.useMultipleDatabaseConnections} onChange={(e) => set({ useMultipleDatabaseConnections: e.target.checked })} style={{ width: 16, height: 16, cursor: 'pointer' }} />
-                </Row>
-              </Group>
               <ExtGroup>
                 <Row label="原生GDI打印" hint="Windows 驱动端口改用主进程 GDI 直接画到打印机 DC：文字/线框/圆为原生绘制，条码/图片为位图；不再经过 Chromium 图片页。默认关闭">
                   <input data-testid="gdi-text" type="checkbox" checked={o.nativeGdiPrint} onChange={(e) => set({ nativeGdiPrint: e.target.checked })} style={{ width: 16, height: 16, cursor: 'pointer' }} />

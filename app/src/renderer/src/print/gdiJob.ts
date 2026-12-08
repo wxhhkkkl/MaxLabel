@@ -6,8 +6,9 @@
 import type { PrinterConfig } from '../../../shared/domain/printer'
 import type { EllipseObj, LineObj, RectObj, TextObj } from '../../../shared/domain/objects'
 import type { MonoBitmap } from '../../../shared/domain/units'
-import type { GdiOp, GdiPrintJob, GdiPrintPage } from '../../../shared/print/gdiPrint'
+import type { GdiOp, GdiPrintJob, GdiPrintPage, GdiRectOp } from '../../../shared/print/gdiPrint'
 import { gdiFontFamily, nativeTextEligible } from '../../../shared/print/nativeText'
+import { PRINT_BORDER_ID, PRINT_BORDER_INSET_MM } from '../../../shared/print/layout'
 import type { ResolvedPrintPrimitive, ResolvedPrintScene } from '../../../shared/print/scene'
 import { objectToMonoBitmap } from './bitmapSource'
 
@@ -94,12 +95,14 @@ function textOp(text: TextObj, value: string): GdiOp {
   }
 }
 
-function rectOp(rect: RectObj): GdiOp | null {
+export function rectOp(rect: RectObj): GdiRectOp | null {
   if (Math.abs(rect.rotation % 360) > 0.001) return null
-  if ((rect.shape ?? 'rect') !== 'rect' || (rect.cornerRadius ?? 0) > 0) return null
+  const shape = rect.shape ?? 'rect'
+  if (shape !== 'rect' && shape !== 'roundRect') return null
   const filled = rect.fillEnabled === true && !isPaperFill(rect.fill)
   if (!filled && !isBlack(rect.stroke)) return null
   if (filled && !isBlack(rect.fill)) return null
+  const radiusMm = shape === 'roundRect' ? Math.max(0, rect.cornerRadius ?? 0) : 0
   return {
     kind: 'rect',
     xMm: rect.x,
@@ -108,7 +111,8 @@ function rectOp(rect: RectObj): GdiOp | null {
     hMm: Math.max(0.01, rect.h),
     strokeWidthMm: Math.max(0.01, rect.strokeWidth),
     color: filled ? rect.fill : rect.stroke,
-    filled
+    filled,
+    ...(radiusMm > 0 ? { radiusMm } : {})
   }
 }
 
@@ -144,6 +148,8 @@ function ellipseOp(ellipse: EllipseObj): GdiOp | null {
 
 async function buildPageOps(scene: ResolvedPrintScene, dpi: number): Promise<GdiOp[]> {
   const ops: GdiOp[] = []
+  const printBorderCount = scene.primitives
+    .filter((primitive) => primitive.object.id === PRINT_BORDER_ID).length
   for (const primitive of scene.primitives) {
     if (primitive.kind === 'rfid') continue
     if (primitive.kind === 'text') {
@@ -162,7 +168,16 @@ async function buildPageOps(scene: ResolvedPrintScene, dpi: number): Promise<Gdi
     }
     if (primitive.kind === 'rect') {
       const op = rectOp(primitive.object as RectObj)
-      if (op) { ops.push(op); continue }
+      if (op) {
+        // 单联标签的打印边框交给 GDI 按实际可打印区域重新定位；
+        // 多联拼版每格都有一条边框，不能都叠到整页边界上。
+        if (printBorderCount === 1 && primitive.object.id === PRINT_BORDER_ID) {
+          op.printBorder = true
+          op.insetMm = PRINT_BORDER_INSET_MM
+        }
+        ops.push(op)
+        continue
+      }
       ops.push(await bitmapOp(primitive, scene, dpi))
       continue
     }
@@ -189,16 +204,26 @@ export interface GdiScenePage {
   copies: number
 }
 
-/** 把已解析的页面场景展开成原生 GDI 打印作业。 */
-export async function buildGdiPrintJob(pages: GdiScenePage[], printer: PrinterConfig): Promise<GdiPrintJob> {
+/**
+ * 把已解析的页面场景展开成原生 GDI 打印作业。
+ * `paperSize` 是交给驱动器的实际纸张尺寸；场景页面可能包含纸边留白，
+ * 因此卷筒单联要传标签尺寸而不是页面宽度。
+ */
+export async function buildGdiPrintJob(
+  pages: GdiScenePage[],
+  printer: PrinterConfig,
+  paperSize?: { widthMm: number; heightMm: number }
+): Promise<GdiPrintJob> {
   if (!printer.printerName?.trim()) throw new Error('原生 GDI 打印需要指定 Windows 打印机')
   const dpi = printer.dpi > 0 ? printer.dpi : 203
-  let widthMm = 0
-  let heightMm = 0
+  let widthMm = paperSize?.widthMm ?? 0
+  let heightMm = paperSize?.heightMm ?? 0
   const gdiPages: GdiPrintPage[] = []
   for (const page of pages) {
-    widthMm = page.scene.widthMm
-    heightMm = page.scene.heightMm
+    if (!paperSize) {
+      widthMm = page.scene.widthMm
+      heightMm = page.scene.heightMm
+    }
     const ops = await buildPageOps(page.scene, dpi)
     const copies = Math.max(1, Math.min(999, Math.round(page.copies || 1)))
     for (let i = 0; i < copies; i++) gdiPages.push({ ops })
@@ -208,7 +233,8 @@ export async function buildGdiPrintJob(pages: GdiScenePage[], printer: PrinterCo
     printerName: printer.printerName!.trim(),
     widthMm,
     heightMm,
-    rotate180: printer.rotate180 === true,
+    // rotate180 是内置 TSPL 指令的「DIRECTION 0 + 软件旋转」补偿，不适用于
+    // Windows 驱动打印：驱动自己按页面渲染，再旋转会把整页转 180°。
     pages: gdiPages
   }
 }
