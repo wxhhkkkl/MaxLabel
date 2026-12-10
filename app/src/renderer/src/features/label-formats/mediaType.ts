@@ -37,8 +37,8 @@ export function mediaSupportOfSelection(printer: PrinterConfig, selectedPrinter:
  * 「选择标签格式」页的目标介质：由目标打印机类别决定（LabelShop 没有独立介质项）。
  *
  * - LabelShop/MaxLabel 内置打印机 → 卷筒（真机 probe-09）；
- * - Windows 打印队列 → **按打印机名称命中标签机品牌**：命中（佳博/斑马/TSC/芯烨/汉印/
- *   新北洋 BTP…）→ 卷筒，普通页式打印机（激光/喷墨/PDF/虚拟打印机）→ 平张（真机 probe-09/12）；
+ * - Windows 打印队列 → **默认卷筒**，只有识别为常见平张页式/虚拟打印机（激光/喷墨/
+ *   PDF/虚拟打印机）才判平张（真机 probe-09/12）；认不出的名称也按卷筒；
  * - 未选具体打印机 → 看已保存配置：直连端口 → 卷筒；驱动端口 → 同样按名称判断；
  *   连名称都没有时沿用卷筒兜底，避免标签软件在空环境默认成 A4 平张。
  */

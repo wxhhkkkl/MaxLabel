@@ -46,7 +46,7 @@ const TPCL_ADDON_TYPES: Record<string, Record<'2' | '5', string>> = {
 }
 
 /** TPCL 原生字体（A=Helvetica bold、B=比例、C/D/E/F/K 等）。 */
-export const TPCL_NATIVE_FONTS: ReadonlySet<string> = new Set(['A', 'B', 'C', 'D', 'E', 'F', 'K'])
+export const TPCL_NATIVE_FONTS: ReadonlySet<string> = new Set(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R'])
 /** 203dpi 下 Font A 的基准点阵高度（用于换算放大倍数）。 */
 const TPCL_BASE_FONT_HEIGHT_DOTS = 24
 

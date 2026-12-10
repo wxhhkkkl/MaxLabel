@@ -286,14 +286,13 @@ export function registerPrintIpc(getWindow: () => BrowserWindow | null): void {
     finally { if (activePrintJobs.get(jobId) === active) activePrintJobs.delete(jobId) }
   })
   ipcMain.handle('printers:list', async (event) => {
-    // 三个枚举互相独立。串行时「新建标签」要等三次 PowerShell/队列查询之和（现场表现为
-    // 打印机下拉空白好几秒），并发后只等最慢的一路。
-    // 两个来源各自兜底：Electron 的打印队列枚举偶发失败（远程会话/新用户配置目录）时，
-    // 不能把设备枚举（USBPRINT/PnP）的结果一起丢掉，否则「选择标签格式」页会一台打印机都列不出来。
+    // 只并发跑两条：Electron 的打印队列（快）和 Win32_Printer 的端口/默认打印机。
+    // 「没有队列的 USB 设备」最终会被渲染层过滤掉，正常路径不再为它多起一个 PowerShell
+    // （Get-PnpDevice 单次约 1s，还会和其它 PowerShell 抢 CPU）；只有系统队列枚举失败时
+    // 才回退到设备枚举，保证下拉至少能列出设备。
     const messages: string[] = []
-    const [systemResult, deviceResult, factsResult] = await Promise.allSettled([
+    const [systemResult, factsResult] = await Promise.allSettled([
       (event.sender as WebContents).getPrintersAsync(),
-      listWindowsPrinterDevices(),
       listWindowsPrinterFacts()
     ])
     let systemPrinters: Array<{ name: string; displayName: string; status: number }> = []
@@ -303,10 +302,12 @@ export function registerPrintIpc(getWindow: () => BrowserWindow | null): void {
       messages.push('系统打印队列枚举失败：' + String((systemResult.reason as { message?: string })?.message ?? systemResult.reason))
     }
     let devicePrinters: Array<{ name: string; displayName: string; status: number; hasQueue: boolean }> = []
-    if (deviceResult.status === 'fulfilled') {
-      devicePrinters = deviceResult.value.map((printer) => ({ ...printer, hasQueue: false }))
-    } else {
-      messages.push('打印设备枚举失败：' + String((deviceResult.reason as { message?: string })?.message ?? deviceResult.reason))
+    if (systemResult.status !== 'fulfilled') {
+      try {
+        devicePrinters = (await listWindowsPrinterDevices()).map((printer) => ({ ...printer, hasQueue: false }))
+      } catch (error) {
+        messages.push('打印设备枚举失败：' + String((error as { message?: string })?.message ?? error))
+      }
     }
     const seen = new Set<string>()
     const merged = [...systemPrinters, ...devicePrinters].filter((printer) => {

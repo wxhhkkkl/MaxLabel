@@ -20,10 +20,12 @@ import { pushProtocolWarning, type WarningTarget } from './warnings'
 
 /** PGL 内建 OCR 字库：golden 中 `Printronix OCR-A/B` → `C10A`/`C10B`。 */
 const PGL_OCR_FONTS: Record<string, string> = { OA: 'C10A', OB: 'C10B' }
+/** PGL FONT;FACE 93952 = Courier New Bold（ALPHA 用当前 FONT 字库出字）。 */
+const PGL_FACE_COURIER_BOLD = '93952'
 
-/** PGL 原生 ALPHA 文字：仅 OCR 字库、纯 ASCII、左对齐、无样式/旋转。 */
+/** PGL 原生 ALPHA 文字：OCR 字库 / Courier Bold、纯 ASCII、左对齐、无样式/旋转。 */
 export function pglNativeTextEligible(text: TextObj, value: string): boolean {
-  if (!text.printerFont || !PGL_OCR_FONTS[text.printerFont]) return false
+  if (!text.printerFont || (!PGL_OCR_FONTS[text.printerFont] && text.printerFont !== PGL_FACE_COURIER_BOLD)) return false
   if (!value || /[^\x20-\x7e]/.test(value) || value.includes('*') || value.includes('\n')) return false
   if (text.align !== 'left') return false
   if (text.bold || text.italic || text.underline || text.strikeout || text.reverse) return false
@@ -39,7 +41,15 @@ export function pglNativeTextEligible(text: TextObj, value: string): boolean {
 function pglAlphaElement(text: TextObj, value: string, dpi: number): string {
   // ALPHA 参数：SR;SC;VE;HE（dot 坐标下即 y;x）。
   // LabelShop 把 OCR-A/B 字号固定为 10.6pt，VE/HE 始终为 0；这里保持同一口径。
-  return `ISET;0\nALPHA\n${PGL_OCR_FONTS[text.printerFont!]};${dots(text.y, dpi)};${dots(text.x, dpi)};0;0;*${value}*\nSTOP`
+  const row = dots(text.y, dpi)
+  const col = dots(text.x, dpi)
+  if (text.printerFont === PGL_FACE_COURIER_BOLD) {
+    // CREATE 模式不需要 SFCC；FACE 只对当前表单后续 ALPHA 生效。
+    // CREATE 模式不能用 FONT;POINT，字号通过 ALPHA 的 POINT 参数给出（单位：磅）。
+    const points = Math.max(4, Math.min(999, Math.round((text.fontSize / 25.4) * 72)))
+    return `ISET;0\nFONT;FACE ${PGL_FACE_COURIER_BOLD}\nALPHA\nPOINT;${row};${col};${points};${points};*${value}*\nSTOP`
+  }
+  return `ISET;0\nALPHA\n${PGL_OCR_FONTS[text.printerFont!]};${row};${col};0;0;*${value}*\nSTOP`
 }
 
 /** 1/1000 英寸（golden：63mm → 2480，20mm → 787）。 */

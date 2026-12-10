@@ -33,6 +33,13 @@ describe('高级打印选项持久化', () => {
     expect(loadPrintAdvanced()).toEqual(value)
   })
 
+  it('打印标签边框不记忆：保存过 true 也按未勾选读取，其它选项保留', () => {
+    savePrintAdvanced({ ...defaultPrintAdvanced(), printBorder: true, updateSerial: true })
+    const loaded = loadPrintAdvanced()
+    expect(loaded.printBorder).toBe(false)
+    expect(loaded.updateSerial).toBe(true)
+  })
+
   it('损坏或字段类型不对时回退默认值/忽略非法项', () => {
     globalThis.localStorage.setItem(PRINT_ADVANCED_STORAGE_KEY, '{oops')
     expect(loadPrintAdvanced()).toEqual(defaultPrintAdvanced())

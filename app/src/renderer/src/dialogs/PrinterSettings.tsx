@@ -1,3 +1,4 @@
+import { loadPorts } from '../features/shell/portsCache'
 import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '../features/i18n/useI18n'
 import { localizePropertyLabel } from '../../../shared/i18n/property.en-US'
@@ -150,10 +151,10 @@ export default function PrinterSettings({ printer, onClose, onSave, onHelp }: Pr
     setPort({ tcpHost: filled ? next.join('.') : next.slice(0, index + 1).filter((part) => part !== '').join('.') })
   }
 
-  const refreshPorts = async () => {
+  const refreshPorts = async (force = false) => {
     setPortsLoading(true)
     try {
-      const r = await window.maxlabel.listPorts()
+      const r = await loadPorts(force)
       const ports = r.comPorts ?? []
       const usbPorts = r.usbPrinterPorts ?? []
       setComPorts(ports)
@@ -655,7 +656,7 @@ export default function PrinterSettings({ printer, onClose, onSave, onHelp }: Pr
                 {p.port.comPort && !comPorts.includes(p.port.comPort) && <option value={p.port.comPort}>{L('当前配置：')}{p.port.comPort}</option>}
                 {comPorts.map((c) => <option key={c} value={c}>{c}</option>)}
                 </select>
-                <button type="button" data-testid="printer-port-refresh" onClick={() => void refreshPorts()} disabled={portsLoading} style={{ ...selStyle, width: 86, cursor: portsLoading ? 'wait' : 'pointer' }}>{t('printer.port.refresh')}</button>
+                <button type="button" data-testid="printer-port-refresh" onClick={() => void refreshPorts(true)} disabled={portsLoading} style={{ ...selStyle, width: 86, cursor: portsLoading ? 'wait' : 'pointer' }}>{t('printer.port.refresh')}</button>
               </div>
             )}
             {p.port.type === 'lpt' && (
@@ -670,7 +671,7 @@ export default function PrinterSettings({ printer, onClose, onSave, onHelp }: Pr
                     {p.port.usbPort && !usbPrinterPorts.includes(p.port.usbPort) && <option value={p.port.usbPort}>{L('当前配置：')}{p.port.usbPort}</option>}
                     {usbPrinterPorts.map((item) => <option key={item} value={item}>{item}</option>)}
                   </select>
-                  <button type="button" data-testid="printer-port-refresh-usb" onClick={() => void refreshPorts()} disabled={portsLoading} style={{ ...selStyle, width: 106, cursor: portsLoading ? 'wait' : 'pointer' }}>{t('printer.port.refreshUsb')}</button>
+                  <button type="button" data-testid="printer-port-refresh-usb" onClick={() => void refreshPorts(true)} disabled={portsLoading} style={{ ...selStyle, width: 106, cursor: portsLoading ? 'wait' : 'pointer' }}>{t('printer.port.refreshUsb')}</button>
                 </div>
                 {usbQueueStatus.kind !== 'idle' && usbQueueStatus.port === (p.port.usbPort ?? '') && (
                   <div

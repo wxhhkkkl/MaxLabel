@@ -39,7 +39,16 @@ async function dismissFirstRun(window: Page): Promise<void> {
 
 export async function launchApp(
   env: Record<string, string> = {},
-  options: { dismissFirstRun?: boolean } = {}
+  options: {
+    dismissFirstRun?: boolean
+    /**
+     * 启动前写入 `maxlabel.options` 的测试配置。
+     * 默认关闭「显示标签外内容」：多数交互用例按标签画布内的绝对坐标点击，
+     * 开启留白后标签位置改变会点空；专门验证默认值的用例传 `{}`（走新默认）。
+     * 传 `null` 表示完全不写 localStorage。
+     */
+    seedOptions?: Record<string, unknown> | null
+  } = {}
 ): Promise<LaunchedApp> {
   const userDataDir = await mkdtemp(join(tmpdir(), 'maxlabel-e2e-'))
   const app = await electron.launch({
@@ -57,6 +66,17 @@ export async function launchApp(
   const window = await app.firstWindow()
   await window.waitForLoadState('domcontentloaded')
   await window.locator('[data-testid="start-page"]').waitFor({ timeout: 15_000 })
+  const seedOptions = options.seedOptions === undefined ? { showOutsideLabel: false } : options.seedOptions
+  if (seedOptions) {
+    await window.evaluate((values) => {
+      const raw = localStorage.getItem('maxlabel.options')
+      const saved = raw ? JSON.parse(raw) as Record<string, unknown> : {}
+      localStorage.setItem('maxlabel.options', JSON.stringify({ ...saved, ...values }))
+    }, seedOptions)
+    await window.reload()
+    await window.waitForLoadState('domcontentloaded')
+    await window.locator('[data-testid="start-page"]').waitFor({ timeout: 15_000 })
+  }
   if (options.dismissFirstRun !== false) await dismissFirstRun(window)
 
   return {

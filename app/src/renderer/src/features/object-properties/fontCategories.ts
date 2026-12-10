@@ -1,5 +1,6 @@
 import type { CommandSet, PortType } from '../../../../shared/domain/printer'
 import { TWO_DIMENSIONAL_SYMBOLOGIES } from '../../../../shared/domain/objects'
+import { printerFontCatalogValues, printerFontDisplayFamily as catalogDisplayFamily, printerFontEntry } from '../../../../shared/print/printerFontCatalog'
 
 /**
  * 「字体」页首行「字体类别」的三项。
@@ -31,16 +32,38 @@ const BPLA_PRINTER_FONTS = [
 ]
 
 /** 当前驱动可选的打印机内建字库标识；ESC-POS 没有内建字库，返回空数组。 */
-export function printerFontOptions(driver: CommandSet | undefined): string[] {
-  if (driver === 'tspl') return [...TSPL_PRINTER_FONTS]
-  if (driver === 'zpl') return [...ZPL_PRINTER_FONTS]
-  if (driver === 'cpcl') return [...CPCL_PRINTER_FONTS]
-  if (driver === 'epl') return [...EPL_PRINTER_FONTS]
-  if (driver === 'tpcl') return [...TPCL_PRINTER_FONTS]
-  if (driver === 'sato') return [...SATO_PRINTER_FONTS]
-  if (driver === 'pgl') return [...PGL_PRINTER_FONTS]
-  if (driver === 'bpla') return [...BPLA_PRINTER_FONTS]
-  return []
+export function printerFontOptions(driver: CommandSet | undefined, brand?: string): string[] {
+  // 品牌已知且目录里有该品牌的字库时，按 LabelShop 的口径只列品牌字库。
+  const branded = brand ? printerFontCatalogValues(driver, brand) : []
+  if (branded.length) return [...new Set(branded)]
+  const base = driver === 'tspl' ? TSPL_PRINTER_FONTS
+    : driver === 'zpl' ? ZPL_PRINTER_FONTS
+      : driver === 'cpcl' ? CPCL_PRINTER_FONTS
+        : driver === 'epl' ? EPL_PRINTER_FONTS
+          : driver === 'tpcl' ? TPCL_PRINTER_FONTS
+            : driver === 'sato' ? SATO_PRINTER_FONTS
+              : driver === 'pgl' ? PGL_PRINTER_FONTS
+                : driver === 'bpla' ? BPLA_PRINTER_FONTS
+                  : []
+  // 跨品牌目录里新增的点阵/CJK 字库（如 TSPL 的 TSS24.BF2）追加到列表末尾。
+  const seen = new Set(base.map((value) => value.toLowerCase()))
+  const extras = printerFontCatalogValues(driver).filter((value) => !seen.has(value.toLowerCase()))
+  return [...base, ...extras]
+}
+
+/** 打印机字库的显示名（含品牌/中文点阵说明）；目录外的值返回 null。 */
+export function printerFontLabel(font: string, driver: CommandSet | undefined, brand?: string): string | null {
+  return printerFontEntry(font, driver, brand)?.label ?? null
+}
+
+/** 打印机字库对应的模拟显示字体（字体页/画布预览用）。 */
+export function printerFontDisplayFamily(font: string | undefined, driver: CommandSet | undefined, brand?: string): string | null {
+  return catalogDisplayFamily(font, driver, brand)
+}
+
+/** 是否为中文点阵字库（用于字体页提示文案）。 */
+export function printerFontSupportsChinese(font: string | undefined, driver: CommandSet | undefined, brand?: string): boolean {
+  return printerFontEntry(font, driver, brand)?.chinese === true
 }
 
 /**

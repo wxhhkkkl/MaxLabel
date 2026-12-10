@@ -7,3 +7,5 @@ export const MALL_TENANT_ID = 162
 export const MALL_PURCHASE_PATH = '/membership'
 /** 企业中心：企业所有者/管理员在这里管理席位与续费。 */
 export const MALL_ENTERPRISE_CENTER_PATH = '/enterprise/center'
+/** 标签定制页（用户自定义标签「去定制」入口）。 */
+export const MALL_CUSTOMIZATION_PATH = '/customization'

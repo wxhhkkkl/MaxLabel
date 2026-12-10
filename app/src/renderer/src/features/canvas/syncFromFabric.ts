@@ -1,5 +1,5 @@
 import * as fabric from 'fabric'
-import type { BarcodeObj, GroupObj, LabelObject, TableObj } from '../../types'
+import type { BarcodeObj, GroupObj, ImageObj, LabelObject, TableObj } from '../../types'
 import { round2 } from '../../types'
 import { isSquareMatrixCode } from '../../editor/barcodeTypes'
 import { affineRotationDegrees, applyAffine, identityAffine, invertAffine, multiplyAffine, rotationAround, type Affine2D } from '../../../../shared/domain/transform'
@@ -99,14 +99,28 @@ function boxScaleUnchanged(object: LabelObject, fabricObject: fabric.Object): bo
  */
 function modelMoveDelta(object: LabelObject, fabricObject: fabric.Object, scale: number): { x: number; y: number } | null {
   if (object.type !== 'barcode' && object.type !== 'text') return null
-  const baseLeft = Number((fabricObject as { dataBaseLeft?: number }).dataBaseLeft)
-  const baseTop = Number((fabricObject as { dataBaseTop?: number }).dataBaseTop)
   const baseAngle = Number((fabricObject as { dataBaseAngle?: number }).dataBaseAngle)
   const modelX = Number((fabricObject as { dataModelX?: number }).dataModelX)
   const modelY = Number((fabricObject as { dataModelY?: number }).dataModelY)
-  if (![baseLeft, baseTop, baseAngle, modelX, modelY].every(Number.isFinite)) return null
+  if (![baseAngle, modelX, modelY].every(Number.isFinite)) return null
   if (!boxScaleUnchanged(object, fabricObject)) return null
   if (Math.abs(Number(fabricObject.angle ?? 0) - baseAngle) > 1e-6) return null
+  // 多选（ActiveSelection）时对象的 left/top 是组内局部坐标，只有 getCenterPoint()
+  // 始终是画布坐标；用中心位移回写，文字/条码才不会在整组拖动后跳到别处。
+  const baseCenterX = Number((fabricObject as { dataBaseCenterX?: number }).dataBaseCenterX)
+  const baseCenterY = Number((fabricObject as { dataBaseCenterY?: number }).dataBaseCenterY)
+  if (Number.isFinite(baseCenterX) && Number.isFinite(baseCenterY)) {
+    const center = fabricObject.getCenterPoint()
+    return {
+      x: round2(modelX + (center.x - baseCenterX) / scale),
+      y: round2(modelY + (center.y - baseCenterY) / scale)
+    }
+  }
+  // 旧画布对象没有中心快照；组内对象不能用 left/top，交给矩阵回写。
+  if (fabricObject.group) return null
+  const baseLeft = Number((fabricObject as { dataBaseLeft?: number }).dataBaseLeft)
+  const baseTop = Number((fabricObject as { dataBaseTop?: number }).dataBaseTop)
+  if (![baseLeft, baseTop].every(Number.isFinite)) return null
   return {
     x: round2(modelX + (Number(fabricObject.left ?? baseLeft) - baseLeft) / scale),
     y: round2(modelY + (Number(fabricObject.top ?? baseTop) - baseTop) / scale)
@@ -365,11 +379,39 @@ export function syncFromFabric(object: LabelObject, fabricObject: fabric.Object,
     const table = object as TableObj
     return { ...table, ...centerBase }
   }
-  if (object.type === 'image') return { ...object, ...centerBase }
+  if (object.type === 'image') {
+    // 「比例缩放」图片的绘制尺寸由 widthPercent/heightPercent 决定，w/h 只是框；
+    // 拖动手柄后必须把新的绘制尺寸折回百分比，否则重绘仍按旧百分比，图片看起来拉不动。
+    // 缺图占位框不是 fabric.Image（没有 getSrc），不参与百分比换算。
+    const imageNode = fabricObject as fabric.Image & { getSrc?: unknown }
+    const image = object as ImageObj
+    if ((image.imageFit ?? 'fit') === 'scale' && typeof imageNode.getSrc === 'function') {
+      const naturalWidthMm = Math.max(1, Number(fabricObject.width ?? 0)) * 25.4 / 96
+      const naturalHeightMm = Math.max(1, Number(fabricObject.height ?? 0)) * 25.4 / 96
+      const clampPercent = (value: number) => Math.max(1, Math.min(1000, round2(value)))
+      const widthPercent = clampPercent(Math.abs(renderedWidth) / naturalWidthMm * 100)
+      const heightPercent = clampPercent(Math.abs(renderedHeight) / naturalHeightMm * 100)
+      // 框与绘制尺寸对齐，重开后图片不会因为框/绘制尺寸不一致而偏移。
+      return {
+        ...image,
+        ...centerBase,
+        w: round2(Math.max(naturalWidthMm * widthPercent / 100, 0.1)),
+        h: round2(Math.max(naturalHeightMm * heightPercent / 100, 0.1)),
+        widthPercent,
+        heightPercent
+      } as LabelObject
+    }
+    return { ...object, ...centerBase }
+  }
   if (object.type === 'barcode') {
     const moved = modelMoveDelta(object, fabricObject, scale)
     if (moved) return { ...object, ...moved } as LabelObject
-    return { ...base, ...boxTopLeft(), ...syncQrXSize(object, fabricObject, width, height), ...syncBarcodeStretch(object, fabricObject) } as LabelObject
+    return {
+      ...base,
+      ...boxTopLeft(),
+      ...syncQrXSize(object, fabricObject, width, height),
+      ...syncBarcodeStretch(object, fabricObject)
+    } as LabelObject
   }
   return { ...object, ...base }
 }

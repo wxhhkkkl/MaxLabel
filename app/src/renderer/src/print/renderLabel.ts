@@ -144,6 +144,8 @@ export async function renderLabel(doc: LabelDoc, opts: RenderOptions): Promise<H
     output.setViewportTransform([zoom, 0, 0, zoom, 0, 0])
     const scene = resolveOutputScene(doc, opts)
     const images = new Set<fabric.Object>()
+    let imageCount = 0
+    let imageUsesThreshold = true
     for (const primitive of scene.primitives) {
       const object = await nativePrintText(primitive, opts) ?? await makeObject(materializeScenePrimitive(primitive), PX_PER_MM, {
         output: true,
@@ -154,7 +156,11 @@ export async function renderLabel(doc: LabelDoc, opts: RenderOptions): Promise<H
         barcodePrintDpi: opts.dpi,
         onPrintQualityWarning: opts.onQualityWarning
       })
-      if (opts.monochromeImages && primitive.kind === 'image' && object) images.add(object)
+      if (opts.monochromeImages && primitive.kind === 'image' && object) {
+        images.add(object)
+        imageCount += 1
+        if (primitive.object.monoMode !== 'threshold') imageUsesThreshold = false
+      }
       if (object) {
         reportQrClipped(primitive, object, scene, opts.onQualityWarning)
         addPrintObject(output, object, primitive.clipCell)
@@ -199,7 +205,7 @@ export async function renderLabel(doc: LabelDoc, opts: RenderOptions): Promise<H
         const rows = Math.min(64, result.height - y)
         const pixels = g.getImageData(0, y, result.width, rows)
         const coverage = source?.getImageData(0, y, result.width, rows)
-        ditherImagePixels(pixels.data, result.width, origin.x, origin.y + y, coverage?.data)
+        ditherImagePixels(pixels.data, result.width, origin.x, origin.y + y, coverage?.data, imageCount > 0 && imageUsesThreshold ? 'threshold' : 'dither')
         g.putImageData(pixels, 0, y)
       }
     }

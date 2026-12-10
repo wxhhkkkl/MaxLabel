@@ -5,7 +5,7 @@ import type { LabelDoc } from '@shared/domain/document'
 import type { PrinterConfig } from '@shared/domain/printer'
 import { buildCommands, buildResolvedCommands } from '@shared/print/engine'
 import { buildTSPL } from '@shared/print/tspl'
-import { sceneNeedsPageBitmap } from '@shared/print/capabilities'
+import { sceneNeedsPageBitmap, textNeedsBitmap } from '@shared/print/capabilities'
 import { attachSceneBitmaps, attachScenePageBitmap, resolvePrintScene } from '@shared/print/scene'
 import { dataCtx, printerConfig, sampleDoc, tinyMono } from '../../../helpers/factories'
 
@@ -298,6 +298,21 @@ describe('TSPL command output', () => {
     const page = attachScenePageBitmap(resolvePrintScene(sampleDoc(), dataCtx()), tinyMono(480, 320))
     const bitmap = buildTSPL(page, printerConfig({ driver: 'tspl', shiftXMm: 1, shiftYMm: -2, port: { type: 'file', encoding: 'utf8' } }), [], '0')
     expect(bitmap).not.toContain('SHIFT 8,-16')
+  })
+
+  it('品牌中文点阵字库按 TSPL 字体名直接输出，不再退回位图', () => {
+    const textObj = {
+      id: 'cn', type: 'text' as const, x: 2, y: 2, w: 40, h: 8, rotation: 0,
+      fontFamily: '宋体', fontSize: 5, bold: false, align: 'left' as const, color: '#000000',
+      printerFont: 'TSS24.BF2', source: { kind: 'constant' as const, value: '中文标签' }
+    }
+    const doc = sampleDoc({ objects: [textObj] })
+    const config = printerConfig({ driver: 'tspl', port: { type: 'file', encoding: 'gbk' } })
+    expect(textNeedsBitmap(textObj, '中文标签', config)).toBe(false)
+    const result = buildCommands(doc, config, { count: 1, copy: 1, title: '中文', datasets: {} })
+    const text = result.segments.filter((segment) => segment.type === 'text').map((segment) => segment.type === 'text' ? segment.str : '').join('\n')
+    expect(text).toContain('TSS24.BF2')
+    expect(text).not.toContain('BITMAP')
   })
 
   it('180° 软件旋转缺少整页位图时报错，不静默错位', () => {

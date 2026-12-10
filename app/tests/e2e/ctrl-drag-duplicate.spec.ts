@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Locator, type Page } from '@playwright/test'
 import { launchApp } from './fixtures/electron-app'
 
 async function createLabel(page: Page): Promise<void> {
@@ -6,6 +6,26 @@ async function createLabel(page: Page): Promise<void> {
   await page.locator('[data-testid="new-label-dialog"]').waitFor({ timeout: 10_000 })
   await page.locator('[data-testid="new-label-select"]').click()
   await expect(page.locator('[data-testid="toolbar"]')).toBeVisible({ timeout: 10_000 })
+}
+
+/** 当前画布选中对象的 id（多选时是全部成员）。 */
+async function selectedIds(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const raw = document.querySelector('[data-active-fabric-selection]')?.getAttribute('data-active-fabric-selection')
+    if (!raw) return []
+    try { return (JSON.parse(raw) as { ids?: string[] }).ids ?? [] } catch { return [] }
+  })
+}
+
+/** 放两个文本对象：左 (260,260)、右 (460,260)。返回 canvas locator。 */
+async function createTwoTexts(page: Page): Promise<Locator> {
+  const canvas = page.locator('canvas').first()
+  await page.locator('[data-tool="text"]').click()
+  await canvas.click({ position: { x: 260, y: 260 }, force: true })
+  await page.locator('[data-tool="text"]').click()
+  await canvas.click({ position: { x: 460, y: 260 }, force: true })
+  await page.waitForTimeout(300)
+  return canvas
 }
 
 /** 015 现场反馈：画布上 Ctrl+拖动对象应该复制出一个副本。 */
@@ -133,6 +153,144 @@ test('ctrl-drag duplicates a barcode (custom vector object)', async () => {
     await w.keyboard.press('Control+A')
     await w.keyboard.press('Control+C')
     await expect(w.locator('[data-testid="status-bar"]')).toHaveAttribute('title', /已复制 2 个对象/)
+  } finally {
+    await launched.close()
+  }
+})
+
+/** Ctrl 多选后拖动：整组一起复制，而不是只复制被按住的那个。 */
+test('ctrl-drag duplicates a multi-selection', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    await createLabel(w)
+    const canvas = await createTwoTexts(w)
+
+    // 选第一个，再 Ctrl+点第二个 → 多选两个。
+    await canvas.click({ position: { x: 280, y: 280 }, force: true })
+    await w.keyboard.down('Control')
+    await canvas.click({ position: { x: 480, y: 280 }, force: true })
+    await w.keyboard.up('Control')
+    await expect.poll(() => selectedIds(w)).toHaveLength(2)
+
+    const box = await canvas.boundingBox()
+    if (!box) throw new Error('canvas has no bounding box')
+    await w.mouse.move(box.x + 280, box.y + 280)
+    await w.keyboard.down('Control')
+    await w.mouse.down()
+    await w.mouse.move(box.x + 400, box.y + 360, { steps: 12 })
+    // 整组两个对象都留下影子。
+    await expect(w.locator('[data-ctrl-ghosts="2"]')).toHaveCount(1)
+    await w.mouse.up()
+    await w.keyboard.up('Control')
+
+    await expect(w.locator('[data-testid="status-bar"]')).toHaveAttribute('title', /已复制/)
+    await w.keyboard.press('Control+A')
+    await w.keyboard.press('Control+C')
+    await expect(w.locator('[data-testid="status-bar"]')).toHaveAttribute('title', /已复制 4 个对象/)
+  } finally {
+    await launched.close()
+  }
+})
+
+/** Ctrl 拖动未选中对象：先加入多选，再把整组一起复制。 */
+test('ctrl-drag starting on an unselected object selects it and duplicates the group', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    await createLabel(w)
+    const canvas = await createTwoTexts(w)
+
+    // 只选第一个。
+    await canvas.click({ position: { x: 280, y: 280 }, force: true })
+    await expect.poll(() => selectedIds(w)).toHaveLength(1)
+
+    const box = await canvas.boundingBox()
+    if (!box) throw new Error('canvas has no bounding box')
+    // 从第二个（未选中）开始 Ctrl+拖动：应当先并入多选，再整组复制。
+    await w.mouse.move(box.x + 480, box.y + 280)
+    await w.keyboard.down('Control')
+    await w.mouse.down()
+    await w.mouse.move(box.x + 600, box.y + 360, { steps: 12 })
+    await expect(w.locator('[data-ctrl-ghosts="2"]')).toHaveCount(1)
+    await w.mouse.up()
+    await w.keyboard.up('Control')
+
+    await expect(w.locator('[data-testid="status-bar"]')).toHaveAttribute('title', /已复制/)
+    await w.keyboard.press('Control+A')
+    await w.keyboard.press('Control+C')
+    await expect(w.locator('[data-testid="status-bar"]')).toHaveAttribute('title', /已复制 4 个对象/)
+  } finally {
+    await launched.close()
+  }
+})
+
+/** Ctrl+单击多选成员（不拖动）仍然取消该成员的选中。 */
+test('ctrl-click a selected member without dragging removes it from the selection', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    await createLabel(w)
+    const canvas = await createTwoTexts(w)
+    await canvas.click({ position: { x: 280, y: 280 }, force: true })
+    await w.keyboard.down('Control')
+    await canvas.click({ position: { x: 480, y: 280 }, force: true })
+    await w.keyboard.up('Control')
+    await expect.poll(() => selectedIds(w)).toHaveLength(2)
+
+    await w.keyboard.down('Control')
+    await canvas.click({ position: { x: 480, y: 280 }, force: true })
+    await w.keyboard.up('Control')
+    await expect.poll(() => selectedIds(w)).toHaveLength(1)
+  } finally {
+    await launched.close()
+  }
+})
+
+/** Ctrl+单击未选中对象只做多选，不应在左上角闪出一个位置错误的影子。 */
+test('ctrl multi-select creates no ghosts; ghosts appear at the object positions only while dragging', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    await createLabel(w)
+    const canvas = await createTwoTexts(w)
+    await canvas.click({ position: { x: 280, y: 280 }, force: true })
+    await expect.poll(() => selectedIds(w)).toHaveLength(1)
+
+    const box = await canvas.boundingBox()
+    if (!box) throw new Error('canvas has no bounding box')
+
+    // Ctrl+单击未选中对象（不拖动）：只做多选，不应产生任何影子/副本。
+    await w.mouse.move(box.x + 480, box.y + 280)
+    await w.keyboard.down('Control')
+    await w.mouse.down()
+    await w.waitForTimeout(250)
+    await expect(w.locator('[data-ctrl-ghosts]')).toHaveCount(0)
+    await w.mouse.up()
+    await w.keyboard.up('Control')
+    await expect.poll(() => selectedIds(w)).toHaveLength(2)
+
+    const selection = JSON.parse(
+      (await w.locator('[data-active-fabric-selection]').getAttribute('data-active-fabric-selection')) ?? '{}'
+    ) as { boxes?: Array<{ left: number; top: number }> }
+
+    // 真正 Ctrl+拖动后影子才出现，且落在两个对象原来的位置附近，不在左上角。
+    await w.mouse.move(box.x + 480, box.y + 280)
+    await w.keyboard.down('Control')
+    await w.mouse.down()
+    await w.mouse.move(box.x + 560, box.y + 340, { steps: 8 })
+    await expect(w.locator('[data-ctrl-ghosts="2"]')).toHaveCount(1)
+    const ghostBoxes = JSON.parse(
+      (await w.locator('[data-ctrl-ghost-boxes]').getAttribute('data-ctrl-ghost-boxes')) ?? '[]'
+    ) as Array<{ left: number; top: number }>
+    expect(ghostBoxes).toHaveLength(2)
+    for (const ghost of ghostBoxes) {
+      const near = (selection.boxes ?? []).some((selected) => Math.abs(selected.left - ghost.left) <= 6 && Math.abs(selected.top - ghost.top) <= 6)
+      expect(near).toBe(true)
+    }
+    await w.mouse.up()
+    await w.keyboard.up('Control')
+    await expect(w.locator('[data-ctrl-ghosts]')).toHaveCount(0)
   } finally {
     await launched.close()
   }

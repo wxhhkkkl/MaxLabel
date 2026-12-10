@@ -26,8 +26,11 @@ test('多选文字后加粗作用于全部选中对象', async () => {
     await w.locator('[data-testid="format-bar"] button[title="粗体"]').click()
     await w.waitForTimeout(400)
 
-    for (const position of [{ x: 260, y: 240 }, { x: 520, y: 300 }]) {
-      await canvas.click({ position, force: true })
+    // 对象在画布上的落点/包围盒随缩放变化，直接按图层行选中两个文字对象更稳定。
+    const rows = w.locator('[data-testid="layer-object-row"][data-object-type="text"]')
+    await expect(rows).toHaveCount(2)
+    for (let index = 0; index < 2; index += 1) {
+      await rows.nth(index).click()
       await w.waitForTimeout(200)
       await w.keyboard.press('Alt+Enter')
       await expect(w.locator('[data-testid="object-props-dialog"]')).toBeVisible({ timeout: 10_000 })

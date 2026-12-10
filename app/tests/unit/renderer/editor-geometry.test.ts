@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import * as fabric from 'fabric'
 import { describe, expect, it } from 'vitest'
 import type { GroupObj } from '@shared/domain/objects'
 import { boxAlignment, modelBoxOffset, syncFromFabric } from '@/features/canvas/syncFromFabric'
@@ -69,6 +70,27 @@ describe('Fabric ↔ model group geometry', () => {
     expect(boxAlignment(qr)).toEqual({ x: 'center', y: 'top' })
     // 人读文字在上方时图片顶边是文字，仍按 middle 回写。
     expect(boxAlignment(barcodeObject({ symbology: 'qrcode', barcodeOptions: { humanPosition: 'above' } }))).toEqual({ x: 'center', y: 'middle' })
+  })
+
+  it('keeps text position correct when it is temporarily inside an ActiveSelection', async () => {
+    const close = (actual: number, expected: number) => expect(Math.abs(actual - expected)).toBeLessThanOrEqual(0.02)
+    const text = textObject()
+    const rect = rectObject('r', 60, 4, 10, 10)
+    const fabricText = await makeObject(text, 1)
+    const fabricRect = await makeObject(rect, 1)
+    if (!fabricText || !fabricRect) throw new Error('objects were not created')
+    const before = syncFromFabric(text, fabricText, 1)
+
+    // 多选时 Fabric 会把对象放进 ActiveSelection：子对象的 left/top 变成组内局部坐标。
+    const selection = new fabric.ActiveSelection([fabricText, fabricRect])
+    selection.set({ left: Number(selection.left ?? 0) + 50, top: Number(selection.top ?? 0) + 30 })
+    selection.setCoords()
+
+    const synced = syncFromFabric(text, fabricText, 1)
+    close(synced.x - before.x, 50)
+    close(synced.y - before.y, 30)
+    close(synced.w, text.w)
+    close(synced.h, text.h)
   })
 
   it('moves nested groups without changing child geometry', async () => {

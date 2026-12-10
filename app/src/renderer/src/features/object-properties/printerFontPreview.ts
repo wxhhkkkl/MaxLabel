@@ -1,6 +1,7 @@
 import type { CommandSet } from '../../../../shared/domain/printer'
 import { SATO_FONT_METRICS } from '../../../../shared/print/sato'
 import { BPLA_FONT_METRICS } from '../../../../shared/print/bplaFonts'
+import { printerFontDisplayFamily, printerFontEntry } from '../../../../shared/print/printerFontCatalog'
 
 /**
  * 打印机内建字库的近似预览。
@@ -125,6 +126,8 @@ export interface PrinterFontPreview {
   fontSizePx: number
   /** 相对对象字号的水平拉伸，用来近似字库的格宽/格高比。 */
   scaleX: number
+  /** 中文点阵字库：提示文案与其他点阵字库不同。 */
+  chinese?: boolean
 }
 
 /**
@@ -134,14 +137,25 @@ export interface PrinterFontPreview {
 export function printerFontPreviewStyle(
   font: string | undefined,
   driver: CommandSet | undefined,
-  baseFontPx: number
+  baseFontPx: number,
+  brand?: string
 ): PrinterFontPreview | null {
+  const entry = printerFontEntry(font, driver, brand)
+  const displayFamily = printerFontDisplayFamily(font, driver, brand) ?? MONO_FONT_STACK
+  // 目录内的可缩放/中文点阵字库：按对象字号显示映射后的 Windows 字体。
+  if (entry?.scalable) {
+    return { fontFamily: displayFamily, fontSizePx: baseFontPx, scaleX: 1, chinese: entry.chinese === true }
+  }
   const metrics = printerFontMetrics(font, driver)
-  if (!metrics || metrics.scalable) return null
+  if (!metrics) {
+    return displayFamily ? { fontFamily: displayFamily, fontSizePx: baseFontPx, scaleX: 1, chinese: entry?.chinese === true } : null
+  }
+  if (metrics.scalable) return null
   const fontSizePx = Math.max(10, Math.min(48, baseFontPx * metrics.heightDots / BASE_HEIGHT_DOTS))
   return {
-    fontFamily: MONO_FONT_STACK,
+    fontFamily: displayFamily,
     fontSizePx,
-    scaleX: (metrics.widthDots / metrics.heightDots) / MONO_ASPECT
+    scaleX: (metrics.widthDots / metrics.heightDots) / MONO_ASPECT,
+    chinese: entry?.chinese === true
   }
 }

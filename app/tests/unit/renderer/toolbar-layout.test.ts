@@ -10,9 +10,9 @@ import {
 } from '@/editor/toolbarLayout'
 
 describe('toolbar registry and layout', () => {
-  it('registers eight groups and thirty-five buttons with unique keys', () => {
+  it('registers eight groups and thirty-six buttons with unique keys', () => {
     expect(TOOLBAR_GROUPS.map((group) => group.key)).toEqual(['file', 'edit', 'history', 'print', 'object', 'database', 'view', 'help'])
-    expect(TOOLBAR_BUTTONS).toHaveLength(35)
+    expect(TOOLBAR_BUTTONS).toHaveLength(36)
     const keys = TOOLBAR_BUTTONS.map((button) => button.key)
     expect(new Set(keys).size).toBe(keys.length)
     expect(TOOLBAR_BUTTONS.every((button) => TOOLBAR_GROUPS.some((group) => group.key === button.group))).toBe(true)
@@ -32,9 +32,14 @@ describe('toolbar registry and layout', () => {
       keys: { print: ' Ctrl+Shift+P ', new: '  ', unknown: 'Ctrl+1' }
     })
     expect(layout.order.slice(0, 3)).toEqual(['help', 'new', 'open'])
-    expect(layout.order).toHaveLength(35)
+    expect(layout.order).toHaveLength(36)
     expect(layout.hidden).toEqual(['open'])
     expect(layout.keys).toEqual({ print: 'Ctrl+Shift+P' })
+  })
+
+  it('inserts the new PDF button next to Image for layouts saved before it existed', () => {
+    const layout = normalizeToolbarLayout({ order: ['new', 'image', 'text', 'help'] })
+    expect(layout.order.indexOf('pdfImport')).toBe(layout.order.indexOf('image') + 1)
   })
 
   it('falls back to defaults for invalid input', () => {

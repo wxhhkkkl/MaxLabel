@@ -228,7 +228,13 @@ export async function fileToDataset(file: File, options: FileImportOptions = {})
     if (aoa.some((row) => row.length > MAX_DATASET_COLUMNS || row.some((cell) => String(cell).length > MAX_DATASET_CELL_LENGTH))) throw new Error('Excel 数据规模超过限制')
     const firstRow = aoa[0] ?? []
     const cols = hasHeader ? firstRow.map(String) : Array.from({ length: firstRow.length }, (_, index) => `列${index + 1}`)
-    return normalizeDataset({ name, columns: cols, rows: aoa.slice(hasHeader ? 1 : 0), ...(options.sourcePath ? { sourcePath: options.sourcePath } : {}) }, name)
+    return normalizeDataset({
+      name,
+      columns: cols,
+      rows: aoa.slice(hasHeader ? 1 : 0),
+      ...(options.sourcePath ? { sourcePath: options.sourcePath } : {}),
+      sourceFormat: { hasHeader, ...(sheetName ? { sheetName } : {}) }
+    }, name)
   }
   const text = decodeDelimitedText(await file.arrayBuffer(), options.encoding ?? 'auto')
   const ext = file.name.toLowerCase().split('.').pop()
@@ -238,5 +244,11 @@ export async function fileToDataset(file: File, options: FileImportOptions = {})
   const firstRow = rows[0] ?? []
   const width = rows.reduce((max, row) => Math.max(max, row.length), 0)
   const cols = Array.from({ length: width }, (_, index) => hasHeader ? firstRow[index] ?? '' : `列${index + 1}`)
-  return normalizeDataset({ name, columns: cols, rows: rows.slice(hasHeader ? 1 : 0), ...(options.sourcePath ? { sourcePath: options.sourcePath } : {}) }, name)
+  return normalizeDataset({
+    name,
+    columns: cols,
+    rows: rows.slice(hasHeader ? 1 : 0),
+    ...(options.sourcePath ? { sourcePath: options.sourcePath } : {}),
+    sourceFormat: { delimiter, encoding: options.encoding ?? 'auto', hasHeader }
+  }, name)
 }

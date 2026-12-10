@@ -4,7 +4,7 @@ import { launchApp } from './fixtures/electron-app'
 /**
  * 「新建标签」的介质由目标打印机类别决定（对齐真机 probe-09 / round-105）：
  * - Windows 页式打印机（激光/喷墨/PDF）→ 平张；
- * - Windows 驱动安装的标签机按打印机名称命中 → 卷筒；
+ * - 其余 Windows 驱动打印机（含认不出的标签机）默认 → 卷筒；
  * - 内置 LabelShop 打印机 → 卷筒。
  * 页面设置（左空/上空等）仍记住上次确认的值。
  */

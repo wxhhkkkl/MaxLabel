@@ -9,7 +9,7 @@ vi.mock('react', () => ({ useCallback: (fn: unknown) => fn }))
 
 type QueryResolver = (result: { ok: boolean; rows: Array<Record<string, string>>; error?: string }) => void
 
-function fixture() {
+function fixture(overrides: Partial<LabelDoc> = {}) {
   let doc: LabelDoc = {
     version: 1,
     name: 'test',
@@ -17,11 +17,14 @@ function fixture() {
     heightMm: 30,
     objects: [],
     connections: { db: { id: 'db', name: 'db', driver: 'sqlite', autoRefresh: true, sql: 'select', datasetName: 'db' } },
-    datasets: { db: { name: 'db', columns: ['id'], rows: [['1']] } }
+    datasets: { db: { name: 'db', columns: ['id'], rows: [['1']] } },
+    ...overrides
   }
   const requests: QueryResolver[] = []
+  const readDatasetSource = vi.fn(async (): Promise<{ ok: boolean; base64?: string; fileName?: string; message?: string }> => ({ ok: false, message: '源文件不存在' }))
   ;(globalThis as { window?: unknown }).window = {
     maxlabel: {
+      readDatasetSource,
       db: {
         query: () => new Promise<{ ok: boolean; rows: Array<Record<string, string>> }>((resolve) => requests.push(resolve)),
         cancel: async () => ({ ok: true })
@@ -47,6 +50,7 @@ function fixture() {
   }
   const statuses: string[] = []
   const saveDbSecret = vi.fn(async () => undefined)
+  const resetRecord = vi.fn()
   const management = useDataManagement({
     doc,
     active: 'tab',
@@ -61,15 +65,18 @@ function fixture() {
     },
     resetMutationGrouping: () => undefined,
     saveDbSecret,
+    resetRecord,
     setStatus: (status) => statuses.push(status),
     tr: (key, params) => translate('zh-CN', key, params)
   })
   return {
     management,
     requests,
+    readDatasetSource,
     tabsRef,
     statuses,
     saveDbSecret,
+    resetRecord,
     read: () => doc,
     edit(patch: (doc: LabelDoc) => LabelDoc) {
       doc = patch(doc)
@@ -83,6 +90,110 @@ it('removes a connection from the template without revoking its shared local cre
   f.management.handleConnectionDelete('db')
   expect(f.read().connections?.db).toBeUndefined()
   expect(f.saveDbSecret).not.toHaveBeenCalled()
+})
+
+describe('record cursor after database updates', () => {
+  it.each([
+    ['dataset import', (f: ReturnType<typeof fixture>) => f.management.handleDataImport({ name: 'new', columns: ['id'], rows: [['1']] })],
+    ['dataset replacement', (f: ReturnType<typeof fixture>) => f.management.handleImportReplace('db', { name: 'db', columns: ['id'], rows: [['2']] })],
+    ['replace all datasets', (f: ReturnType<typeof fixture>) => f.management.handleDataReplaceAll({ name: 'only', columns: ['id'], rows: [['3']] })],
+    ['dataset deletion', (f: ReturnType<typeof fixture>) => f.management.handleDataDelete('db')]
+  ])('moves the current record back to the first row after %s', (_label, update) => {
+    const f = fixture()
+    update(f)
+    expect(f.resetRecord).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the current record after a manual database refresh', async () => {
+    const f = fixture()
+    const pending = f.management.handleDbRefresh()
+    await Promise.resolve()
+    f.requests[0]({ ok: true, rows: [{ id: '2' }] })
+    await pending
+    expect(f.resetRecord).not.toHaveBeenCalled()
+  })
+
+  it('manual refresh re-queries SQL connections even when print auto-refresh is off', async () => {
+    const f = fixture({ connections: { db: { id: 'db', name: 'db', driver: 'sqlite', autoRefresh: false, sql: 'select', datasetName: 'db' } } })
+    const pending = f.management.handleDbRefresh()
+    await Promise.resolve()
+    expect(f.requests).toHaveLength(1)
+    f.requests[0]({ ok: true, rows: [{ id: '2' }] })
+    await pending
+    expect(f.read().datasets?.db.rows).toEqual([['2']])
+    expect(f.resetRecord).not.toHaveBeenCalled()
+  })
+
+  it('reports when there is no SQL connection to refresh', async () => {
+    const f = fixture({ connections: {} })
+    await f.management.handleDbRefresh()
+    expect(f.statuses.at(-1)).toMatch(/没有可更新的数据库连接/)
+    expect(f.resetRecord).not.toHaveBeenCalled()
+  })
+
+  it('manual refresh re-reads CSV/TXT/Excel datasets from their source file', async () => {
+    const f = fixture({
+      connections: {},
+      datasets: {
+        file: {
+          name: 'file',
+          columns: ['old'],
+          rows: [['old']],
+          sourcePath: 'C:/data/items.csv',
+          sourceFormat: { delimiter: ';', hasHeader: true }
+        }
+      }
+    })
+    f.readDatasetSource.mockResolvedValueOnce({
+      ok: true,
+      base64: Buffer.from('名称;数量\n苹果;12\n梨;8', 'utf8').toString('base64'),
+      fileName: 'items.csv'
+    })
+    await f.management.handleDbRefresh()
+    expect(f.readDatasetSource).toHaveBeenCalledWith('C:/data/items.csv')
+    expect(f.read().datasets?.file.columns).toEqual(['名称', '数量'])
+    expect(f.read().datasets?.file.rows).toEqual([['苹果', '12'], ['梨', '8']])
+    expect(f.read().datasets?.file.name).toBe('file')
+    expect(f.resetRecord).not.toHaveBeenCalled()
+    expect(f.statuses.at(-1)).toMatch(/数据库已更新/)
+  })
+
+  it('reports a missing source file and keeps the existing dataset', async () => {
+    const f = fixture({
+      connections: {},
+      datasets: { file: { name: 'file', columns: ['a'], rows: [['1']], sourcePath: 'C:/data/missing.csv' } }
+    })
+    await f.management.handleDbRefresh()
+    expect(f.statuses.at(-1)).toMatch(/更新数据集.*失败/)
+    expect(f.read().datasets?.file.rows).toEqual([['1']])
+    expect(f.resetRecord).not.toHaveBeenCalled()
+  })
+
+  it('print-time auto refresh does not read file datasets', async () => {
+    const f = fixture({
+      connections: {},
+      datasets: { file: { name: 'file', columns: ['a'], rows: [['1']], sourcePath: 'C:/data/items.csv' } }
+    })
+    await f.management.refreshAutoDb()
+    expect(f.readDatasetSource).not.toHaveBeenCalled()
+  })
+
+  it('print-time auto refresh still skips connections without autoRefresh', async () => {
+    const f = fixture({ connections: { db: { id: 'db', name: 'db', driver: 'sqlite', autoRefresh: false, sql: 'select', datasetName: 'db' } } })
+    const result = await f.management.refreshAutoDb()
+    expect(result.error).toBeNull()
+    expect(f.requests).toHaveLength(0)
+    expect(f.read().datasets?.db.rows).toEqual([['1']])
+  })
+
+  it('keeps the current record when the print-time auto-refresh runs', async () => {
+    const f = fixture()
+    const pending = f.management.refreshAutoDb()
+    await Promise.resolve()
+    f.requests[0]({ ok: true, rows: [{ id: '2' }] })
+    await pending
+    expect(f.resetRecord).not.toHaveBeenCalled()
+  })
 })
 
 describe('database auto-refresh', () => {
@@ -158,6 +269,7 @@ describe('dataset column normalization and field rename', () => {
       },
       resetMutationGrouping: () => undefined,
       saveDbSecret: async () => undefined,
+      resetRecord: () => undefined,
       setStatus: (status) => statuses.push(status),
       tr: (key, params) => translate('zh-CN', key, params)
     })

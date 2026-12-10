@@ -64,6 +64,37 @@ test('creates a layer, renames and hides it, then reopens the panel from the Vie
   }
 })
 
+test('图层对象行的上下移按钮按显示顺序移动，最后一项也能上移', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    await createLabel(w)
+    const canvas = w.locator('canvas').first()
+    await w.locator('[data-tool="text"]').click()
+    await canvas.click({ position: { x: 260, y: 240 }, force: true })
+    await w.waitForTimeout(200)
+    await w.locator('[data-tool="text"]').click()
+    await canvas.click({ position: { x: 520, y: 320 }, force: true })
+    await expect(w.locator('[data-testid="layer-object-row"]')).toHaveCount(2)
+
+    const ids = () => w.locator('[data-testid="layer-object-row"]').evaluateAll((rows) =>
+      rows.map((row) => row.getAttribute('data-object-id')))
+    const initial = await ids()
+    expect(initial).toHaveLength(2)
+    const lastId = initial[1]
+
+    // 列表显示顺序与 z 序相反：最后一行是最底层，↑ 应与上一行交换（以前方向反了，最后一项点 ↑ 无反应）。
+    await w.locator('[data-testid="layer-object-row"]').nth(1).getByTitle('上移一层').click()
+    await expect.poll(ids).toEqual([lastId, initial[0]])
+
+    // 现在它在第一行，↓ 应回到原来的顺序。
+    await w.locator('[data-testid="layer-object-row"]').first().getByTitle('下移一层').click()
+    await expect.poll(ids).toEqual(initial)
+  } finally {
+    await launched.close()
+  }
+})
+
 test('deleting a non-empty layer asks for confirmation and removes it together with its objects', async () => {
   const launched = await launchApp()
   const w = launched.window

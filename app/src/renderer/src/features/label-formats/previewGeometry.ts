@@ -17,6 +17,9 @@ export interface PreviewGeometry {
   totalGridH: number
   originX: number
   originY: number
+  /** 预览要涵盖的内容范围：纸张与标签网格的并集（网格大于纸张时不能裁掉）。 */
+  contentW: number
+  contentH: number
   /** 页面四周留白（每边，viewBox 单位）。 */
   margin: number
   viewW: number
@@ -77,6 +80,10 @@ export function computePreviewGeometry(
     ? Math.max(0, (pageH - totalGridH) / 2)
     : record.pageTopMm || Math.max(0, (pageH - totalGridH) / 2)
   const originY = fitOrigin(preferredTop, pageH, totalGridH)
+  // 网格可能比纸张大（例如平张选了 A5 但行×列仍按 A4 排版）：预览必须把整版网格
+  // 都放进 viewBox，否则超出的标签会被直接裁掉、序号也看不全。
+  const contentW = Math.max(pageW, originX + totalGridW)
+  const contentH = Math.max(pageH, originY + totalGridH)
   return {
     previewW,
     previewH,
@@ -91,9 +98,11 @@ export function computePreviewGeometry(
     totalGridH,
     originX,
     originY,
+    contentW,
+    contentH,
     margin,
-    viewW: pageW + margin * 2,
-    viewH: pageH + margin * 2,
+    viewW: contentW + margin * 2,
+    viewH: contentH + margin * 2,
     rollSliceH
   }
 }

@@ -8,6 +8,9 @@ export const MAX_DRIVER_PAGES = 10000
 export const MAX_DRIVER_PAGE_BYTES = 64 * 1024 * 1024
 /** 防止异常 DPI/尺寸组合在浏览器中分配失控的画布。 */
 export const MAX_RENDER_PIXELS = 40_000_000
+/** 文本/CSV/Excel 数据源文件读取上限（导入与「更新数据库」重新读取共用）。 */
+export const MAX_DATASET_SOURCE_BYTES = 64 * 1024 * 1024
+
 export const MAX_IMAGE_DECOMPRESSED_BYTES = 32 * 1024 * 1024
 export const MAX_IMAGE_PIXELS = 40_000_000
 /** 打印机「工具」页「发送文件到打印机」允许的单文件上限（指令/固件文件都很小）。 */

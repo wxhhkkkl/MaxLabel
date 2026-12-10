@@ -1,6 +1,6 @@
 {
   "name": "maxlabel",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "MaxLabel —— 桌面端条码标签设计打印软件（LabelShop 操作兼容）",
   "main": "./out/main/index.js",
   "author": "MaxLabel",
@@ -127,6 +127,7 @@
     "iconv-lite": "^0.7.3",
     "koffi": "^3.3.8",
     "mysql2": "^3.24.6",
+    "pdfjs-dist": "^6.5.438",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "serialport": "^13.0.0",

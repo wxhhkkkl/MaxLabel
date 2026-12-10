@@ -89,6 +89,8 @@ const api: MaxLabelAPI = {
     ipcRenderer.invoke(IPC_CHANNELS.logPrint, payload),
   listPrintLogs: () => ipcRenderer.invoke(IPC_CHANNELS.logList),
   readImage: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.imageRead, filePath),
+  readPdfFile: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.pdfRead, filePath),
+  readDatasetSource: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.datasetReadSource, filePath),
   fetchCloudImage: (reference: string) => ipcRenderer.invoke(IPC_CHANNELS.imageFetchCloud, reference),
   exportImagesToDirectory: (payload: Parameters<MaxLabelAPI['exportImagesToDirectory']>[0]) => ipcRenderer.invoke(IPC_CHANNELS.imageExportToDirectory, payload),
   pickFile: (opts?: { filters?: Array<{ name: string; extensions: string[] }> }) => ipcRenderer.invoke(IPC_CHANNELS.pickFile, opts),

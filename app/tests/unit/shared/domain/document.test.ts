@@ -84,6 +84,43 @@ describe('document normalization', () => {
     expect((normalized.objects[0] as { printerFont?: string }).printerFont).toBe('Font4')
   })
 
+  it('preserves an explicitly opaque image background (backgroundTransparent=false)', () => {
+    const image = {
+      id: 'img', type: 'image', x: 0, y: 0, w: 10, h: 10, rotation: 0,
+      src: 'data:image/png;base64,AA==', imgType: 'embed', backgroundTransparent: false
+    }
+    const normalized = normalizeDocument({ ...sampleDoc(), objects: [image] })
+    expect((normalized.objects[0] as { backgroundTransparent?: boolean }).backgroundTransparent).toBe(false)
+  })
+
+  it('keeps the PDF/document monochrome threshold mode and ignores unknown values', () => {
+    const base = { id: 'img', type: 'image', x: 0, y: 0, w: 10, h: 10, rotation: 0, src: 'data:image/png;base64,AA==', imgType: 'embed' }
+    const threshold = normalizeDocument({ ...sampleDoc(), objects: [{ ...base, monoMode: 'threshold' }] })
+    expect((threshold.objects[0] as { monoMode?: string }).monoMode).toBe('threshold')
+    const bogus = normalizeDocument({ ...sampleDoc(), objects: [{ ...base, monoMode: 'bogus' }] })
+    expect((bogus.objects[0] as { monoMode?: string }).monoMode).toBeUndefined()
+  })
+
+  it('keeps file import options used to re-read CSV/TXT/Excel sources', () => {
+    const saved = normalizeDocument({
+      ...sampleDoc(),
+      datasets: {
+        d: {
+          name: 'd', columns: ['a'], rows: [['1']],
+          sourcePath: 'C:\data\items.csv',
+          sourceFormat: { delimiter: ';', encoding: 'gb18030', hasHeader: false, sheetName: 'Sheet2' }
+        }
+      }
+    })
+    expect(saved.datasets?.d.sourceFormat).toEqual({ delimiter: ';', encoding: 'gb18030', hasHeader: false, sheetName: 'Sheet2' })
+
+    const bogus = normalizeDocument({
+      ...sampleDoc(),
+      datasets: { d: { name: 'd', columns: ['a'], rows: [['1']], sourceFormat: { delimiter: '|', encoding: 'bogus', hasHeader: 'yes' } } }
+    })
+    expect(bogus.datasets?.d.sourceFormat).toBeUndefined()
+  })
+
   it('clamps DPI and strips empty database passwords', () => {
     const normalized = normalizeDocument({
       ...sampleDoc(),

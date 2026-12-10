@@ -100,6 +100,42 @@ export function commandSetOfCatalogEntry(entry: PrinterCatalogEntry): CommandSet
   return commandSetForLanguageFamily(family) ?? 'tspl'
 }
 
+/** 打印机品牌（用于字体页按品牌列出内建字库，对标 LabelShop 的按机型过滤）。 */
+const PRINTER_BRAND_ALIASES: Array<[RegExp, string]> = [
+  [/zebra|斑马/i, 'Zebra'],
+  [/zenpert|\btsc\b/i, 'TSC'],
+  [/toshiba|\btec\b|东芝/i, 'TOSHIBA-TEC'],
+  [/gprinter|佳博/i, 'Gprinter'],
+  [/xprinter|芯烨/i, 'XPrinter'],
+  [/hprt|汉印/i, 'HPRT'],
+  [/sato|clnx|佐藤/i, 'SATO'],
+  [/argox|立象/i, 'Argox'],
+  [/godex|科诚|ezpl/i, 'GoDEX'],
+  [/postek|博思得|pple/i, 'Postek'],
+  [/snbc|新北洋|bpla|bple|bplz/i, 'SNBC'],
+  [/jqtek|济强|\bjpl\b/i, 'JQTEK'],
+  [/zicox|芝柯/i, 'ZICOX'],
+  [/aiyin|爱印互联/i, 'AIYIN'],
+  [/\bizm\b|映之美/i, 'iZM'],
+  [/rego|瑞工/i, 'REGO'],
+  [/weiting|维庭/i, 'Weiting'],
+  [/qirui|iprt|启锐/i, 'QIRUI'],
+  [/leden|雷丹|\bapl\b/i, 'Leden'],
+  [/sprt|斯普瑞特/i, 'SPRT'],
+  [/\brta\b/i, 'RTA'],
+  [/\bzj\b|资江|ziji/i, 'ZJ'],
+  [/printronix|普印力|\bpgl\b/i, 'Printronix']
+]
+
+export function printerBrandOf(printer: Pick<PrinterConfig, 'profile' | 'model' | 'printerName'>): string | undefined {
+  const text = `${printer.profile ?? ''} ${printer.model ?? ''} ${printer.printerName ?? ''}`.trim()
+  if (!text) return undefined
+  for (const [pattern, brand] of PRINTER_BRAND_ALIASES) {
+    if (pattern.test(text)) return brand
+  }
+  return undefined
+}
+
 /** 把已安装的 内置驱动打印机翻译成打印链路用的 PrinterConfig（分辨率/指令集/型号随条目走）。 */
 export function configFromCatalogEntry(entry: PrinterCatalogEntry, base: PrinterConfig = defaultPrinterConfig(), usbPort?: string): PrinterConfig {
   return {
@@ -168,23 +204,32 @@ export function isBuiltInPrinter(printer: PrinterConfig | undefined | null): boo
   return installedBuiltInPrinters().some((entry) => entry.name === name)
 }
 
-/** 卷筒式标签打印机的驱动名（装的是这类 Windows 驱动时同样按卷筒处理）。 */
-const ROLL_PRINTER_PATTERN = /(佳博|gprinter|gp[-\s]*\d|zebra|斑马|xprinter|芯烨|hprt|汉印|tsc|argox|立象|zenpert|新北洋|北洋|snbc|btp|label)/i
+/**
+ * 常见**平张页式/虚拟打印机**的品牌与型号特征。
+ *
+ * 默认口径是「卷筒」：只有明确识别为页式打印机（激光/喷墨/PDF/虚拟打印）时才判平张；
+ * 认不出的名称一律按卷筒，避免新装的标签机被默认成 A4。同品牌同时有卷筒系列的，
+ * 只匹配页式系列：Brother HL/MFC/DCP（QL/TD 是标签机）、EPSON L/ET/WF/XP/SC/ST
+ * （TM 是票据卷筒）、TOSHIBA e-STUDIO（B-EX/B-SA 是标签机）。
+ */
+const SHEET_PRINTER_PATTERN = /(\bhp\b|hp\d|惠普|laserjet|officejet|deskjet|designjet|pagewide|smart\s*tank|neverstop|canon|佳能|pixma|maxify|imageclass|imagerunner|imagepress|lbp|brother[-_\s]*(?:hl|mfc|dcp)|兄弟[-_\s]*(?:hl|mfc|dcp)|epson[-_\s]*(?:l|et|wf|xp|sc|st)[-_\s]*\d|爱普生[-_\s]*(?:l|et|wf|xp|sc|st)[-_\s]*\d|ecotank|workforce|stylus|surecolor|expression|ricoh|理光|kyocera|京瓷|xerox|施乐|lexmark|利盟|konica|minolta|美能达|sharp|夏普|samsung|三星|\bdell\b|pantum|奔图|lenovo|联想|fuji\s*xerox|富士施乐|e-?studio|print\s*to\s*pdf|xps\s*document|onenote|\bfax\b|\bpdf\b|virtual|虚拟)/i
 
 /**
- * 打印机名称是否命中卷筒标签机品牌。
- * 「选择标签格式」页对 Windows 驱动安装的标签机也按名称命中判断（真机帮助：
- * LabelShop 通过驱动程序识别平张页式 / 卷筒式标签打印机）。
+ * 打印机名称是否按**卷筒标签机**处理（默认口径）。
+ * 「选择标签格式」页对 Windows 驱动安装的打印机按名称识别（真机帮助：
+ * LabelShop 通过驱动程序识别平张页式 / 卷筒式标签打印机）；只有命中
+ * `SHEET_PRINTER_PATTERN` 的才判平张，其余（含未知品牌）都按卷筒。
  */
 export function isRollPrinterName(name: string | undefined | null): boolean {
-  return ROLL_PRINTER_PATTERN.test(name ?? '')
+  return !SHEET_PRINTER_PATTERN.test(name ?? '')
 }
 
 /**
  * 当前文档绑定的打印机是**卷筒式标签打印机**吗？
  * 真机（`PROBE-round112.md`）：卷筒格式的「标签格式设置 → 标签」页里 **`行数(R)` 是灰的**（`[1 列]`，没有行数），
  * 而 `列数(C)` 可设置 —— 与帮助一致（标签打印机下行数没有意义）。
- * 判定口径与「选择标签格式」页一致：内置驱动打印机（内置驱动）→ 卷筒；Windows 打印机按驱动名识别。
+ * 判定口径与「选择标签格式」页一致：内置驱动打印机（内置驱动）→ 卷筒；Windows 打印机默认卷筒，
+ * 只有明确识别为平张页式打印机时才判平张。
  */
 export function isRollPrinter(printer: PrinterConfig | undefined | null): boolean {
   if (!printer) return false

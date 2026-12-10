@@ -92,6 +92,21 @@ export const MAX_DOCUMENT_OBJECTS = 10000
 export const MAX_DOCUMENT_GROUP_DEPTH = 32
 export const MAX_DOCUMENT_DATASETS = 1000
 
+function normalizeDatasetSourceFormat(value: unknown): Dataset['sourceFormat'] {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const raw = value as Record<string, unknown>
+  const out: NonNullable<Dataset['sourceFormat']> = {}
+  if (raw.delimiter === ',' || raw.delimiter === '	' || raw.delimiter === ';') out.delimiter = raw.delimiter
+  if (typeof raw.encoding === 'string' && ['auto', 'local', 'utf-8', 'gb18030', 'utf-16le', 'utf-16be'].includes(raw.encoding)) {
+    out.encoding = raw.encoding
+  } else if (typeof raw.encoding === 'number' && Number.isFinite(raw.encoding) && raw.encoding >= 1 && raw.encoding <= 65535) {
+    out.encoding = Math.floor(raw.encoding)
+  }
+  if (typeof raw.hasHeader === 'boolean') out.hasHeader = raw.hasHeader
+  if (typeof raw.sheetName === 'string' && raw.sheetName.trim() && raw.sheetName.length <= 255) out.sheetName = raw.sheetName.trim()
+  return Object.keys(out).length ? out : undefined
+}
+
 export function normalizeDataset(value: unknown, name: string): Dataset {
   if (!isRecord(value)) throw new Error(`数据集“${name}”格式无效`)
   const rawColumns = Array.isArray(value.columns) ? value.columns.map(String) : []
@@ -123,7 +138,14 @@ export function normalizeDataset(value: unknown, name: string): Dataset {
   // 源文件路径只用于「查看文件」：缺失/超长时静默丢弃，不让旧模板或坏数据打不开。
   const rawSource = typeof value.sourcePath === 'string' ? value.sourcePath.trim() : ''
   const sourcePath = rawSource && rawSource.length <= 4096 ? rawSource : undefined
-  return { name: datasetName || name, columns, rows, ...(sourcePath ? { sourcePath } : {}) }
+  const sourceFormat = normalizeDatasetSourceFormat(value.sourceFormat)
+  return {
+    name: datasetName || name,
+    columns,
+    rows,
+    ...(sourcePath ? { sourcePath } : {}),
+    ...(sourceFormat ? { sourceFormat } : {})
+  }
 }
 
 /** Remove connection secrets before a document is persisted or uploaded. */
@@ -397,7 +419,8 @@ function normalizeObject(value: unknown, path: string, ids: Set<string>, nextId:
     ...(value.note === undefined ? {} : { note: boundedString(value.note, '', 1024, `${path}.note`) }),
     // 真机「常规」页的 `对象名称标识：`（probe-44-two-objects-tree.txt）—— 可读标识，不参与渲染/打印。
     ...(value.name === undefined ? {} : { name: boundedString(value.name, '', 128, `${path}.name`) }),
-    ...(value.backgroundTransparent === true ? { backgroundTransparent: true } : {})
+    // 显式 false（不透明）也要保留：图片靠它决定是否抠背景/填白底。
+    ...(typeof value.backgroundTransparent === 'boolean' ? { backgroundTransparent: value.backgroundTransparent } : {})
   }
   if (value.type === 'group') {
     if (!Array.isArray(value.children) || value.children.length > MAX_DOCUMENT_OBJECTS) throw new Error(`${path}分组子对象无效`)
@@ -522,7 +545,7 @@ function normalizeObject(value: unknown, path: string, ids: Set<string>, nextId:
     const imgType = value.imgType === 'link' || value.imgType === 'datasource' ? value.imgType : 'embed'
     const imageFit = value.imageFit === 'original' || value.imageFit === 'scale' || value.imageFit === 'fitBox' ? value.imageFit : 'fit'
     const imageAlign = ['center', 'topLeft', 'topCenter', 'topRight', 'middleRight', 'bottomRight', 'bottomCenter', 'bottomLeft', 'middleLeft'].includes(String(value.imageAlign)) ? value.imageAlign : 'center'
-    return { ...base, src: boundedString(value.src, '', 64 * 1024 * 1024, `${path}.src`), imgType, imageFit, ...(value.keepAspect === undefined ? {} : { keepAspect: value.keepAspect === true }), ...(imageAlign ? { imageAlign } : {}), ...(value.widthPercent === undefined ? {} : { widthPercent: boundedNumber(value.widthPercent, 100, 1, 1000, `${path}.widthPercent`) }), ...(value.heightPercent === undefined ? {} : { heightPercent: boundedNumber(value.heightPercent, 100, 1, 1000, `${path}.heightPercent`) }), ...(value.linkPath === undefined ? {} : { linkPath: boundedString(value.linkPath, '', 4096, `${path}.linkPath`) }), ...(typeof value.cloudImage === 'string' && value.cloudImage ? { cloudImage: boundedString(value.cloudImage, '', 255, `${path}.cloudImage`) } : {}), ...(value.source === undefined ? {} : { source }) } as LabelObject
+    return { ...base, src: boundedString(value.src, '', 64 * 1024 * 1024, `${path}.src`), imgType, imageFit, ...(value.keepAspect === undefined ? {} : { keepAspect: value.keepAspect === true }), ...(imageAlign ? { imageAlign } : {}), ...(value.widthPercent === undefined ? {} : { widthPercent: boundedNumber(value.widthPercent, 100, 1, 1000, `${path}.widthPercent`) }), ...(value.heightPercent === undefined ? {} : { heightPercent: boundedNumber(value.heightPercent, 100, 1, 1000, `${path}.heightPercent`) }), ...(value.linkPath === undefined ? {} : { linkPath: boundedString(value.linkPath, '', 4096, `${path}.linkPath`) }), ...(typeof value.cloudImage === 'string' && value.cloudImage ? { cloudImage: boundedString(value.cloudImage, '', 255, `${path}.cloudImage`) } : {}), ...(value.source === undefined ? {} : { source }), ...(value.monoMode === 'threshold' || value.monoMode === 'dither' ? { monoMode: value.monoMode } : {}) } as LabelObject
   }
   return base as LabelObject
 }

@@ -80,6 +80,15 @@ function fabricTransformSnapshot(target: fabric.Object, zoom: number): string {
   })
 }
 
+/** 选择框快照（DOM 只读镜像）：多选组的大框已关闭，仅成员各自显示小框。 */
+function selectionFrameSnapshot(fc: fabric.Canvas, objects: fabric.Object[]): { groupFrame: boolean; memberFrames: number } {
+  const active = fc.getActiveObject()
+  return {
+    groupFrame: active instanceof fabric.ActiveSelection ? Boolean(active.hasBorders || active.hasControls) : false,
+    memberFrames: objects.filter((object) => object.hasBorders !== false).length
+  }
+}
+
 
 
 const CREATION_TOOLS = new Set(['barcode', 'text', 'line', 'diagonal', 'rect', 'image', 'table', 'rfid'])
@@ -136,9 +145,16 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
   // Ctrl+拖拽复制：mousedown 时记下被拖对象及其拖动前的 mm 坐标，mouseup 时据此补一份副本。
   const ctrlDragRef = useRef<{ ids: string[]; positions: Record<string, { x: number; y: number }> } | null>(null)
   const ctrlDragMovedRef = useRef(false)
+  // Ctrl 按下瞬间的选中状态（Fabric 在多选上 Ctrl+点会先把成员剔除，需在 down:before 里留底）。
+  const ctrlDownRef = useRef<{ active: fabric.Object[]; member: fabric.Object | null; memberWasSelected: boolean } | null>(null)
+  // Ctrl+单击多选成员但没拖动时，松手要补回 Fabric 原本的「取消该成员选中」。
+  const ctrlToggleRef = useRef<fabric.Object | null>(null)
   // Ctrl+拖拽时留在原位的「影子」对象（非交互，松手即撤）与作废用的 token。
   const ctrlGhostsRef = useRef<fabric.Object[]>([])
   const ctrlGhostTokenRef = useRef(0)
+  // 影子的源对象和按下瞬间的场景中心：真正拖动后才克隆，Ctrl+单击不产生任何副本。
+  const ctrlGhostSourcesRef = useRef<Array<{ source: fabric.Object; center: fabric.Point }>>([])
+  const ctrlGhostsSpawnedRef = useRef(false)
   // 拖动/缩放结束（object:modified）触发的 doc 同步应跳过全量重建，避免闪烁与条码回缩
   const suppressRedrawRef = useRef(false)
   // 这一轮尺寸真的变过的对象：松手后要就地重画。拖动过程中 fabric 是整张拉伸，
@@ -165,6 +181,47 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
   dblClickRef.current = onDoubleClick
   blankDblClickRef.current = onBlankDoubleClick
   ctrlDragDuplicateRef.current = onCtrlDragDuplicate
+
+  /**
+   * 对象附加说明：只画在编辑画布上（打印场景不包含），显示在对象左上角；
+   * 对象被选中时不显示，避免挡住所选框。只取说明的第一行（LabelShop 帮助口径）。
+   */
+  const syncNoteOverlays = (fc: fabric.Canvas) => {
+    for (const note of fc.getObjects().filter((object) => (object as fabric.Object & { dataId?: string }).dataId === '__note__')) {
+      fc.remove(note)
+    }
+    const active = new Set(fc.getActiveObjects())
+    const notes: Array<{ id: string; left: number; top: number; text: string }> = []
+    for (const object of flattenObjects(docRef.current.objects)) {
+      const text = object.note?.split(/\r?\n/)[0]?.trim()
+      if (!text || !isObjectVisible(docRef.current, object)) continue
+      const found = findFabricObjectById(fc.getObjects(), object.id)
+      if (!found) continue
+      // 对象本身或其所属组合被选中时都不显示（否则组选中时子对象的说明仍会露出来）。
+      if (active.has(found.object) || active.has(found.root)) continue
+      const rect = found.object.getBoundingRect()
+      const note = new fabric.Text(text, {
+        left: rect.left,
+        top: rect.top,
+        originX: 'left',
+        originY: 'top',
+        fontSize: 9,
+        fontFamily: 'Microsoft YaHei',
+        fill: '#111111',
+        backgroundColor: '#FFF3A8',
+        padding: 2,
+        selectable: false,
+        evented: false,
+        objectCaching: false
+      })
+      ;(note as fabric.Text & { dataId?: string }).dataId = '__note__'
+      fc.add(note)
+      notes.push({ id: object.id, left: rect.left, top: rect.top, text })
+    }
+    if (notes.length) rootRef.current?.setAttribute('data-object-notes', JSON.stringify(notes))
+    else rootRef.current?.removeAttribute('data-object-notes')
+    fc.requestRenderAll()
+  }
 
   /**
    * 按 id 把整组选中装回 Fabric。文档重建（对齐/尺寸/间距/旋转等命令都会重建）
@@ -195,11 +252,13 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
       primaryId: primary,
       zoom: zoomRef.current,
       cornerColors: roots.map((_, index) => index === 0 ? '#1E90FF' : '#333333'),
+      ...selectionFrameSnapshot(fc, roots),
       boxes: roots.map((object) => {
         const rect = object.getBoundingRect()
         return { id: String((object as fabric.Object & { dataId?: string }).dataId), left: rect.left, top: rect.top, width: rect.width, height: rect.height }
       })
     }))
+    syncNoteOverlays(fc)
     fc.requestRenderAll()
   }
 
@@ -249,6 +308,10 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
         hasRotatingPoint: false,
         centeredRotation: true
       })
+      // 多选只显示每个成员自己的小框，不画整组的包围框和缩放句柄。
+      // ActiveSelection 会逐个成员渲染边框，关掉组框即可，单选不受影响。
+      fabric.ActiveSelection.ownDefaults.hasBorders = false
+      fabric.ActiveSelection.ownDefaults.hasControls = false
       fabricDefaultsApplied = true
     }
 
@@ -408,7 +471,14 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
     const ALIGN_THRESHOLD = 5 // px
     canvas.on('object:moving', (e: any) => {
       // 只有真的被拖动了才算 Ctrl+拖拽复制（Ctrl+单击不该凭空多出一个对象）。
-      if (ctrlDragRef.current) ctrlDragMovedRef.current = true
+      if (ctrlDragRef.current) {
+        ctrlDragMovedRef.current = true
+        // 影子也在第一次真正移动时才画，Ctrl+单击不会产生任何克隆。
+        if (!ctrlGhostsSpawnedRef.current) {
+          ctrlGhostsSpawnedRef.current = true
+          spawnCtrlGhosts()
+        }
+      }
       clearGuides()
       const obj = e.target as fabric.Object | undefined
       if (!obj || String((obj as any).dataId ?? '').startsWith('__')) return
@@ -582,6 +652,7 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
         primaryId: ids[0],
         zoom: zoomRef.current,
         cornerColors: objects.map((obj: any) => String(obj.cornerColor ?? '')),
+        ...selectionFrameSnapshot(canvas, objects),
         // 可见包围盒（画布 px）：对齐回归用，也是“用户看到的边界”的单一事实来源。
         boxes: objects.map((obj) => {
           const rect = obj.getBoundingRect()
@@ -600,6 +671,7 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
         }
       })
       publishSelectionState(sel)
+      syncNoteOverlays(canvas)
     }
     const resetSelectionHandles = () => {
       const fc = canvasRef.current
@@ -617,6 +689,8 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
     // 原版 rule (Shift-click the only selected object clears it) stable
     // across both cases.
     let shiftClearTarget: fabric.Object | null = null
+    // 点击前的选中集判定：Fabric 要到 down 处理链内部才改选中态。
+    let shiftDownCandidate: fabric.Object | null = null
     // 多选后「单击其中某个成员」应收敛为只选它（不按 Shift/Ctrl、也没有拖动）。
     // Fabric 默认会保留整组多选，导致用户以为选中了单个对象、居中/对齐却作用到整组。
     let collapseClickTarget: fabric.Object | null = null
@@ -640,10 +714,25 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
       const fc = canvasRef.current
       const ghosts = ctrlGhostsRef.current
       ctrlGhostsRef.current = []
+      ctrlGhostSourcesRef.current = []
+      ctrlGhostsSpawnedRef.current = false
       rootRef.current?.removeAttribute('data-ctrl-ghosts')
+      rootRef.current?.removeAttribute('data-ctrl-ghost-boxes')
       if (!fc || !ghosts.length) return
       for (const ghost of ghosts) fc.remove(ghost)
       fc.requestRenderAll()
+    }
+
+    /**
+     * Ctrl 按下时只记下影子的源对象和**按下瞬间**的场景中心，不克隆；
+     * 真正开始拖动后才由 `spawnCtrlGhosts` 画出来，Ctrl+单击不会产生任何副本。
+     */
+    const prepareCtrlGhosts = (sources: fabric.Object[]) => {
+      ctrlGhostTokenRef.current++
+      // 多选时对象在 ActiveSelection 里，left/top 是组内局部坐标；影子必须按场景中心
+      // 落位，否则会被画到画布左上角。
+      ctrlGhostSourcesRef.current = sources.map((source) => ({ source, center: source.getCenterPoint() }))
+      ctrlGhostsSpawnedRef.current = false
     }
 
     /**
@@ -656,32 +745,64 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
      * fabric 的 `clone()` 是异步的（图片对象要等加载），所以用 token 作废掉
      * 拖拽已经结束时才到货的影子。
      */
-    const spawnCtrlGhosts = (sources: fabric.Object[]) => {
+    const spawnCtrlGhosts = () => {
       const token = ++ctrlGhostTokenRef.current
-      for (const source of sources) {
-        const at = { left: source.left ?? 0, top: source.top ?? 0 }
+      for (const { source, center } of ctrlGhostSourcesRef.current) {
         void source.clone().then((ghost) => {
           const fc = canvasRef.current
           if (!fc || token !== ctrlGhostTokenRef.current) return
           ;(ghost as any).dataId = '__ctrlghost__'
-          ghost.set({ left: at.left, top: at.top, selectable: false, evented: false, hoverCursor: 'default' })
+          ghost.set({ selectable: false, evented: false, hoverCursor: 'default' })
+          ghost.setPositionByOrigin(center, 'center', 'center')
           ghost.setCoords()
           fc.add(ghost)
           ctrlGhostsRef.current.push(ghost)
           // 与 data-active-fabric-selection 一样，留一个 DOM 可读的快照供回归脚本断言。
           rootRef.current?.setAttribute('data-ctrl-ghosts', String(ctrlGhostsRef.current.length))
+          rootRef.current?.setAttribute('data-ctrl-ghost-boxes', JSON.stringify(ctrlGhostsRef.current.map((item) => {
+            const rect = item.getBoundingRect()
+            return { left: Math.round(rect.left), top: Math.round(rect.top) }
+          })))
           fc.requestRenderAll()
         }).catch(() => { /* 影子只是观感，画不出来不影响复制本身 */ })
       }
     }
 
+    // Ctrl 拖动/复制的起点快照：Fabric 的 mouse:down 内部会先改选中态（多选上 Ctrl+点
+    // 成员是「取消选中」，未选中对象是「加入多选」），这里在它之前记下指针下的真实成员。
+    canvas.on('mouse:down:before', (e: any) => {
+      ctrlDownRef.current = null
+      ctrlToggleRef.current = null
+      shiftDownCandidate = null
+      if (toolRef.current !== 'select' || (e.e?.button ?? 0) !== 0) return
+      if (e.e?.shiftKey) {
+        // Fabric 在 down 处理链内部才改选中态：这里用点击前的选中集判断
+        // 「Shift+点的是不是本来就选中的唯一对象」，避免把刚选中的对象又清掉。
+        const before = canvas.getActiveObjects()
+        const target = e.target as fabric.Object | undefined
+        shiftDownCandidate = target && before.length === 1 && before[0] === target ? target : null
+        return
+      }
+      if (!e.e?.ctrlKey) return
+      const active = canvas.getActiveObjects()
+      if (!active.length) return
+      const target = e.target as fabric.Object | undefined
+      // 多选状态下 e.target 是 ActiveSelection，要按点击位置找出真正的成员。
+      const member = target instanceof fabric.ActiveSelection
+        ? target.getObjects().find((object: fabric.Object) => object.containsPoint(canvas.getScenePoint(e.e))) ?? null
+        : target ?? null
+      const id = String((member as { dataId?: string } | null)?.dataId ?? '')
+      if (!member || !id || id.startsWith('__')) return
+      ctrlDownRef.current = { active, member, memberWasSelected: active.includes(member) }
+    })
+
     canvas.on('mouse:down', (e: any) => {
       const t = toolRef.current
       if (t === 'select') {
         const active = canvas.getActiveObjects()
-        shiftClearTarget = e.e?.shiftKey && e.target && active.length === 1 && active[0] === e.target
-          ? e.target
-          : null
+        // 只能清空「点击前就已是唯一选中」的对象；Shift+点新对象要正常选中。
+        shiftClearTarget = e.e?.shiftKey ? shiftDownCandidate : null
+        shiftDownCandidate = null
         const noModifier = !e.e?.shiftKey && !e.e?.ctrlKey && !e.e?.altKey && !e.e?.metaKey
         // Fabric 7 在多选状态下把 `e.target` 报成 ActiveSelection 本身（用于整组拖动）；
         // 这里按点击位置找出真正的成员对象，才能实现“点一下收敛为单选”。
@@ -699,14 +820,57 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
         collapseClickStart = collapseClickTarget
           ? { x: Number(e.e?.clientX ?? 0), y: Number(e.e?.clientY ?? 0) }
           : null
-        // Ctrl+拖拽复制：只对「已经选中」的对象生效——Ctrl+点未选中的对象在 Fabric 里
-        // 是「加入多选」，那一下本来也不会拖动。
+        // Ctrl+拖拽复制：单对象由 Fabric 自己开始拖动；多选和「Ctrl+拖未选中对象」
+        // Fabric 只改选中态、不启动拖动，这里接管成整组拖动并在松手时复制。
         clearCtrlGhosts()
-        ctrlDragRef.current = e.e?.ctrlKey && e.target && active.includes(e.target)
+        ctrlToggleRef.current = null
+        const ctrlBefore = ctrlDownRef.current
+        ctrlDownRef.current = null
+        const ctrlPressed = Boolean(e.e?.ctrlKey)
+        // fabric 固定在 7.4.0：多选上 Ctrl+点只改选中态，不会调用它自己的拖动入口；
+        // 这里借用 _setupCurrentTransform 开始整组拖动（有 E2E 覆盖）。
+        type CtrlCanvas = {
+          _currentTransform?: unknown
+          _setupCurrentTransform?: (event: Event, target: fabric.Object, alreadySelected: boolean) => void
+        }
+        const internal = canvas as unknown as CtrlCanvas
+        if (ctrlPressed && ctrlBefore && ctrlBefore.active.length > 0) {
+          if (ctrlBefore.memberWasSelected) {
+            // 多选上 Ctrl+点成员：Fabric 已把它从 ActiveSelection 里剔除，且不会开始拖动。
+            // 恢复整组选择并直接开始整组拖动；没拖动就松手时再补回「取消该成员选中」。
+            if (ctrlBefore.active.length > 1) {
+              canvas.discardActiveObject()
+              const restored = new fabric.ActiveSelection([...ctrlBefore.active], { canvas })
+              canvas.setActiveObject(restored)
+              const sources = captureCtrlDragSources(ctrlBefore.active)
+              if (sources) {
+                ctrlDragRef.current = sources
+                ctrlDragMovedRef.current = false
+                ctrlToggleRef.current = ctrlBefore.member
+                if (!internal._currentTransform) internal._setupCurrentTransform?.(e.e, restored, true)
+                prepareCtrlGhosts(ctrlBefore.active)
+              }
+              return
+            }
+          } else if (ctrlBefore.member) {
+            // Ctrl+拖未选中对象：Fabric 已把它加入多选，但不启动拖动，这里接管整组拖动。
+            const nextActive = canvas.getActiveObjects()
+            const sources = captureCtrlDragSources(nextActive)
+            if (sources) {
+              ctrlDragRef.current = sources
+              ctrlDragMovedRef.current = false
+              const activeObject = canvas.getActiveObject()
+              if (activeObject && !internal._currentTransform) internal._setupCurrentTransform?.(e.e, activeObject, true)
+              prepareCtrlGhosts(nextActive)
+            }
+            return
+          }
+        }
+        ctrlDragRef.current = ctrlPressed && e.target && active.includes(e.target)
           ? captureCtrlDragSources(active)
           : null
         ctrlDragMovedRef.current = false
-        if (ctrlDragRef.current) spawnCtrlGhosts(active)
+        if (ctrlDragRef.current) prepareCtrlGhosts(active)
         return
       }
       ctrlDragRef.current = null
@@ -810,19 +974,41 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
     })
 
     canvas.on('mouse:up', (e: any) => {
-      // Ctrl+拖拽复制：被拖走的那个对象留在落点，原位置补一份副本。
+      // Ctrl+拖拽复制：被拖走的对象留在落点，原位置补一份副本。
       const ctrlDrag = ctrlDragRef.current
+      const ctrlMoved = ctrlDragMovedRef.current
       if (ctrlDrag) {
         ctrlDragRef.current = null
-        const moved = ctrlDragMovedRef.current
         ctrlDragMovedRef.current = false
         // 松手时的 onModified 已经把「别全量重建」的开关打开，这次复制和它落在
         // 同一批 React 更新里；重绘 effect 会在那个分支里增量补出新副本，
         // 不做 fc.clear() 全量重建，所以不会闪。
-        if (moved) ctrlDragDuplicateRef.current?.(ctrlDrag.ids, ctrlDrag.positions)
+        if (ctrlMoved) ctrlDragDuplicateRef.current?.(ctrlDrag.ids, ctrlDrag.positions)
         // 副本由 duplicateAt 落到同一坐标上，影子这时候才撤，中间不会闪空。
         ctrlGhostTokenRef.current++
         clearCtrlGhosts()
+      }
+      // 多选成员上 Ctrl+单击（没拖动）：恢复 Fabric 原本的「取消该成员选中」。
+      const ctrlToggle = ctrlToggleRef.current
+      ctrlToggleRef.current = null
+      if (ctrlToggle && !ctrlMoved) {
+        const activeObject = canvas.getActiveObject()
+        if (activeObject instanceof fabric.ActiveSelection) {
+          activeObject.remove(ctrlToggle)
+          if (activeObject.size() === 1) {
+            // 组里只剩一个时，Fabric 的 setActiveObject 会因为前后 getActiveObjects()
+            // 相同而不派发 selection 事件；先丢弃整组再选中剩下的那个。
+            const remaining = activeObject.item(0)
+            canvas.discardActiveObject()
+            canvas.setActiveObject(remaining)
+          } else {
+            canvas.fire('selection:updated', {
+              selected: activeObject.getObjects(),
+              deselected: [ctrlToggle]
+            })
+            canvas.requestRenderAll()
+          }
+        }
       }
       if (shiftClearTarget) {
         shiftClearTarget = null
@@ -905,6 +1091,7 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
       rootRef.current?.removeAttribute('data-active-fabric-selection')
       lastFabricSelectRef.current = null
       selectRef.current(null)
+      syncNoteOverlays(canvas)
     })
 
     // Double-clicking should use the logical object frame, not only the
@@ -1258,6 +1445,7 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
         rootRef.current?.setAttribute('data-rendered-object-types', fc.getObjects().filter(realId).map((obj) => obj.type).join(','))
         // 重画会换掉 fabric 对象，整组选中要按 id 找回来，否则松手就掉选。
         if (keepSelection.length) restoreFabricSelection(fc, keepSelection)
+        syncNoteOverlays(fc)
         fc.requestRenderAll()
       }
       publishOutOfBounds()
@@ -1331,6 +1519,7 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
         // but restoreFabricSelection() still focuses the owning root.
         restoreFabricSelection(fc, keepSelection)
       }
+      syncNoteOverlays(fc)
       fc.requestRenderAll()
       publishOutOfBounds()
     }
@@ -1348,25 +1537,26 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
   useEffect(() => {
     const fc = canvasRef.current
     if (!fc) return
-    if (selectedId === lastFabricSelectRef.current) return
-    lastFabricSelectRef.current = selectedId
-    const currentIds = fc
-      .getActiveObjects()
-      .filter((object: any) => !String(object.dataId ?? '').startsWith('__'))
-      .map((object: any) => String(object.dataId))
-    if (selectedId) {
-      const found = findFabricObjectById(fc.getObjects(), selectedId)
-      if (!found) return
-      if (currentIds.length === 1 && currentIds[0] === selectedId) return
-      fc.discardActiveObject()
-      fc.setActiveObject(found.root)
-      fc.requestRenderAll()
-      return
+    if (selectedId !== lastFabricSelectRef.current) {
+      lastFabricSelectRef.current = selectedId
+      const currentIds = fc
+        .getActiveObjects()
+        .filter((object: any) => !String(object.dataId ?? '').startsWith('__'))
+        .map((object: any) => String(object.dataId))
+      if (selectedId) {
+        const found = findFabricObjectById(fc.getObjects(), selectedId)
+        if (found && !(currentIds.length === 1 && currentIds[0] === selectedId)) {
+          fc.discardActiveObject()
+          fc.setActiveObject(found.root)
+          fc.requestRenderAll()
+        }
+      } else if (currentIds.length) {
+        fc.discardActiveObject()
+        fc.requestRenderAll()
+      }
     }
-    if (currentIds.length) {
-      fc.discardActiveObject()
-      fc.requestRenderAll()
-    }
+    // 选中对象不显示附加说明；即使选中集变化但 selectedId 没变（例如 Shift 加选）也要刷新。
+    syncNoteOverlays(fc)
   }, [selectedId, doc])
 
   useEffect(() => {

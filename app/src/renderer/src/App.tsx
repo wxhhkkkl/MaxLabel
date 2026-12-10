@@ -88,10 +88,12 @@ import type { HelpKey } from '../../shared/i18n/help'
 import HelpDialog from './dialogs/HelpDialog'
 import ModalHost from './features/shell/ModalHost'
 import Modal from './dialogs/Modal'
+import PdfImportDialog from './dialogs/PdfImportDialog'
 import { EnterpriseRenewNotice, KeyboardInputModal, PreviewModal, PrintOutOfBoundsNotice } from './features/shell/TransientModals'
 import { hasDefaultPrinterPreference, readDefaultPrinter, writeDefaultPrinter } from './features/shell/printerPreferences'
 import { builtInPrinterValue, installedBuiltInPrinters } from './features/shell/installedPrinters'
 import { pruneUnavailablePrinter } from './features/shell/templatePrinter'
+import { loadPorts } from './features/shell/portsCache'
 import { loadPrinterList } from './features/shell/printerCache'
 import { defaultNewLabelPort } from '../../shared/domain/printer'
 import { printJobJournal } from './features/printing/printJobJournal'
@@ -99,6 +101,7 @@ import type { RecoverablePrintJob } from '../../shared/ipcContract'
 import { withResolvedUsbPort } from './features/printing/usbPort'
 import { useDataManagement } from './features/data/useDataManagement'
 import { labelSpecOf } from './features/workspace/labelSpec'
+import { fitPdfPageIntoLabel } from './features/pdf/pdfGeometry'
 import type { LabelFormatSelection } from './dialogs/NewLabelDialog'
 import type { PrintAdvancedOptions } from './dialogs/PrintDialog'
 import { loadPrintAdvanced, savePrintAdvanced } from './features/printing/printAdvancedPreferences'
@@ -207,6 +210,8 @@ export default function App() {
   const [shapeKind, setShapeKind] = useState<RectShape>('rect')
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [keyboardDraft, setKeyboardDraft] = useState<{ labels: string[]; isTest: boolean; count?: number } | null>(null)
+  /** 已选中、等待页码确认的 PDF；确认后作为图片对象插入当前标签。 */
+  const [pdfImport, setPdfImport] = useState<{ fileName: string; data: Uint8Array } | null>(null)
   const [keyboardValues, setKeyboardValues] = useState<Record<string, string>>({})
   /** 打印对话框-数据库高级选项（对标原版 print_dlg_dbs） */
   const [dbAdv, setDbAdv] = useState<PrintAdvancedOptions>(() => loadPrintAdvanced())
@@ -468,6 +473,8 @@ export default function App() {
     loadPrinterList()
       .then((result) => { if (alive) setSystemPrinters(result.printers) })
       .catch(() => { if (alive) setSystemPrinters([]) })
+    // 端口枚举（PowerShell）同样在启动时预取：新建标签/打印机设置/USB 解析复用缓存。
+    void loadPorts()
     return () => { alive = false }
   }, [])
   const printPrinterInfo = useMemo(() => {
@@ -785,6 +792,68 @@ export default function App() {
     fileInputRef.current?.click()
   }, [entitlement.editable, tr])
 
+  /** 选择 PDF 文件并把其中一页作为图片导入：先读原始字节，页码/预览在弹窗里确认。 */
+  const handleImportPdf = useCallback(async () => {
+    if (!entitlement.editable) {
+      setStatus(tr('entitlement.readOnly'))
+      return
+    }
+    if (!doc) {
+      setStatus(tr('status.createOrOpenFirst'))
+      return
+    }
+    try {
+      const picked = await window.maxlabel.pickFile({ filters: [{ name: translate(options.language, 'dialog.filter.pdfFiles'), extensions: ['pdf'] }] })
+      if (!picked.ok || !picked.path) {
+        if (picked.message) {
+          setStatus(localizeIpcMessage(options.language, { message: picked.message, messageKey: picked.messageKey }) || tr('error.fileAccess'))
+        }
+        return
+      }
+      const file = await window.maxlabel.readPdfFile(picked.path)
+      if (!file.ok || !file.base64) {
+        setStatus(tr('status.pdfImportFailed', { message: file.message ?? tr('common.unknownError') }))
+        return
+      }
+      const binary = atob(file.base64)
+      const bytes = new Uint8Array(binary.length)
+      for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+      setPdfImport({ fileName: file.fileName ?? picked.path.split(/[\/]/).pop() ?? 'PDF', data: bytes })
+    } catch (error) {
+      setStatus(tr('status.pdfImportFailed', { message: localizedError(error) }))
+    }
+  }, [doc, entitlement.editable, localizedError, options.language, setStatus, tr])
+
+  const handlePdfImportConfirm = useCallback(({ pageNumber, rendered }: { pageNumber: number; rendered: { dataUrl: string; widthMm: number; heightMm: number } }) => {
+    setPdfImport(null)
+    if (!doc) return
+    const box = fitPdfPageIntoLabel(
+      { widthMm: rendered.widthMm, heightMm: rendered.heightMm },
+      { widthMm: doc.widthMm, heightMm: doc.heightMm }
+    )
+    if (!box) {
+      setStatus(tr('status.pdfImportFailed', { message: tr('error.invalidTemplate') }))
+      return
+    }
+    appendObject({
+      id: uid(),
+      type: 'image',
+      ...box,
+      rotation: 0,
+      src: rendered.dataUrl,
+      imgType: 'embed',
+      imageFit: 'fit',
+      keepAspect: true,
+      imageAlign: 'center',
+      widthPercent: 100,
+      heightPercent: 100,
+      // PDF 页是文档：保留页面白底；打印按阈值转黑白，避免细线/小字被抖动打散。
+      backgroundTransparent: false,
+      monoMode: 'threshold'
+    })
+    setStatus(tr('status.pdfImported', { page: pageNumber }))
+  }, [appendObject, doc, setStatus, tr])
+
   // 启动行为（帮助 config_general.html A-182/A-262）：「启动时打开新建标签」勾选时每次启动都
   // 直接进「选择标签格式」页（模板向导已于 015 下线）；未勾选时仅在首次启动打开一次「新手入门」引导。
   useEffect(() => {
@@ -835,6 +904,11 @@ export default function App() {
     },
     [dbRecordCount, active, patchTab, tr]
   )
+
+  /** 数据库内容更新后把当前标签序号/定位回到第一条（不改状态栏，避免覆盖更新提示）。 */
+  const resetDbRecord = useCallback(() => {
+    patchTab(active, (tab) => tab.recordIdx === 0 ? tab : { ...tab, recordIdx: 0 })
+  }, [active, patchTab])
 
   // ---------- 显示 / 缩放 ----------
   const setZoomBy = useCallback(
@@ -1496,6 +1570,11 @@ export default function App() {
     [patchDocument, patchTab, rebaseHistory, tabsRef, tr]
   )
 
+  /** 打印成功后推进数据库当前记录：只改标签页光标，画布随 recordIdx 重新渲染。 */
+  const advanceRecord = useCallback(async (tabKey: string, nextRecordIndex: number, expectedRevision: number): Promise<void> => {
+    patchTab(tabKey, (tab) => tab.revision !== expectedRevision ? tab : { ...tab, recordIdx: Math.max(0, nextRecordIndex) })
+  }, [patchTab])
+
   const logPrint = useCallback<PrintExecutionDeps['logPrint']>(
     async (mode, test, dataSnapshot, targetDoc, summary) => {
       const result = await window.maxlabel.logPrint({
@@ -1531,6 +1610,8 @@ export default function App() {
     patchDocument,
     applyDocument,
     resetMutationGrouping,
+    // 数据库内容更新后，标签序号/记录定位回到第一条（画布同步显示第一条记录）。
+    resetRecord: resetDbRecord,
     saveDbSecret,
     setStatus,
     tr
@@ -1548,7 +1629,7 @@ export default function App() {
       printTab,
       printer,
       resolvePrinter: printer.port.type === 'usb' && !printer.port.usbPort?.trim() ? async (signal) => {
-        const resolved = await withResolvedUsbPort(printer, () => window.maxlabel.listPorts(), () => window.maxlabel.listPrinters(), signal)
+        const resolved = await withResolvedUsbPort(printer, () => loadPorts(), () => window.maxlabel.listPrinters(), signal)
         if (!signal?.aborted) {
           const current = tabsRef.current.find((tab) => tab.key === printTab.key)
           const selection = printSelectionRef.current
@@ -1573,6 +1654,7 @@ export default function App() {
       confirmBarcodePreflight,
       // 只读状态允许打印，但不得推进序列号或触发自动保存。
       bumpSerial: serialBumpFor(entitlement, bumpSerial),
+      advanceRecord,
       logPrint,
       refreshRecovery: refreshPrintRecovery,
       setBusy,
@@ -1581,6 +1663,13 @@ export default function App() {
       language: options.language
     }, kv, scaleValues)
     if (!operation) return undefined
+    // 「打印标签边框」只用一次：本次打印已按当前勾选启动，随后恢复为默认不勾选，
+    // 避免打印面板/电子秤等直接打印路径沿用上一次的边框设置。
+    if (dbAdvRef.current.printBorder) {
+      const next = { ...dbAdvRef.current, printBorder: false }
+      dbAdvRef.current = next
+      setDbAdv(next)
+    }
     activeOperationRef.current = operation
     activeOperationTabRef.current = printTab.key
     void operation.done.finally(() => {
@@ -1643,6 +1732,13 @@ export default function App() {
     if (!doc || hasRunningOperation()) {
       if (hasRunningOperation()) setStatus(tr('status.busy'))
       return
+    }
+    // 「打印标签边框」不记住上次的勾选：每次打开打印对话框都默认不勾选。
+    // 其余高级打印选项仍按模板/本机偏好恢复；用户本次勾选后只对本次打印生效。
+    if (dbAdvRef.current.printBorder) {
+      const next = { ...dbAdvRef.current, printBorder: false }
+      dbAdvRef.current = next
+      setDbAdv(next)
     }
     // 打开对话框时**再取一次**打印机列表：真机这两行显示的是真实设备名与端口
     //（`parity/reference/labelshop/probe-63-30-print-dialog.png`：`Microsoft Print to PDF` / `PORTPROMPT:`），
@@ -2001,6 +2097,7 @@ export default function App() {
           onPreview={isStart ? startHint : () => void handlePreview()}
           onPrint={isStart ? startHint : () => handlePrint(false)}
           onAddImage={isStart ? startHint : handleAddImage}
+          onImportPdf={isStart ? startHint : () => void handleImportPdf()}
           onData={isStart ? startHint : () => handleTool('data')}
           onDbConfig={isStart ? startHint : () => setModal('data')}
           onDbLocate={isStart ? startHint : () => setModal('locate')}
@@ -2273,6 +2370,17 @@ export default function App() {
       {showObjectInfo && !isStart && selectedObj && <ObjectInfoPopup obj={selectedObj} onClose={() => setShowObjectInfo(false)} />}
 
       <input ref={fileInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={addImageFile} />
+      {pdfImport && activeDoc && (
+        <PdfImportDialog
+          fileName={pdfImport.fileName}
+          data={pdfImport.data}
+          labelWidthMm={activeDoc.widthMm}
+          labelHeightMm={activeDoc.heightMm}
+          printerDpi={activeDoc.printer?.dpi && activeDoc.printer.dpi > 0 ? activeDoc.printer.dpi : 300}
+          onCancel={() => setPdfImport(null)}
+          onImport={handlePdfImportConfirm}
+        />
+      )}
       {previewUrl && <PreviewModal url={previewUrl} label={`${activeDoc?.widthMm ?? 0} × ${activeDoc?.heightMm ?? 0} mm`} onClose={() => setPreviewUrl(null)} />}
       {keyboardDraft && <KeyboardInputModal labels={keyboardDraft.labels} initial={keyboardValues} isTest={keyboardDraft.isTest} onClose={() => setKeyboardDraft(null)} onSubmit={handleKeyboardSubmit} onHelp={() => setContextHelp('source')} />}
       {renewNotice && <EnterpriseRenewNotice onClose={() => setRenewNotice(false)} />}

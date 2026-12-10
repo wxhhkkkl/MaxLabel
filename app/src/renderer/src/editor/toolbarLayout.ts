@@ -66,6 +66,7 @@ export const TOOLBAR_BUTTONS: readonly ToolbarButtonDef[] = [
   { key: 'diagonal', group: 'object', label: '斜线' },
   { key: 'rect', group: 'object', label: '图形' },
   { key: 'image', group: 'object', label: '图片' },
+  { key: 'pdfImport', group: 'object', label: 'PDF 导入' },
   { key: 'table', group: 'object', label: '表格' },
   { key: 'rfid', group: 'object', label: 'RFID' },
   { key: 'data', group: 'object', label: '数据' },
@@ -124,7 +125,14 @@ export function normalizeToolbarLayout(value: unknown): ToolbarLayout {
   const seen = new Set<string>()
   const merged: string[] = []
   for (const k of order) if (!seen.has(k)) { seen.add(k); merged.push(k) }
-  for (const k of TOOLBAR_BUTTON_KEYS) if (!seen.has(k)) { seen.add(k); merged.push(k) }
+  for (const k of TOOLBAR_BUTTON_KEYS) {
+    if (seen.has(k)) continue
+    seen.add(k)
+    // 新按钮按默认位置插回：PDF 导入紧跟在「图片」后面，而不是跑到工具栏末尾。
+    const afterImage = k === 'pdfImport' ? merged.indexOf('image') : -1
+    if (afterImage >= 0) merged.splice(afterImage + 1, 0, k)
+    else merged.push(k)
+  }
   out.order = merged
 
   if (Array.isArray(raw.hidden)) out.hidden = raw.hidden.filter((k): k is string => typeof k === 'string' && isKnownPanelKey(k))

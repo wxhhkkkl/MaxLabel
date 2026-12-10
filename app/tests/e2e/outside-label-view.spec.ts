@@ -23,12 +23,13 @@ async function toggleOutsideView(page: Page, enabled: boolean): Promise<void> {
 }
 
 /**
- * 视图选项「显示标签外内容」（默认关闭）：
+ * 视图选项「显示标签外内容」（默认勾选）：
  * 开启后画布四周加留白，超出标签的对象照常绘制；纸张形状/孔洞/中缝的裁切保持不变，
  * 打印、预览和文档模型不受影响。
  */
 test('标签外内容可选显示：画布加留白，超出部分不再被裁掉', async () => {
-  const launched = await launchApp()
+  // 本用例验证新默认值：不关闭「显示标签外内容」。
+  const launched = await launchApp({}, { seedOptions: {} })
   const w = launched.window
   try {
     await createLabel(w)
@@ -36,6 +37,11 @@ test('标签外内容可选显示：画布加留白，超出部分不再被裁�
     await w.waitForTimeout(200)
 
     const view = w.locator('[data-testid="label-editor-view"]')
+    // 新安装默认勾选「显示标签外内容」。
+    await expect(view).toHaveAttribute('data-show-outside', 'true')
+
+    // 先关闭，验证关闭态与后续的开启/关闭切换。
+    await toggleOutsideView(w, false)
     await expect(view).toHaveAttribute('data-show-outside', 'false')
     await expect(view).toHaveAttribute('data-outside-margin', '0')
     await expect(view).toHaveAttribute('data-canvas-width', '1000')

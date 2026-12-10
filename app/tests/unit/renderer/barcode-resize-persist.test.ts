@@ -135,6 +135,57 @@ describe('条码拖小高度后切记录不会回弹', () => {
     expect(synced.barcodeOptions?.xSizeMm).toBe(0.254)
   })
 
+  it('右边缘横向拉伸 EAN-13 时码区左边缘保持不动', () => {
+    const obj = barcodeObject({
+      symbology: 'ean13',
+      x: 48.69,
+      y: 42.74,
+      w: 28.7,
+      h: 13.24,
+      showText: true,
+      source: { kind: 'constant', value: '6973910070811' },
+      barcodeOptions: { xSizeMil: 10, xSizeMm: 0.254, w2n: 3, humanPosition: 'default', humanAlign: 'left', humanOffsetMm: 1 }
+    })
+    // EAN-13 图片（含左右静区）与对象框等宽；图片左缘就是对象框左缘。
+    const imageWidthMm = 28.7
+    const ratio = SC / BARCODE_PIXELS_PER_MM
+    const node = new fabric.Rect({
+      width: natural(imageWidthMm),
+      height: natural(obj.h),
+      scaleX: ratio,
+      scaleY: ratio,
+      left: obj.x * SC,
+      top: (obj.y + obj.h / 2) * SC,
+      originX: 'left',
+      originY: 'center'
+    })
+    Object.assign(node, { dataBoxScaleX: ratio, dataBoxScaleY: ratio })
+
+    // 右边缘拉伸：fabric 的 left 不变，图片（含静区）按比例变宽。
+    node.set({ scaleX: ratio * 1.5 })
+    node.setCoords()
+
+    const synced = syncFromFabric(obj, node, SC) as BarcodeObj
+    expect(synced.w).toBeGreaterThan(obj.w)
+    // 松手后的位置等于拉伸过程中画布上的位置：图片左缘不动，柱体随静区比例向内缩。
+    expect(synced.x).toBeCloseTo(obj.x, 1)
+
+    // 按新模型重新落位后再次同步，位置不再漂移（重开/切记录时不回弹）。
+    const reopened = new fabric.Rect({
+      width: natural(imageWidthMm * 1.5),
+      height: natural(obj.h),
+      scaleX: ratio,
+      scaleY: ratio,
+      left: synced.x * SC,
+      top: (synced.y + synced.h / 2) * SC,
+      originX: 'left',
+      originY: 'center'
+    })
+    Object.assign(reopened, { dataBoxScaleX: ratio, dataBoxScaleY: ratio })
+    const resynced = syncFromFabric(synced, reopened, SC) as BarcodeObj
+    expect(resynced.x).toBeCloseTo(synced.x, 1)
+  })
+
   it('Data Matrix 纯移动保存后再打开，位置不漂移', async () => {
     const obj = barcodeObject({ symbology: 'datamatrix', x: 19.5, y: 12.2, w: 7, h: 7, barcodeOptions: { xSizeMm: 0.35 } } as never)
     const node = await makeObject(obj, SC, { vectorBarcodes: 'canvas', barcodePrintDpi: 203, nativeTextDpi: 203, output: true })

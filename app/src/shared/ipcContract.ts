@@ -21,8 +21,8 @@ export const IPC_CHANNELS = Object.freeze({
   dbTest: 'db:test', dbQuery: 'db:query', dbCancel: 'db:cancel', dbSaveSecret: 'db:save-secret',
   scaleRead: 'scale:read', scaleTest: 'scale:test', scaleCancel: 'scale:cancel', scaleListPorts: 'scale:list-ports',
   sharedTemplatesList: 'sharedTemplates:list', sharedTemplatesPublish: 'sharedTemplates:publish', sharedTemplatesLoad: 'sharedTemplates:load', sharedTemplatesDelete: 'sharedTemplates:delete',
-  logPrint: 'log:print', logList: 'log:list', imageRead: 'image:read', imageFetchCloud: 'image:fetchCloud', imageExportToDirectory: 'image:exportToDirectory', pickFile: 'dialog:pickFile', pickFiles: 'dialog:pickFiles', pickDir: 'dialog:pickDir', confirmClose: 'dialog:confirmClose',
-  datasetOpenSource: 'dataset:openSource',
+  logPrint: 'log:print', logList: 'log:list', imageRead: 'image:read', pdfRead: 'pdf:read', imageFetchCloud: 'image:fetchCloud', imageExportToDirectory: 'image:exportToDirectory', pickFile: 'dialog:pickFile', pickFiles: 'dialog:pickFiles', pickDir: 'dialog:pickDir', confirmClose: 'dialog:confirmClose',
+  datasetOpenSource: 'dataset:openSource', datasetReadSource: 'dataset:readSource',
   closeRequested: 'app:close-requested', closeWindow: 'app:close-window', appConfigLoad: 'app:config-load', appConfigSave: 'app:config-save', logExport: 'log:export', logClear: 'log:clear', logOpen: 'log:open', logDelete: 'log:delete',
   appVersion: 'app:version', appWindowTitle: 'app:window-title',
   templateSave: 'template:save', templateOpen: 'template:open', templateOpenPath: 'template:openPath', templateSaveTo: 'template:saveTo', templateList: 'template:list', templateSaveToLib: 'template:saveToLib', templateDelete: 'template:delete',
@@ -524,6 +524,10 @@ export interface MaxLabelAPI {
   logPrint(payload: { time: string; title: string; mode: string; count: number; copies: number; physicalCount?: number; status?: 'completed' | 'submitted' | 'partial' | 'failed' | 'canceled' | 'unknown'; sentCount?: number; test: boolean; printer: string; labelHeightMm?: number; dataSnapshot?: string[]; dataSnapshotTruncated?: boolean; mall?: { baseUrl: string; tenantId: number; enabled: boolean } }): Promise<{ ok: boolean; path?: string; message?: string } & IpcErrorFields>
   listPrintLogs(): Promise<{ ok: boolean; logs?: Array<Record<string, unknown>>; message?: string }>
   readImage(filePath: string): Promise<{ ok: boolean; dataUrl?: string; path?: string; message?: string } & IpcErrorFields>
+  /** 「更新数据库」重新读取 CSV/TXT/Excel 数据集的源文件。 */
+  readDatasetSource(filePath: string): Promise<{ ok: boolean; base64?: string; fileName?: string; path?: string; message?: string } & IpcErrorFields>
+  /** 读取 PDF 原始字节（导入时在渲染层用 pdf.js 渲染选定页）。 */
+  readPdfFile(filePath: string): Promise<{ ok: boolean; base64?: string; fileName?: string; path?: string; message?: string } & IpcErrorFields>
   /** 下载原版 LabelShop 模板里的 `labelshop:` 云图片（OSS 直连，失败回退 i.codingv.com）。 */
   fetchCloudImage(reference: string): Promise<{ ok: boolean; dataUrl?: string; fileName?: string; url?: string; message?: string } & IpcErrorFields>
   /** 另存为时把云图片写进用户选择的本地目录。 */

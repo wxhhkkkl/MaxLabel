@@ -11,7 +11,9 @@ import { barcodeHasQrIcon } from '../editor/qrIcon'
 import { VectorUnsupportedError } from '../print/vectorSupport'
 import { layoutTextForEditor } from '../print/nativeText'
 import { gdiFontFamily, nativeTextAppliesSmall } from '../../../shared/print/nativeText'
+import { printerFontDisplayFamily, printerFontSimulation } from '../../../shared/print/printerFontCatalog'
 import { buildFragmentOps, drawFragmentOps, type FragmentOp } from './svgFragmentDraw'
+import { lineHeightFactorForText } from './textMetrics'
 
 export interface ObjectRenderOptions {
   ctx?: DataCtx
@@ -47,6 +49,19 @@ export interface ObjectRenderOptions {
  * 「字号的倍数」，与 GDI 的 spacingPx/ppem 同一口径。
  */
 const FABRIC_TEXT_FONT_SIZE_MULT = 1
+
+/**
+ * 含中日韩字符的文本按「逐字断行」排版。
+ * fabric 的 Textbox 默认只在空格处断词：一整行中文没有空格时会被当成一个超长单词，
+ * 按 max(desiredWidth, 最长单词) 放宽折行宽度，结果一行冲出对象框（现场
+ * `京东面条.lsdx` 的「过敏原信息…」）。开启 splitByGrapheme 后中文按字折行，
+ * 行数与 LabelShop 的 RichEdit 一致。
+ */
+const CJK_TEXT = /[⺀-鿿豈-﫿぀-ヿ가-힯＀-￯]/
+
+function wrapsByGrapheme(text: string): boolean {
+  return CJK_TEXT.test(text)
+}
 
 class SvgFragmentObject extends fabric.Object {
   fragment: string
@@ -93,7 +108,7 @@ export function barcodePlacement(
   naturalWidth: number,
   naturalHeight: number,
   symbolNaturalHeight = naturalHeight,
-  symbol?: { leftPx: number; widthPx: number }
+  _symbol?: { leftPx: number; widthPx: number }
 ): { scaleX: number; scaleY: number; left: number; top: number; originY?: 'top' | 'center' } {
   const dw = Math.max(1, o.w * sc)
   const dh = Math.max(1, o.h * sc)
@@ -128,15 +143,16 @@ export function barcodePlacement(
     : sc / BARCODE_PIXELS_PER_MM
   // LabelShop 条码对象默认「左齐」，未设置时也按对象左边缘起画。
   const barcodeAlign = o.barcodeAlign ?? 'left'
-  // EAN 标准布局的图片向两侧扩出静区：按「码区」对齐对象框，再把图片整体左移静区宽度，
-  // 保证柱体仍在对象框左缘（预览与原生指令一致）。
-  const drawnW = (symbol?.widthPx ?? naturalWidth) * ratio
-  const barLeft = barcodeAlign === 'left'
-    ? o.x * sc
-    : barcodeAlign === 'right'
-      ? (o.x + o.w) * sc - drawnW
-      : (o.x + o.w / 2) * sc - drawnW / 2
-  const left = barLeft - (symbol?.leftPx ?? 0) * ratio
+  // EAN/UPC 的图片左右带静区，对象框就是**整条符号（含静区）**的宽度
+  // （现场 .lsdx：28.7mm 框 = 11+95+7 模块 × 0.254mm）。因此整张图片对齐对象框，
+  // 柱体自然内缩一个左静区；把柱体贴到框左缘会让首位人读文字落到框外，
+  // 与 LabelShop 也不一致（现场 `京东面条.lsdx` 差约 2.7mm）。
+  const drawnW = naturalWidth * ratio
+  const left = barcodeAlign === 'right'
+    ? (o.x + o.w) * sc - drawnW
+    : barcodeAlign === 'center'
+      ? (o.x + o.w / 2) * sc - drawnW / 2
+      : o.x * sc
   return { scaleX: ratio, scaleY: ratio, left, top: (o.y + o.h / 2) * sc }
 }
 
@@ -322,9 +338,78 @@ export async function makeObject(o: LabelObject, sc: number, options: ObjectRend
     ;(object as { dataModelY?: number }).dataModelY = o.y
     ;(object as { dataBaseLeft?: number }).dataBaseLeft = Number(object.left ?? 0)
     ;(object as { dataBaseTop?: number }).dataBaseTop = Number(object.top ?? 0)
+    // 场景中心：多选时对象在 ActiveSelection 里，left/top 会变成组内局部坐标，
+    // 只有 getCenterPoint() 始终是画布坐标，纯移动回写用它算位移才不会被整组带偏。
+    const center = object.getCenterPoint()
+    ;(object as { dataBaseCenterX?: number }).dataBaseCenterX = center.x
+    ;(object as { dataBaseCenterY?: number }).dataBaseCenterY = center.y
     ;(object as { dataBaseAngle?: number }).dataBaseAngle = Number(object.angle ?? 0)
   }
   return object
+}
+
+/**
+ * 「背景透明」时给普通图片抠背景：四角是同一不透明颜色（扫描件/白底图）时，
+ * 从边缘洪水填充与该色接近的连通区域并置为透明。
+ * 已经带 alpha 的 PNG、四角颜色不一致的照片保持原样，避免误伤。
+ */
+function keyOutUniformImageBackground(img: fabric.FabricImage, tolerance = 30): fabric.FabricImage | null {
+  const el = img.getElement()
+  const w = Math.max(1, Math.round(Number(img.width) || 0))
+  const h = Math.max(1, Math.round(Number(img.height) || 0))
+  if (!el || !w || !h) return null
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  if (!ctx) return null
+  try {
+    ctx.drawImage(el as CanvasImageSource, 0, 0, w, h)
+  } catch {
+    return null
+  }
+  let data: ImageData
+  try {
+    // 链接到本地文件的图片可能污染画布，读不到像素就放弃抠图。
+    data = ctx.getImageData(0, 0, w, h)
+  } catch {
+    return null
+  }
+  const px = data.data
+  const cornerOffsets = [0, (w - 1) * 4, (h - 1) * w * 4, ((h - 1) * w + (w - 1)) * 4]
+  const key = [px[0], px[1], px[2]]
+  for (const offset of cornerOffsets) {
+    if (px[offset + 3] < 250) return null
+    if (Math.hypot(px[offset] - key[0], px[offset + 1] - key[1], px[offset + 2] - key[2]) > tolerance) return null
+  }
+  const matchesBackground = (index: number): boolean => {
+    const offset = index * 4
+    return px[offset + 3] >= 250 && Math.hypot(px[offset] - key[0], px[offset + 1] - key[1], px[offset + 2] - key[2]) <= tolerance
+  }
+  const removed = new Uint8Array(w * h)
+  const queue: number[] = []
+  const seed = (x: number, y: number): void => {
+    if (x < 0 || y < 0 || x >= w || y >= h) return
+    const index = y * w + x
+    if (removed[index] === 1 || !matchesBackground(index)) return
+    removed[index] = 1
+    queue.push(index)
+  }
+  for (let x = 0; x < w; x += 1) { seed(x, 0); seed(x, h - 1) }
+  for (let y = 0; y < h; y += 1) { seed(0, y); seed(w - 1, y) }
+  for (let head = 0; head < queue.length; head += 1) {
+    const index = queue[head]
+    const x = index % w
+    const y = (index - x) / w
+    seed(x - 1, y)
+    seed(x + 1, y)
+    seed(x, y - 1)
+    seed(x, y + 1)
+  }
+  if (!queue.length) return null
+  for (const index of queue) px[index * 4 + 3] = 0
+  ctx.putImageData(data, 0, 0)
+  return new fabric.FabricImage(canvas, {})
 }
 
 async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRenderOptions = {}): Promise<fabric.Object | null> {  if (o.visible === false || (options.output && o.type === 'rfid')) return null
@@ -343,13 +428,24 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
     lockScalingX: locked,
     lockScalingY: locked,
     lockRotation: locked,
-    opacity: !options.output && o.suppressPrint ? 0.55 : 1,
     flipX: (o as { flipX?: boolean }).flipX === true,
     flipY: (o as { flipY?: boolean }).flipY === true,
   }
   switch (o.type) {
     case 'text': {
       const textContent = resolveObjectText(o, ctx)
+      // 打印机内建字库没有真实字形：按「打印机字体 → 模拟显示字体」映射显示，
+      // 点阵字库再按格高/16 放大（打印时字库有最小尺寸，编辑器要显示同样的量级）。
+      const displayFamily = o.printerFont ? printerFontDisplayFamily(o.printerFont) : null
+      const simulator = o.printerFont ? printerFontSimulation(o.printerFont) : null
+      const textObject = (displayFamily || simulator)
+        ? ({
+            ...o,
+            ...(displayFamily ? { fontFamily: displayFamily } : {}),
+            ...(simulator ? { fontSize: o.fontSize * simulator.heightDots / 16 } : {})
+          } as typeof o)
+        : o
+      const simulatorScaleX = simulator ? (simulator.widthDots / simulator.heightDots) / 0.6 : 1
       // 竖排：逐字符换行后再交给 fabric；颜色计划仍按**原文本**算，索引不变
       const displayText = o.vertical ? verticalText(textContent) : textContent
       // 逐字符变色：文字对象使用 fabric 富文本 styles 着色（帮助 color_main.html）
@@ -358,9 +454,9 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
       // 编辑画布按 GDI 小字的折行与行距排版，屏幕字形仍由浏览器绘制。
       // 屏幕上字保持平滑，位置、折行、字宽与打印逐行一致；字形由浏览器渲染（比打印的
       // 1-bit 点阵更顺滑，但同一字体、同一字号）。
-      if (options.nativeText && nativeTextAppliesSmall(o, displayText)) {
+      if (options.nativeText && nativeTextAppliesSmall(textObject, displayText)) {
         const dpi = options.nativeTextDpi && options.nativeTextDpi > 0 ? options.nativeTextDpi : 203
-        const layout = await layoutTextForEditor(o, displayText, dpi)
+        const layout = await layoutTextForEditor(textObject, displayText, dpi)
         if (layout) {
           const mmPerPx = 25.4 / dpi
           const align = (o.align as string) || 'left'
@@ -378,7 +474,7 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
             editable: false,
             // GDI 的 ppem 就是字身像素：换算回毫米再乘画布 px/mm，字宽与打印一致。
             fontSize: layout.ppem * mmPerPx * sc,
-            fontFamily: layout.fontFace || gdiFontFamily(o.fontFamily, displayText),
+            fontFamily: layout.fontFace || gdiFontFamily(textObject.fontFamily, displayText),
             fontWeight: o.bold ? 'bold' : 'normal',
             fontStyle: o.italic ? 'italic' : 'normal',
             underline: o.underline ?? false,
@@ -386,7 +482,7 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
             lineHeight: layout.spacingPx / Math.max(1, layout.ppem),
             _fontSizeMult: FABRIC_TEXT_FONT_SIZE_MULT,
             charSpacing: o.charSpacing ?? 0,
-            scaleX: o.fontWidthScale ?? 1,
+            scaleX: (o.fontWidthScale ?? 1) * simulatorScaleX,
             fill: colorPlan.colors[0],
             textAlign: (align === 'justify' ? 'left' : align) as 'left' | 'center' | 'right',
             backgroundColor: ''
@@ -406,9 +502,9 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
           return new fabric.Text(char, {
             left: radius * Math.cos(radians), top: radius * Math.sin(radians),
             originX: 'center', originY: 'center', angle: angle + 90 + (o.arcTextDir === 'in' ? 180 : 0),
-            fontSize: o.fontSize * sc, fontFamily: o.fontFamily, fontWeight: o.bold ? 'bold' : 'normal',
+            fontSize: textObject.fontSize * sc, fontFamily: textObject.fontFamily, fontWeight: o.bold ? 'bold' : 'normal',
             fontStyle: o.italic ? 'italic' : 'normal', underline: o.underline, linethrough: o.strikeout,
-            scaleX: o.fontWidthScale ?? 1, charSpacing: o.charSpacing ?? 0,
+            scaleX: (o.fontWidthScale ?? 1) * simulatorScaleX, charSpacing: o.charSpacing ?? 0,
             fill: o.reverse ? '#ffffff' : (charColors?.[i] ?? colorPlan.colors[0]),
             backgroundColor: o.reverse ? '#000000' : (o.backgroundTransparent ? '' : (o.backgroundColor ?? ''))
           })
@@ -431,17 +527,19 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
         // 关掉 fabric 自带的就地编辑：多行文本是 Textbox（继承 IText），双击会进编辑态；
         // 复刻版的写法是双击一律打开「对象属性」，与单行文本保持一致。
         editable: false,
-        fontSize: o.fontSize * sc,
-        fontFamily: o.fontFamily,
+        fontSize: textObject.fontSize * sc,
+        fontFamily: textObject.fontFamily,
         fontWeight: o.bold ? 'bold' : 'normal',
         fontStyle: o.italic ? 'italic' : 'normal',
         underline: o.underline ?? false,
         linethrough: (o as { strikeout?: boolean }).strikeout ?? false,
-        scaleX: o.fontWidthScale ?? 1,
+        scaleX: (o.fontWidthScale ?? 1) * simulatorScaleX,
         charSpacing: o.charSpacing ?? 0,
         fill: o.reverse ? '#ffffff' : colorPlan.colors[0],
         textAlign: o.align === 'justify' && o.textDock && o.textDock !== 'both' ? o.textDock : o.align,
-        lineHeight: o.lineSpacingMm !== undefined ? (o.fontSize + Math.max(0, o.lineSpacingMm)) / Math.max(0.1, o.fontSize) : (o.lineSpacing ?? (o.vertical ? 1 : 1.16)),
+        lineHeight: o.lineSpacingMm !== undefined
+          ? lineHeightFactorForText(textObject.fontFamily, textObject.fontSize, o.lineSpacingMm, o.bold === true, o.italic === true)
+          : (o.lineSpacing ?? (o.vertical ? 1 : 1.16)),
         _fontSizeMult: FABRIC_TEXT_FONT_SIZE_MULT,
         backgroundColor: o.reverse ? '#000000' : (o.backgroundTransparent ? '' : (o.backgroundColor ?? ''))
       }
@@ -453,7 +551,12 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
       // （.lsdx「水性快干环氧」现场：英文行被折成三行压住「净含量」「MFG」）。
       const wrapWidthScale = Math.max(0.01, o.fontWidthScale ?? 1)
       const t = !o.vertical && (o.textType === 'multi' || o.lineWidth !== undefined)
-        ? new fabric.Textbox(displayText, { ...textOptions, width: ((o.lineWidth ?? o.w) / wrapWidthScale) * sc } as never)
+        ? new fabric.Textbox(displayText, {
+            ...textOptions,
+            width: ((o.lineWidth ?? o.w) / wrapWidthScale) * sc,
+            // 中文没有空格，fabric 默认的按词折行会把整行当成长单词而放弃折行。
+            splitByGrapheme: wrapsByGrapheme(displayText)
+          } as never)
         : new fabric.Text(displayText, textOptions as never)
       if (charColors) applyCharColors(t, displayText, charColors)
       return Promise.resolve(t)
@@ -565,8 +668,18 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
       if (!barcodeContent || !barcodeContent.trim()) return null
       const barcodePlan = resolveColorChangePlan(o, ctx, (o as { color?: string }).color ?? '#000000', options.colorTable, barcodeContent)
       const blocks = barcodePlan.kind === 'block' || barcodePlan.kind === 'gradient'
+      // 供人识读字符用打印机字库时，预览同样换成映射后的模拟显示字体，
+      // 点阵字库按格高放大（与文本对象、字体页示例同一口径）。
+      const hriDisplayFamily = o.printerFont ? printerFontDisplayFamily(o.printerFont) : null
+      const hriSimulator = o.printerFont ? printerFontSimulation(o.printerFont) : null
       const renderOptions = {
-        humanTextStyle: o,
+        humanTextStyle: (hriDisplayFamily || hriSimulator)
+          ? {
+              ...o,
+              ...(hriDisplayFamily ? { fontFamily: hriDisplayFamily } : {}),
+              ...(hriSimulator ? { fontSize: (o.fontSize ?? 2.8) * hriSimulator.heightDots / 16 } : {})
+            }
+          : o,
         barcodeOptions: (o as { barcodeOptions?: import('../types').BarcodeOptions }).barcodeOptions,
         moduleWidthMm: (o as { moduleWidthMm?: number }).moduleWidthMm,
         wideRatio: (o as { wideRatio?: number }).wideRatio,
@@ -723,6 +836,11 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
       } catch (err) {
         return onMissingImage(err)
       }
+      // 「背景透明」：普通白底图片抠掉四角同色的背景；透明 PNG / SVG 占位图保持原样。
+      if (o.backgroundTransparent !== false && !src.startsWith('data:image/svg+xml')) {
+        const keyed = keyOutUniformImageBackground(img as fabric.FabricImage)
+        if (keyed) img = keyed
+      }
         const frameW = Math.max(1, o.w * sc)
         const frameH = Math.max(1, o.h * sc)
         const naturalW = Math.max(1, img.width) * sc / (96 / 25.4)
@@ -750,7 +868,15 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
         const ay = align.startsWith('top') ? 0 : align.startsWith('bottom') ? 1 : 0.5
         const left = o.x * sc + (frameW - drawW) * ax
         const top = o.y * sc + (frameH - drawH) * ay
-        img.set({ ...common, left, top, scaleX: drawW / img.width, scaleY: drawH / img.height })
+        img.set({
+          ...common,
+          left,
+          top,
+          scaleX: drawW / img.width,
+          scaleY: drawH / img.height,
+          // 常规页「背景 → 不透明」：透明 PNG 的透明像素填白，避免露出下层内容。
+          ...(o.backgroundTransparent === false ? { backgroundColor: '#ffffff' } : {})
+        })
         img.setCoords()
         return img as fabric.Object
     }
@@ -786,7 +912,23 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
       // Group construction normalizes children around its measured bounds.
       // Restore the model-space anchors afterwards; otherwise a rotated child
       // changes the group bounds and silently shifts its siblings.
-      for (const position of localPositions) position.object.set({ left: position.left, top: position.top })
+      for (const position of localPositions) {
+        position.object.set({ left: position.left, top: position.top })
+        position.object.setCoords()
+      }
+      // Fabric 的组缓存按组框尺寸开画布，超出组框的子对象会被裁掉。模型组框
+      // 来自成员模型框，和实际渲染内容可能不一致：模型框更大时按 Fabric 测出
+      // 的窄框会把文字裁掉；文字溢出自己的模型框时又会在另一侧被裁。
+      // 以模型组框为下限，绕组中心对称扩到能覆盖所有子对象的渲染包围盒。
+      const groupCenter = g.getCenterPoint()
+      let halfWidth = (o.w * sc) / 2
+      let halfHeight = (o.h * sc) / 2
+      for (const child of items) {
+        const rect = child.getBoundingRect()
+        halfWidth = Math.max(halfWidth, Math.abs(rect.left - groupCenter.x), Math.abs(rect.left + rect.width - groupCenter.x))
+        halfHeight = Math.max(halfHeight, Math.abs(rect.top - groupCenter.y), Math.abs(rect.top + rect.height - groupCenter.y))
+      }
+      g.set({ width: halfWidth * 2, height: halfHeight * 2 })
       g.setCoords()
       ;(g as any).dataId = o.id
       return Promise.resolve(g)

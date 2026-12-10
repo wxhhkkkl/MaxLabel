@@ -73,6 +73,7 @@ function deps(doc: LabelDoc, printer = printerConfig(), overrides: Partial<Print
     },
     refreshAutoDb: async (source) => ({ doc: source, error: null, revision: 1 }),
     bumpSerial: vi.fn(async () => ({ ok: true })),
+    advanceRecord: vi.fn(async () => undefined),
     logPrint: vi.fn(async () => undefined),
     setBusy: vi.fn(),
     setStatus: vi.fn(),
@@ -470,6 +471,42 @@ describe('native command printing', () => {
     expect(d.logPrint).not.toHaveBeenCalled()
     expect(d.bumpSerial).not.toHaveBeenCalled()
     expect((d.setStatus as ReturnType<typeof vi.fn>).mock.calls.flat().join(' ')).toMatch(/测试打印不计日志/)
+  })
+
+  it('advances the database record cursor after a formal print even when serial update is off', async () => {
+    installWindow()
+    const rows = Array.from({ length: 8 }, (_, index) => [`R${index}`])
+    const doc = sampleDoc({ datasets: { data: { name: 'data', columns: ['v'], rows } } })
+    const d = deps(doc, tcpPrinter, { printTab: tab(doc, { count: 5, datasetName: 'data', recordIdx: 1 }) })
+    d.options = { ...d.options, advanced: { ...d.options.advanced, updateSerial: false } }
+
+    await executePrint(false, d, {})
+
+    // 从第 2 条开始打印 5 条（记录 1..5），下一条停在记录 6（0 基）。
+    expect(d.advanceRecord).toHaveBeenCalledWith('tab-1', 6, 1)
+    expect(d.bumpSerial).not.toHaveBeenCalled()
+  })
+
+  it('clamps the advanced record cursor to the last database row', async () => {
+    installWindow()
+    const rows = Array.from({ length: 4 }, (_, index) => [`R${index}`])
+    const doc = sampleDoc({ datasets: { data: { name: 'data', columns: ['v'], rows } } })
+    const d = deps(doc, tcpPrinter, { printTab: tab(doc, { count: 5, datasetName: 'data', recordIdx: 2 }) })
+
+    await executePrint(false, d, {})
+
+    expect(d.advanceRecord).toHaveBeenCalledWith('tab-1', 3, 1)
+  })
+
+  it('does not advance the record cursor for a test print', async () => {
+    installWindow()
+    const rows = Array.from({ length: 8 }, (_, index) => [`R${index}`])
+    const doc = sampleDoc({ datasets: { data: { name: 'data', columns: ['v'], rows } } })
+    const d = deps(doc, tcpPrinter, { printTab: tab(doc, { count: 5, datasetName: 'data', recordIdx: 0 }) })
+
+    await executePrint(true, d, {})
+
+    expect(d.advanceRecord).not.toHaveBeenCalled()
   })
 
   it('blocks an empty database instead of falling back to constants', async () => {

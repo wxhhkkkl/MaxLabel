@@ -49,6 +49,8 @@ interface Props {
   onPreview: () => void
   onPrint: () => void
   onAddImage: () => void
+  /** 选择 PDF 并把其中一页作为图片导入当前标签。 */
+  onImportPdf: () => void
   onData: () => void
   onDbConfig: () => void
   /** 定位记录：打开定位对话框跳转到指定记录（原版"定位记录"=定位到新的记录，与"第一条记录"不同） */
@@ -73,7 +75,7 @@ interface Props {
   onCustomize: () => void
 }
 
-function TBtn({ title, onClick, disabled, active, dataTool, iconColor, locked, onLocked, children }: { title: string; onClick: () => void; disabled?: boolean; active?: boolean; dataTool?: string; iconColor?: string; locked?: 'readonly' | 'feature'; onLocked?: () => void; children: ReactNode }) {
+function TBtn({ title, onClick, disabled, active, dataTool, dataTestid, iconColor, locked, onLocked, children }: { title: string; onClick: () => void; disabled?: boolean; active?: boolean; dataTool?: string; dataTestid?: string; iconColor?: string; locked?: 'readonly' | 'feature'; onLocked?: () => void; children: ReactNode }) {
   const { t, language } = useI18n()
   const lockText = locked ? t(locked === 'readonly' ? 'entitlement.readOnlyShort' : 'entitlement.upgrade') : ''
   // 锁定按钮仍可点击：点击打开登录/升级入口，而不是执行被锁命令。
@@ -83,6 +85,7 @@ function TBtn({ title, onClick, disabled, active, dataTool, iconColor, locked, o
     <button
       type="button"
       data-tool={dataTool}
+      data-testid={dataTestid}
       aria-pressed={active === undefined ? undefined : active}
       onClick={lockClick ? onLocked : onClick}
       disabled={blocked}
@@ -413,6 +416,17 @@ function buttonNode(key: string, p: Props): ReactNode {
     case 'fitHeight': return <TBtn title="适应高度" onClick={p.onFitHeight} iconColor={I.ICON_COLORS.view}><I.IFitHeight /></TBtn>
     case 'fitWindow': return <TBtn title="撑满窗口" onClick={p.onFitWindow} iconColor={I.ICON_COLORS.view}><I.IFitWindow /></TBtn>
     case 'help': return <TBtn title="帮助主题" onClick={p.onHelp} iconColor={I.ICON_COLORS.help}><I.IHelp /></TBtn>
+    case 'pdfImport': return (
+      <TBtn
+        title="导入 PDF 页面"
+        onClick={p.onImportPdf}
+        dataTestid="toolbar-import-pdf"
+        disabled={readOnly}
+        locked={editLock}
+        onLocked={editLock ? p.onReadOnlyHelp : undefined}
+        iconColor={I.ICON_COLORS.object}
+      ><I.IPdf /></TBtn>
+    )
     case 'rect': return (
       <ShapeToolButton
         shape={p.shape}
@@ -460,6 +474,7 @@ function buttonAction(key: string, p: Props): (() => void) | null {
     labelFormat: p.onLabelFormat,
     preview: p.onPreview,
     print: p.onPrint,
+    pdfImport: p.onImportPdf,
     dbConfig: p.onDbConfig,
     dbLocate: p.onDbLocate,
     dbRefresh: p.onDbRefresh,

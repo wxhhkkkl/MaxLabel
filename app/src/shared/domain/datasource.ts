@@ -166,12 +166,23 @@ export interface LengthLimit {
   trimDir?: 'left' | 'right'
 }
 
+/** 文件数据集导入时使用的解析选项；「更新数据库」按同一组选项重新读取源文件。 */
+export interface DatasetSourceFormat {
+  delimiter?: ',' | '	' | ';'
+  /** TextEncoding（'auto' / 'local' / 'utf-8' / 代码页等）。 */
+  encoding?: string | number
+  hasHeader?: boolean
+  /** Excel 工作表名。 */
+  sheetName?: string
+}
+
 export interface Dataset {
   name: string
   columns: string[]
   rows: string[][]
   /** 导入时的本地源文件路径（CSV/TXT/Excel）；用于「查看文件」，可选且随模板保存。 */
   sourcePath?: string
+  sourceFormat?: DatasetSourceFormat
 }
 
 export interface DataCtx {

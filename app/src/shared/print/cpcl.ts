@@ -32,7 +32,9 @@ function data(s: string): string {
 
 /** CPCL 内建字库编号：TEXT / BARCODE-TEXT 的 font 参数是 0–7；缺省沿用历史值 7。 */
 function cpclFontNumber(printerFont: string | undefined): string {
-  return /^Font([0-7])$/i.exec(printerFont ?? '')?.[1] ?? '7'
+  // FontN / 纯数字（如品牌中文点阵 8/16/24）都直接作为 CPCL font 参数。
+  const match = /^(?:Font)?(\d{1,3})$/i.exec(printerFont ?? '')
+  return match ? match[1] : '7'
 }
 
 function rot(d: number): 0 | 90 | 180 | 270 {
