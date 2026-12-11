@@ -109,7 +109,9 @@ export function createLabelObject(type: CreatableObjectType, x: number, y: numbe
         keepAspect: true,
         imageAlign: 'center',
         widthPercent: 100,
-        heightPercent: 100
+        heightPercent: 100,
+        // 图片默认透明背景：透明 PNG 不会被白底盖住（常规页「背景」默认「透明」）。
+        backgroundTransparent: true
       }
     default:
       return null

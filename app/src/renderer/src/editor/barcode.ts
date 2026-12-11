@@ -371,6 +371,18 @@ function drawHumanTextLayout(canvas: HTMLCanvasElement, text: string, pixelsPerM
  * EAN/UPC 标准布局：把条码画布扩出左右静区，首位/校验位放在静区，
  * 左右两组文字分别居中在各自半区，保护条向下延伸进文字区。
  */
+/**
+ * EAN/UPC 人读文字的纵向起点补偿。
+ *
+ * `fillText(..., textBaseline='top')` 的 y 是字体 em 框顶部，数字墨迹顶部还会再低
+ * 「字体上伸 − 字形墨迹上伸」（约 0.2em），于是设置 0.2mm 间隙实际会多出 0.4–0.6mm。
+ * 返回负值把绘制原点上移，让**可见间隙**等于「垂直偏移」设置值。
+ */
+export function eanHriInkTopOffsetPx(fontAscentPx: number, glyphAscentPx: number): number {
+  if (!(fontAscentPx > 0) || !(glyphAscentPx > 0) || glyphAscentPx > fontAscentPx) return 0
+  return glyphAscentPx - fontAscentPx
+}
+
 function drawEanHumanTextLayout(
   canvas: HTMLCanvasElement,
   spec: EanHriSpec,
@@ -419,6 +431,12 @@ function drawEanHumanTextLayout(
       context.fillRect(x0, canvas.height, Math.max(1, x1 - x0), guardHeight)
     }
   }
+  // 让数字墨迹顶部正好落在「柱底 + 垂直偏移」处，而不是文本框顶部。
+  const glyphMetrics = measure.measureText('0')
+  const textTop = eanHriInkTopOffsetPx(
+    Number(glyphMetrics.fontBoundingBoxAscent),
+    Number(glyphMetrics.actualBoundingBoxAscent)
+  )
   const drawGroup = (text: string, centerX: number) => {
     const chars = Array.from(text)
     const rawWidth = Math.max(1, measure.measureText(text).width + Math.max(0, chars.length - 1) * spacing)
@@ -429,14 +447,14 @@ function drawEanHumanTextLayout(
     context.font = font
     context.fillStyle = style.reverse ? '#ffffff' : color
     context.textBaseline = 'top'
-    if (spacing === 0) context.fillText(text, 0, fontSize * 0.1)
+    if (spacing === 0) context.fillText(text, 0, textTop)
     else {
       let x = 0
-      for (const char of chars) { context.fillText(char, x, fontSize * 0.1); x += context.measureText(char).width + spacing }
+      for (const char of chars) { context.fillText(char, x, textTop); x += context.measureText(char).width + spacing }
     }
     context.strokeStyle = context.fillStyle
     context.lineWidth = Math.max(1, fontSize / 16)
-    for (const y of [style.underline ? fontSize * 1.02 : undefined, style.strikeout ? fontSize * 0.6 : undefined]) {
+    for (const y of [style.underline ? textTop + fontSize * 1.02 : undefined, style.strikeout ? textTop + fontSize * 0.6 : undefined]) {
       if (y === undefined) continue
       context.beginPath(); context.moveTo(0, y); context.lineTo(rawWidth, y); context.stroke()
     }

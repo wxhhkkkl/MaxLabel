@@ -220,7 +220,7 @@ export async function run() {
   solid.width = solid.height = 4
   const solidContext = solid.getContext('2d')!
   solidContext.fillRect(0, 0, 4, 4)
-  const edgeLogo = { ...image, x: 55, y: 5, w: 10, h: 10, src: solid.toDataURL() }
+  const edgeLogo = { ...image, x: 55, y: 5, w: 10, h: 10, src: solid.toDataURL(), backgroundTransparent: false }
   const clippedDoc = { ...doc, objects: [edgeLogo] }
   const edgePage = await prepareBitmapsForScene(resolveOutputScene(clippedDoc, { dpi: 254 }), tspl)
   const inkAt = (bitmap: typeof left, x: number, y: number) =>

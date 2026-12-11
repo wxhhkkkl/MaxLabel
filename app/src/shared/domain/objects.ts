@@ -380,6 +380,12 @@ export interface ImageObj extends BaseObj {
   imageAlign?: 'center' | 'topLeft' | 'topCenter' | 'topRight' | 'middleRight' | 'bottomRight' | 'bottomCenter' | 'bottomLeft' | 'middleLeft'
   widthPercent?: number
   heightPercent?: number
+  /**
+   * 单色打印时的转换方式：
+   * - dither（默认）：照片/灰度图用抖动保留明暗层次；
+   * - threshold：文档/PDF 页等以细线和小字为主的内容按自适应阈值转为纯黑白，避免抖动把线条打碎。
+   */
+  monoMode?: 'dither' | 'threshold'
 }
 
 export interface GroupObj extends BaseObj { type: 'group'; children: LabelObject[] }

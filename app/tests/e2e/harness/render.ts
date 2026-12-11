@@ -140,7 +140,50 @@ export async function run() {
   const rectangularCorner = rectangularLabel.getContext('2d')!.getImageData(0, 0, 1, 1).data
   check(roundCorner[0] === 255 && rectangularCorner[0] < 16, 'label shape masks the page boundary')
   check(blank(await renderLabel({ ...doc, objects: [{ id: 'r', type: 'rfid', x: 0, y: 0, w: 20, h: 10, rotation: 0, bank: 'EPC', lock: false, source: { kind: 'constant', value: '1234' } }] }, { dpi: 203 })), 'RFID editor annotation is excluded from physical output')
+  // 页面方向 90：对象框只转中心、由 rotation 负责转向，整页必须一致地转成物理竖版。
+  // 旧实现交换框宽高后又叠加 rotation，矩形会横着、文字行互相压叠（CBP 英文标签现场）。
+  const orientedRect = { id: 'oriented', type: 'rect' as const, x: 10, y: 20, w: 40, h: 5, rotation: 0, fill: '#000000', stroke: '#000000', strokeWidth: 0 }
+  const orientedDoc: LabelDoc = {
+    ...doc,
+    widthMm: 150,
+    heightMm: 100,
+    orientation: 90,
+    objects: [orientedRect],
+    layout: { rows: 1, cols: 1, rowGapMm: 0, colGapMm: 0, shape: 'rect', pageWidthMm: 102, pageHeightMm: 150 }
+  }
+  const oriented = await renderLabel(orientedDoc, { dpi: 203 })
+  const orientedContext = oriented.getContext('2d')!
+  const orientedInk = (x: number, y: number, width: number, height: number) =>
+    orientedContext.getImageData(x, y, width, height).data.some((value, i) => i % 4 === 0 && value < 128)
+  // 显示框 (10,20)-(50,25) 顺时针转 90° → 物理框 (75,10)-(80,50)，203dpi 约 8px/mm。
+  check(
+    orientedInk(600, 80, 40, 320) && !orientedInk(300, 80, 200, 320) && !orientedInk(600, 0, 40, 60),
+    'orientation 90 rotates objects into the physical portrait label'
+  )
+  // 普通白底图片 + 背景透明：四角同色的背景应被抠掉（编辑/打印共用 makeObject）。
+  const whiteCanvas = document.createElement('canvas')
+  whiteCanvas.width = 8
+  whiteCanvas.height = 8
+  const whiteCtx = whiteCanvas.getContext('2d')!
+  whiteCtx.fillStyle = '#ffffff'
+  whiteCtx.fillRect(0, 0, 8, 8)
+  whiteCtx.fillStyle = '#ff0000'
+  whiteCtx.fillRect(3, 3, 3, 3)
+  const whitePng = whiteCanvas.toDataURL('image/png')
+  const photoBacking = { id: 'photo-backing', type: 'rect' as const, x: 10, y: 10, w: 20, h: 20, rotation: 0, fill: '#000000', stroke: '#000000', strokeWidth: 0 }
+  const photo = { id: 'photo', type: 'image' as const, x: 10, y: 10, w: 20, h: 20, rotation: 0, src: whitePng, imgType: 'embed' as const, imageFit: 'fit' as const, keepAspect: false }
+  const keyedPhoto = await renderLabel({ ...doc, objects: [photoBacking, { ...photo, backgroundTransparent: true }] }, { dpi: 203 })
+  const opaquePhoto = await renderLabel({ ...doc, objects: [photoBacking, { ...photo, backgroundTransparent: false }] }, { dpi: 203 })
+  const photoCorner = (canvas: HTMLCanvasElement, mm: number) => {
+    const at = Math.round(mm * 203 / 25.4)
+    return canvas.getContext('2d')!.getImageData(at, at, 1, 1).data[0]
+  }
+  check(
+    photoCorner(keyedPhoto, 11) < 40 && photoCorner(opaquePhoto, 11) > 200,
+    '背景透明 keys out a uniform image background; 不透明 keeps it'
+  )
   const normal = await renderLabel(doc, { dpi: 203 })
+  check(same(await renderLabel({ ...doc, objects: [{ ...text, note: '仅编辑用说明' }] }, { dpi: 203 }), normal), 'object notes are editor-only and never printed')
   const clipLayout = { rows: 1, cols: 2, rowGapMm: 0, colGapMm: 0 }
   const clipDoc: LabelDoc = { ...doc, objects: [{
     ...text, x: 58, w: 15, fontSize: 5, source: { kind: 'constant', value: 'WWWW' }

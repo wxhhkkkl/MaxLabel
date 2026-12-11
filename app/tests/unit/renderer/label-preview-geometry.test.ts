@@ -61,6 +61,15 @@ describe('label preview geometry', () => {
     expect(geometry.totalGridW).toBeGreaterThan(geometry.pageW)
   })
 
+  it('纸张小于整版网格时 viewBox 仍覆盖网格（A5 预览不能裁掉行）', () => {
+    const geometry = computePreviewGeometry({ ...sheet, pageWidthMm: 148, pageHeightMm: 210 }, 1)
+    expect(geometry.pageW).toBe(148)
+    expect(geometry.pageH).toBe(210)
+    expect(geometry.totalGridH).toBe(286)
+    expect(geometry.contentH).toBe(286)
+    expect(geometry.viewH).toBeGreaterThanOrEqual(286)
+  })
+
   it('falls back to the label size when the page size is missing', () => {
     const geometry = computePreviewGeometry({ ...sheet, pageWidthMm: 0, pageHeightMm: 0 }, 1)
     expect(geometry.pageW).toBe(sheet.labelWidthMm)

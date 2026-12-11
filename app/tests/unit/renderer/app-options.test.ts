@@ -12,8 +12,10 @@ describe('AppOptions normalisation and persistence', () => {
     expect(DEFAULTS.updateCheckOnStartup).toBe(true)
     expect(normalizeAppOptions({}).updateCheckOnStartup).toBe(true)
     expect(normalizeAppOptions({ updateCheckOnStartup: false }).updateCheckOnStartup).toBe(false)
-    expect(DEFAULTS.showOutsideLabel).toBe(false)
-    expect(normalizeAppOptions({}).showOutsideLabel).toBe(false)
+    // 显示标签外内容：新默认勾选；已安装用户显式保存的 false 保持不变。
+    expect(DEFAULTS.showOutsideLabel).toBe(true)
+    expect(normalizeAppOptions({}).showOutsideLabel).toBe(true)
+    expect(normalizeAppOptions({ showOutsideLabel: false }).showOutsideLabel).toBe(false)
     expect(normalizeAppOptions({ showOutsideLabel: true }).showOutsideLabel).toBe(true)
     // 双击空白画布打开标签格式设置：新默认开启，旧配置没有字段时也保持开启，只有显式 false 才关闭。
     expect(DEFAULTS.dblClickBlankOpensLabelFormat).toBe(true)
@@ -24,10 +26,32 @@ describe('AppOptions normalisation and persistence', () => {
     expect(normalizeAppOptions({}).gdiText).toBe(false)
     expect(normalizeAppOptions({ gdiText: true }).gdiText).toBe(true)
     expect(normalizeAppOptions({ gdiText: 'yes' }).gdiText).toBe(false)
+    // 原生GDI打印：新默认勾选；已安装用户显式保存的 false 保持不变。
+    expect(DEFAULTS.nativeGdiPrint).toBe(true)
+    expect(normalizeAppOptions({}).nativeGdiPrint).toBe(true)
+    expect(normalizeAppOptions({ nativeGdiPrint: false }).nativeGdiPrint).toBe(false)
+    expect(normalizeAppOptions({ nativeGdiPrint: true }).nativeGdiPrint).toBe(true)
     // 打开模板上次入口：缺失/非法值回落默认。
     expect(DEFAULTS.lastOpenTemplateSource).toBe('local')
     expect(normalizeAppOptions({ lastOpenTemplateSource: 'enterprise' }).lastOpenTemplateSource).toBe('enterprise')
     expect(normalizeAppOptions({ lastOpenTemplateSource: 'bogus' }).lastOpenTemplateSource).toBe('local')
+    // 「不打印输出」默认生效：新装不输出非打印对象，只有显式勾选「输出非打印对象」才覆盖。
+    expect(DEFAULTS.printNonPrintable).toBe(false)
+    expect(normalizeAppOptions({}).printNonPrintable).toBe(false)
+    expect(normalizeAppOptions({ printNonPrintable: true }).printNonPrintable).toBe(true)
+  })
+
+  it('turns the legacy checked 输出非打印对象 setting off once', () => {
+    const installed = installMemoryStorage({
+      'maxlabel.options': JSON.stringify({ ...DEFAULTS, printNonPrintable: true })
+    })
+    restore = installed.restore
+
+    // 旧版本默认勾选：升级后一次性改成不勾选，预览/打印才会跳过「不打印输出」对象。
+    expect(loadOptions().printNonPrintable).toBe(false)
+    // 迁移之后用户重新勾选仍会保留，不再被强制改回。
+    saveOptions({ ...loadOptions(), printNonPrintable: true })
+    expect(loadOptions().printNonPrintable).toBe(true)
   })
 
   it('keeps valid enums, booleans and colours', () => {

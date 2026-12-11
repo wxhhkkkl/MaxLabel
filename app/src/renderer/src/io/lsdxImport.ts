@@ -899,6 +899,12 @@ async function convertDrawObj(
       const hriWidthRaw = num(fontEl, 'width', 0)
       const hriFontWidthScale = hriWidthRaw > 0 ? Math.max(0.1, Math.min(10, hriWidthRaw / 10000)) : 1
       const hriFontSize = fontEl ? Math.max(0.1, (num(fontEl, 'height', 800) / 100) * 25.4 / 72) : undefined
+      // EAN/UPC 标准人读文字默认几乎贴住柱体（可见间隙 0.2mm）；LabelShop 文件里的
+      // ready=100（1mm）继续用于其他码制，EAN/UPC 可在属性页「垂直偏移」里再调大。
+      const eanStandardHri = !is2D &&
+        (symbology === 'ean13' || symbology === 'ean8' || symbology === 'upca' || symbology === 'upce') &&
+        humanPosition !== 'above' && humanPosition !== 'none'
+      const humanOffsetMm = eanStandardHri ? 0.2 : hriOffset > 0 ? round2(hriOffset / MM) : undefined
       const obj: BarcodeObj = {
         ...base,
         ...barcodeBox,
@@ -937,7 +943,7 @@ async function convertDrawObj(
           // 用户在属性页打开「供人识读字符」时按原版设置显示。
           humanPosition,
           humanAlign,
-          ...(hriOffset > 0 ? { humanOffsetMm: round2(hriOffset / MM) } : {}),
+          ...(humanOffsetMm !== undefined ? { humanOffsetMm } : {}),
           ...barcodeSpecialOptions(symbology, drawEl)
         }
       }

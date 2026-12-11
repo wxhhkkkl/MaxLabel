@@ -117,8 +117,11 @@ function textCommand(primitive: Extract<ResolvedPrintScene['primitives'][number]
     pushProtocolWarning(warnings, 'escpos-non-ascii', `打印机档案 ${profile.id} 没有中日韩代码页，文本需要位图回退`, 'error')
     return []
   }
-  return [commandBytes(styleCommands(primitive.object, warnings).join('')), primitive.value,
-    commandBytes(`${ESC}a\x00${ESC}E\x00${ESC}-\x00${GS}B\x00`)]
+  // EPOS Font 0/1/3 → ESC M n 选字库；文字结束后恢复 Font A，避免影响后续字段。
+  const printerFont = primitive.object.printerFont
+  const fontCommand = printerFont === '0' || printerFont === '1' || printerFont === '3' ? `${ESC}M${printerFont}` : ''
+  return [commandBytes(fontCommand + styleCommands(primitive.object, warnings).join('')), primitive.value,
+    commandBytes(`${ESC}a\x00${ESC}E\x00${ESC}-\x00${GS}B\x00${ESC}M\x00`)]
 }
 
 function barcodeCommand(primitive: Extract<ResolvedPrintScene['primitives'][number], { kind: 'barcode' }>, profile: EscPosProfile, warnings: WarningTarget): EscPosPart[] {

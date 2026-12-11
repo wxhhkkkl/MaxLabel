@@ -29,6 +29,14 @@ describe('ESC/POS builder basics', () => {
     expect(output).toContain('ABC')
   })
 
+  it('selects EPOS Font 1 with ESC M and restores Font A afterwards', () => {
+    const doc = asciiDoc()
+    ;(doc.objects[0] as { printerFont?: string }).printerFont = '1'
+    const output = buildEscPos(sceneOf(doc), printerConfig({ driver: 'escpos' }), [])
+    expect(output).toContain('\x1bM1')
+    expect(output).toContain('\x1bM\x00')
+  })
+
   it('emits a native 1D barcode command', () => {
     const output = buildEscPos(sceneOf(sampleDoc()), printerConfig({ driver: 'escpos' }), [])
     expect(output).toContain('\x1dk')

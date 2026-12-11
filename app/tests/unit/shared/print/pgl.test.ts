@@ -129,6 +129,20 @@ describe('PGL command output', () => {
     expect(text).toContain('ISET;0\nALPHA\nC10A;32;32;0;0;*ABC123*\nSTOP')
   })
 
+  it('selects Printronix Courier Bold with FONT;FACE 93952 before ALPHA', () => {
+    const base = sampleDoc()
+    const doc = {
+      ...base,
+      objects: base.objects.map((object) =>
+        object.type === 'text'
+          ? { ...object, printerFont: '93952', align: 'left' as const, source: { kind: 'constant' as const, value: 'ABC123' } }
+          : object
+      )
+    } as typeof base
+    const text = buildPGL(resolvePrintScene(doc, dataCtx()), printer, [])
+    expect(text).toContain('FONT;FACE 93952\nALPHA\nPOINT;32;32;14;14;*ABC123*\nSTOP')
+  })
+
   it('lets PGL auto-select the subset for alphanumeric Code128', () => {
     const text = buildPGL(resolvePrintScene(sampleDoc(), dataCtx()), printer, [])
     expect(text).toContain('*SN-1001*')

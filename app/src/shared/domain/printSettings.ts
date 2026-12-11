@@ -47,6 +47,9 @@ export function normalizePrintAdvanced(value: unknown): PrintAdvancedSettings | 
   const raw = value as Record<string, unknown>
   const next: PrintAdvancedSettings = { ...DEFAULT_PRINT_ADVANCED }
   for (const key of BOOLEAN_KEYS) {
+    // 「打印标签边框」按产品要求不记忆：旧配置/模板里即使存了 true 也始终从 false 开始，
+    // 用户要加边框需在本次打印对话框里重新勾选（勾选仍对当前打印生效）。
+    if (key === 'printBorder') continue
     if (typeof raw[key] === 'boolean') (next as unknown as Record<string, unknown>)[key] = raw[key]
   }
   if (typeof raw.copyFieldName === 'string') next.copyFieldName = raw.copyFieldName.trim().slice(0, 255)

@@ -35,6 +35,8 @@ export const TOOLBAR_EN_US: Record<string, string> = {
   斜线: 'Diagonal',
   矩形: 'Rectangle',
   图片: 'Image',
+  'PDF 导入': 'Import PDF',
+  '导入 PDF 页面': 'Import PDF Page',
   表格: 'Table',
   数据: 'Data',
   '选择工具：选取': 'Select tool: Select',

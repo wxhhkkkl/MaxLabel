@@ -6,6 +6,7 @@ import type { NativeTextRasterResult } from '../../../shared/ipcContract'
 import { computeNativeTextDraw, isSmallPrintText, nativeTextAppliesSmall, nativeTextOriginMm, ptFromMm, type NativeTextDraw, type NativeTextLayout, type NativeTextRequest } from '../../../shared/print/nativeText'
 
 import { OPTIONS_STORAGE_KEY } from '../features/shell/optionsStorage'
+import { lineHeightFactorForText } from '../rendering/textMetrics'
 
 export const GDI_RENDER_FALLBACK = '部分小字的 GDI 渲染失败，已使用普通渲染'
 const GDI_STYLE_FALLBACK = '部分小字的样式不支持 GDI，已使用普通渲染'
@@ -39,8 +40,9 @@ export function nativeGdiPrintEnabled(): boolean {
   if (typeof window === 'undefined' || typeof window.maxlabel?.printGdiNative !== 'function') return false
   try {
     const raw = window.localStorage.getItem(OPTIONS_STORAGE_KEY)
-    if (!raw) return false
-    return (JSON.parse(raw) as { nativeGdiPrint?: unknown }).nativeGdiPrint === true
+    // 新安装默认开启；只有显式保存过 false 才关闭（与系统设置里的默认值一致）。
+    if (!raw) return true
+    return (JSON.parse(raw) as { nativeGdiPrint?: unknown }).nativeGdiPrint !== false
   } catch {
     return false
   }
@@ -49,7 +51,7 @@ export function nativeGdiPrintEnabled(): boolean {
 /** 与 fabricObjects 的 lineHeight 口径一致。 */
 export function nativeTextLineHeightFactor(obj: TextObj): number {
   if (obj.lineSpacingMm !== undefined) {
-    return (obj.fontSize + Math.max(0, obj.lineSpacingMm)) / Math.max(0.1, obj.fontSize)
+    return lineHeightFactorForText(obj.fontFamily, obj.fontSize, obj.lineSpacingMm, obj.bold === true, obj.italic === true)
   }
   return obj.lineSpacing ?? (obj.vertical ? 1 : 1.16)
 }

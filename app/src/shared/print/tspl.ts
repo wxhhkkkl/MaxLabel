@@ -9,6 +9,7 @@ import { pushProtocolWarning, type WarningTarget } from './warnings'
 import { barcodeNativeHumanText, barcodePrinterFontFallbackReason } from './capabilities'
 import { tableColXs, tableRowYs, tableSegmentHidden } from '../table'
 import { displayBarcodeText } from '../domain/barcodeCharset'
+import { printerFontEntry } from './printerFontCatalog'
 
 const TSPL_SYM: Record<string, string> = {
   code128: '128',
@@ -43,7 +44,10 @@ function estTextWidthMm(text: string, xmult: number, dpi: number): number {
 
 /** TSPL 字体名是数字 "0"-"8"；内部配置使用 Font0-Font8。 */
 function tsplFontName(printerFont: string | undefined): string {
-  return /^Font([0-8])$/i.exec(printerFont ?? '')?.[1] ?? '0'
+  const bitmap = /^Font([0-8])$/i.exec(printerFont ?? '')
+  if (bitmap) return bitmap[1]
+  // 品牌固件字库（TSS24.BF2 / ROMAN.TTF / Argox OCR A / LEDEN Courier …）按名称直接下发。
+  return printerFontEntry(printerFont, 'tspl') ? String(printerFont) : '0'
 }
 
 /**
@@ -52,8 +56,14 @@ function tsplFontName(printerFont: string | undefined): string {
  * 汉印等机型会再按 8×12 放大 → 8pt 文字变成 8mm×12mm 的巨型点阵字并超出标签。
  * 字体 "1"-"8" 沿用历史基准（16 点字高）。
  */
-function tsplFontMultipliers(fontName: string, fontSizeMm: number, d: number): { xmult: number; ymult: number } {
+function tsplFontMultipliers(fontName: string, printerFont: string | undefined, fontSizeMm: number, d: number): { xmult: number; ymult: number } {
   const h = mm2dot(fontSizeMm, d)
+  // 品牌固件字库用目录里的字库格高作基准。
+  if (!/^[0-8]$/.test(fontName)) {
+    const base = Math.max(1, printerFontEntry(printerFont, 'tspl')?.heightDots ?? 16)
+    const scale = Math.max(1, Math.round(h / base))
+    return { xmult: scale, ymult: scale }
+  }
   if (fontName === '0') {
     const scale = Math.max(1, Math.round(h / 12))
     return { xmult: scale, ymult: scale }
@@ -63,8 +73,13 @@ function tsplFontMultipliers(fontName: string, fontSizeMm: number, d: number): {
   return { xmult, ymult }
 }
 
-function tsplTextWidthMm(text: string, _fontName: string, _fontSizeMm: number, xmult: number, d: number): number {
-  // 所有内建字体都是 8 点基宽的点阵字，倍率确定，宽度可以精确计算（用于人读文字居中）。
+function tsplTextWidthMm(text: string, fontName: string, printerFont: string | undefined, xmult: number, d: number): number {
+  // Font0–8 是 8 点基宽的点阵字；品牌固件字库按目录格宽估算（用于对齐/居中）。
+  if (!/^[0-8]$/.test(fontName)) {
+    const entry = printerFontEntry(printerFont, 'tspl')
+    const widthDots = Math.max(1, entry?.widthDots ?? 8)
+    return Array.from(text).length * widthDots * xmult / d
+  }
   return estTextWidthMm(text, xmult, d)
 }
 
@@ -238,12 +253,15 @@ function tsplText(obj: TextObj, text: string, mono: MonoBitmap | undefined, labe
       const y = mm2dot(obj.y, d)
       return `BITMAP ${x},${y},${mono.bytesPerRow},${mono.height},0,@@RAW:${labelIndex}:${obj.id}@@`
     }
-    pushProtocolWarning(warnings, 'native-chinese-fallback', '含中文的文本缺少预渲染位图，当前按 TSPL 内置字体输出，字形可能不一致')
+    // 中文点阵固件字库（TSS*/TST*）本身有中文字形，无需位图也不再告警。
+    if (printerFontEntry(obj.printerFont, 'tspl')?.chinese !== true) {
+      pushProtocolWarning(warnings, 'native-chinese-fallback', '含中文的文本缺少预渲染位图，当前按 TSPL 内置字体输出，字形可能不一致')
+    }
   }
   const fontName = tsplFontName(obj.printerFont)
-  const { xmult, ymult } = tsplFontMultipliers(fontName, obj.fontSize, d)
+  const { xmult, ymult } = tsplFontMultipliers(fontName, obj.printerFont, obj.fontSize, d)
   let x = mm2dot(obj.x, d)
-  const estW = tsplTextWidthMm(text, fontName, obj.fontSize, xmult, d)
+  const estW = tsplTextWidthMm(text, fontName, obj.printerFont, xmult, d)
   if (obj.align === 'center') x = mm2dot(obj.x, d) + mm2dot(Math.max(0, (obj.w - estW) / 2), d)
   else if (obj.align === 'right') x = mm2dot(obj.x, d) + mm2dot(Math.max(0, obj.w - estW), d)
   const y = mm2dot(obj.y, d)
@@ -380,10 +398,10 @@ function tsplBarcode(
 function tsplBarcodeHumanText(obj: BarcodeObj, text: string, d: number, barHeightMm: number): string {
   const fontSize = obj.fontSize ?? (8 * 25.4) / 72
   const fontName = tsplFontName(obj.printerFont)
-  const { xmult, ymult } = tsplFontMultipliers(fontName, fontSize, d)
+  const { xmult, ymult } = tsplFontMultipliers(fontName, obj.printerFont, fontSize, d)
   // 显示文字与画布一致：EAN/UPC 补校验位、CodaBar 可隐藏起止符。
   const humanText = displayBarcodeText(obj.symbology, text, obj.barcodeOptions)
-  const estW = tsplTextWidthMm(humanText, fontName, fontSize, xmult, d)
+  const estW = tsplTextWidthMm(humanText, fontName, obj.printerFont, xmult, d)
   const align = obj.barcodeOptions?.humanAlign ?? 'center'
   const xMm = align === 'left' ? obj.x : align === 'right' ? obj.x + Math.max(0, obj.w - estW) : obj.x + Math.max(0, (obj.w - estW) / 2)
   const gap = Math.max(0, obj.barcodeOptions?.humanOffsetMm ?? 0)

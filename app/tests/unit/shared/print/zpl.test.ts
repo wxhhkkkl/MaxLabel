@@ -56,6 +56,25 @@ describe('ZPL command output', () => {
     expect(text).toMatch(/\^ABN,\d+,\d+\^FH\\\^FD/)
   })
 
+  it('maps Zebra OCR-A/OCR-B to ZPL fonts H/E', () => {
+    const render = (printerFont: string) => {
+      const base = sampleDoc()
+      const doc = {
+        ...base,
+        objects: base.objects.map((object) =>
+          object.type === 'text'
+            ? { ...object, printerFont, align: 'left' as const, source: { kind: 'constant' as const, value: 'ABC' } }
+            : object
+        )
+      } as typeof base
+      return buildCommands(doc, printerConfig({ driver: 'zpl', port: { type: 'file', encoding: 'utf8' } }), {
+        count: 1, copy: 1, title: 'ocr', datasets: {}
+      }).text
+    }
+    expect(render('H')).toContain('^AHN')
+    expect(render('E')).toContain('^AEN')
+  })
+
   it('selects thermal or transfer print mode', () => {
     expect(zpl({ printMode: 'thermal' })).toContain('^MTD')
     expect(zpl({ printMode: 'transfer' })).toContain('^MTT')

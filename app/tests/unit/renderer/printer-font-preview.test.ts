@@ -18,22 +18,25 @@ describe('打印机内建字体近似预览', () => {
     expect(printerFontSpec('Font0', 'tspl')).toBe('8×12')
   })
 
-  it('ZPL 字母字库按大写匹配，0 是可缩放字体', () => {
+  it('ZPL 字母字库按大写匹配，0 是可缩放字体（按对象字号预览）', () => {
     expect(printerFontMetrics('a', 'zpl')).toMatchObject({ widthDots: 5, heightDots: 9 })
     expect(printerFontSpec('X', 'zpl')).toBe('140×140')
-    expect(printerFontPreviewStyle('0', 'zpl', 16)).toBeNull()
+    expect(printerFontPreviewStyle('0', 'zpl', 16)).toMatchObject({ fontFamily: 'Arial', fontSizePx: 16, scaleX: 1 })
   })
 
-  it('CPCL / 未知字库没有取证规格：退回对象自身字体，不编造预览', () => {
+  it('CPCL / 未知字库没有取证规格：按目录字库显示名近似，不编造点阵预览', () => {
     expect(printerFontMetrics('Font1', 'cpcl')).toBeNull()
-    expect(printerFontPreviewStyle('Font1', undefined, 16)).toBeNull()
+    const preview = printerFontPreviewStyle('Font1', undefined, 16)
+    expect(preview?.fontFamily).toBe('黑体')
+    expect(preview?.fontSizePx).toBe(16)
+    expect(preview?.scaleX).toBe(1)
   })
 
   it('预览字号随格高缩放并带上格宽/格高比', () => {
     const preview = printerFontPreviewStyle('Font1', 'tspl', 16)
     expect(preview?.fontSizePx).toBeCloseTo(12, 5)
     expect(preview?.scaleX).toBeCloseTo((8 / 12) / 0.6, 5)
-    expect(preview?.fontFamily).toMatch(/monospace/)
+    expect(preview?.fontFamily).toBe('黑体')
     // 大字号字库被夹在预览框能容纳的上限
     expect(printerFontPreviewStyle('Font8', 'tspl', 34)?.fontSizePx).toBeLessThanOrEqual(48)
   })

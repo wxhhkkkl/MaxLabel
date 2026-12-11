@@ -229,13 +229,19 @@ function orientObject(object: Exclude<import('../domain/objects').LabelObject, i
   const y = object.y
   const w = object.w
   const h = object.h
+  // 90/270 只把对象**框中心**转到物理坐标，框尺寸保持不变、由 rotation 负责转向。
+  // 若同时交换 w/h 再叠加 rotation，渲染时会被再转一次（预览里的文字/矩形方向和位置全错）。
   if (orientation === 90) {
-    return { ...object, x: heightMm - (y + h), y: x, w: h, h: w, rotation: (object.rotation + orientation) % 360 }
+    const centerX = heightMm - (y + h / 2)
+    const centerY = x + w / 2
+    return { ...object, x: centerX - w / 2, y: centerY - h / 2, rotation: (object.rotation + orientation) % 360 }
   }
   if (orientation === 180) {
     return { ...object, x: widthMm - (x + w), y: heightMm - (y + h), rotation: (object.rotation + orientation) % 360 }
   }
-  return { ...object, x: y, y: widthMm - (x + w), w: h, h: w, rotation: (object.rotation + orientation) % 360 }
+  const centerX = y + h / 2
+  const centerY = widthMm - (x + w / 2)
+  return { ...object, x: centerX - w / 2, y: centerY - h / 2, rotation: (object.rotation + orientation) % 360 }
 }
 
 type PrintableObject = Exclude<import('../domain/objects').LabelObject, import('../domain/objects').GroupObj>

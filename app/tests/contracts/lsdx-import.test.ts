@@ -407,6 +407,20 @@ describe('原版 .lsdx import', () => {
     expect(bar.h - barcodeHumanTextBlockMm(bar, bar.barcodeOptions)).toBeCloseTo(3.52, 2)
   })
 
+  it('places EAN/UPC human-readable digits almost against the bars', async () => {
+    const xml = `<labelshopdocument><labelform>
+      <label width="10000" height="7000" rows="1" cols="1" rowgap="0" colgap="0"/>
+      <labelobjects><drawobj type="drawbarcode" id="1" left="500" top="1250" right="2600" bottom="6000">
+        <barcode btype="3" barwidth="1000" high="1000" readable="0" ralign="0" ready="100"/>
+        <font facename="Arial" height="576" style="0"/>
+      </drawobj></labelobjects>
+    </labelform></labelshopdocument>`
+    const imported = await importLsdx(xml, 'ean-near.lsdx')
+    const bar = imported.doc.objects[0] as BarcodeObj
+    // EAN13 标准 HRI 固定贴近柱体（可见间隙约 0.2mm），不再沿用 ready=100 的 1mm。
+    expect(bar.barcodeOptions?.humanOffsetMm).toBe(0.2)
+  })
+
   it('keeps 2D HRI options for when the user enables human-readable text', async () => {
     const xml = `<labelshopdocument><labelform>
       <label width="6000" height="4000" rows="1" cols="1" rowgap="0" colgap="0"/>

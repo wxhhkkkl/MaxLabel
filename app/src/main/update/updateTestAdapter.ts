@@ -54,12 +54,12 @@ export class TestUpdater extends EventEmitter implements UpdaterLike {
           total: 100,
           bytesPerSecond: 2048
         })
-      }, 30 + index * 30)
+      }, 30 + index * 300)
     })
     this.schedule(() => {
       if (token?.cancelled) return
       this.emit('update-downloaded', { version: TEST_UPDATE_VERSION })
-    }, 170)
+    }, 1230)
   }
 
   quitAndInstall(): void {

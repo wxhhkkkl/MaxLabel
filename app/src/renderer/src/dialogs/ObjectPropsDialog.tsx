@@ -118,7 +118,7 @@ import {
 } from './barcodeSizeFields'
 import { textPrinterFontFallbackReason, VARIABLE_COLOR_JUDGE_NOTE, VARIABLE_COLOR_UNSUPPORTED_NOTE } from '../../../shared/print/capabilities'
 import { propertyTabsFor, type PropertyTabKey } from '../features/object-properties/propertyTabs'
-import { initialFontCategory, printerFontNotice, printerFontOptions, supportsPrinterFont, type FontCategory } from '../features/object-properties/fontCategories'
+import { initialFontCategory, printerFontDisplayFamily, printerFontLabel, printerFontNotice, printerFontOptions, printerFontSupportsChinese, supportsPrinterFont, type FontCategory } from '../features/object-properties/fontCategories'
 import { printerFontPreviewStyle, printerFontSpec } from '../features/object-properties/printerFontPreview'
 import type { CommandSet, PortType } from '../../../shared/domain/printer'
 import { useI18n } from '../features/i18n/useI18n'
@@ -155,6 +155,8 @@ interface Props {
   printerSupportsColor?: boolean
   /** 当前文档绑定的打印机驱动：决定「打印机自建」字体的可选项（TSPL: Font0-8 / ZPL: A-Z 与 0 / CPCL: Font0-7） */
   printerDriver?: CommandSet
+  /** 当前打印机品牌：字体页按品牌列出该机型的固件字库（对标 LabelShop） */
+  printerBrand?: string
   /** 当前打印机 DPI：二维码框按实际打印点取整（默认 203）。 */
   printerDpi?: number
   /** 当前文档绑定的打印机端口：驱动端口不读打印机内建字体，需要单独提示 */
@@ -200,13 +202,13 @@ const UNIT_TEXT_STYLE: React.CSSProperties = { fontSize: 12, color: '#4B5563' }
 /** 「常规·其它」组里的复选框行（真机是 Button 型复选框，如 `位置锁定(&L)` / `不打印输出(&N)`）。 */
 const CHECK_ROW_STYLE: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: '#1A1B1C' }
 
-function BarcodeFontFields({ obj, onPatch, printerDriver, printerPortType }: { obj: BarcodeObj; onPatch: (patch: Partial<BarcodeObj>) => void; printerDriver?: CommandSet; printerPortType?: PortType }) {
+function BarcodeFontFields({ obj, onPatch, printerDriver, printerBrand, printerPortType }: { obj: BarcodeObj; onPatch: (patch: Partial<BarcodeObj>) => void; printerDriver?: CommandSet; printerBrand?: string; printerPortType?: PortType }) {
   const fonts = useSystemFonts()
   const { language } = useI18n()
   // 二维条码整码走位图，打印机内建字体不参与输出，类别只保留系统 / TrueType。
   const matrixCode = !supportsPrinterFont(obj.symbology)
   const [fontCategory, setFontCategory] = useState<FontCategory>(() => initialFontCategory(matrixCode ? undefined : obj.printerFont))
-  const printerFonts = printerFontOptions(printerDriver)
+  const printerFonts = printerFontOptions(printerDriver, printerBrand)
   const fontNotice = printerFontNotice(printerPortType, printerDriver)
   const fontNameOptions = fontCategory === 'printer'
     ? (obj.printerFont && !printerFonts.includes(obj.printerFont) ? [obj.printerFont, ...printerFonts] : printerFonts)
@@ -226,7 +228,7 @@ function BarcodeFontFields({ obj, onPatch, printerDriver, printerPortType }: { o
   /** 示例区字号与打印机内建字体的近似预览（同文字属性页） */
   const barcodePreviewFontPx = Math.max(10, Math.min(34, (fontSize / PT_TO_MM) * 1.333))
   const barcodePrinterPreview = fontCategory === 'printer' && obj.printerFont
-    ? printerFontPreviewStyle(obj.printerFont, printerDriver, barcodePreviewFontPx)
+    ? printerFontPreviewStyle(obj.printerFont, printerDriver, barcodePreviewFontPx, printerBrand)
     : null
 
   return (
@@ -245,16 +247,27 @@ function BarcodeFontFields({ obj, onPatch, printerDriver, printerPortType }: { o
             accessKey="t"
             data-access-suffix="(T)"
             value={fontCategory === 'printer' ? (obj.printerFont ?? '') : fontFamily}
-            onChange={(e) => onPatch(fontCategory === 'printer' ? { printerFont: e.target.value || undefined } : { fontFamily: e.target.value, printerFont: undefined })}
+            onChange={(e) => {
+              if (fontCategory !== 'printer') {
+                onPatch({ fontFamily: e.target.value, printerFont: undefined })
+                return
+              }
+              const value = e.target.value
+              const display = printerFontDisplayFamily(value, printerDriver, printerBrand)
+              // 打印机字库在电脑上没有真实字形：同步切换成目录里的模拟显示字体。
+              onPatch({ printerFont: value || undefined, ...(display ? { fontFamily: display } : {}) } as never)
+            }}
             disabled={fontCategory === 'printer' && fontNameOptions.length === 0}
             style={selStyle}
           >
             {fontCategory === 'printer' && <option value=""><LText text="自动"/></option>}
             {fontNameOptions.map((font) => {
               const spec = printerFontSpec(font, printerDriver)
+              const label = printerFontLabel(font, printerDriver, printerBrand)
+                ?? (font === 'Font0' && printerDriver === 'tspl' ? 'Font0（8×12 点阵）' : spec ? `${font} (${spec})` : font)
               return (
                 <option key={font} value={font}>
-                  {font === 'Font0' && printerDriver === 'tspl' ? <LText text="Font0（8×12 点阵）"/> : spec ? `${font} (${spec})` : font}
+                  {label}
                 </option>
               )
             })}
@@ -345,7 +358,7 @@ function BarcodeFontFields({ obj, onPatch, printerDriver, printerPortType }: { o
         <legend style={BARCODE_LEGEND_STYLE}><MCaption text="示例"/></legend>
         <div data-testid="barcode-font-preview" style={{ border: '1px solid #D8D6CF', borderRadius: 6, padding: '10px 12px', background: '#FCFCFA' }}>
           <div data-testid="barcode-font-sample-label" style={{ fontSize: 12, color: '#6B7280', marginBottom: 6 }}><MCaption text="显示示例"/></div>
-          <div data-printer-font-preview={barcodePrinterPreview ? 'true' : undefined} style={{ fontFamily: barcodePrinterPreview?.fontFamily ?? fontFamily, fontSize: barcodePrinterPreview?.fontSizePx ?? barcodePreviewFontPx, fontWeight: obj.bold ? 700 : 400, fontStyle: obj.italic ? 'italic' : 'normal', textDecoration: [obj.underline ? 'underline' : '', obj.strikeout ? 'line-through' : ''].filter(Boolean).join(' ') || 'none', letterSpacing: `${charSpacing * 96 / 25.4}px`, transform: `scaleX(${fontWidthScale * (barcodePrinterPreview?.scaleX ?? 1)})`, transformOrigin: 'left center', color: obj.reverse ? '#ffffff' : (obj.color ?? '#000000'), background: obj.reverse ? '#000000' : 'transparent', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
+          <div data-testid="barcode-font-sample" data-printer-font-preview={barcodePrinterPreview ? 'true' : undefined} style={{ fontFamily: barcodePrinterPreview?.fontFamily ?? fontFamily, fontSize: barcodePrinterPreview?.fontSizePx ?? barcodePreviewFontPx, fontWeight: obj.bold ? 700 : 400, fontStyle: obj.italic ? 'italic' : 'normal', textDecoration: [obj.underline ? 'underline' : '', obj.strikeout ? 'line-through' : ''].filter(Boolean).join(' ') || 'none', letterSpacing: `${charSpacing * 96 / 25.4}px`, transform: `scaleX(${fontWidthScale * (barcodePrinterPreview?.scaleX ?? 1)})`, transformOrigin: 'left center', color: obj.reverse ? '#ffffff' : (obj.color ?? '#000000'), background: obj.reverse ? '#000000' : 'transparent', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
             {sample || '12345678'}
           </div>
         </div>
@@ -494,7 +507,7 @@ function resizeTableCols(table: TableObj, cols: number): Partial<TableObj> {
 }
 
 /** 对象属性对话框（双击对象 / 右键"属性" / Alt+Enter）：按对象类型细分页签 */
-export default function ObjectPropsDialog({ obj: initialObj, datasets, connections, allowMultipleDatabaseConnections, onPatch: applyPatch, onCommit, onClose, initialTab, colorIndexTable, onPatchDoc: applyDocPatch, labelWidthMm, labelHeightMm, printerSupportsColor = true, printerDriver, printerDpi = 203, printerPortType, docSharedNames = [], docKeyboardLabels = [], layers = [], onHelp }: Props) {
+export default function ObjectPropsDialog({ obj: initialObj, datasets, connections, allowMultipleDatabaseConnections, onPatch: applyPatch, onCommit, onClose, initialTab, colorIndexTable, onPatchDoc: applyDocPatch, labelWidthMm, labelHeightMm, printerSupportsColor = true, printerDriver, printerBrand, printerDpi = 203, printerPortType, docSharedNames = [], docKeyboardLabels = [], layers = [], onHelp }: Props) {
   const { t, language } = useI18n()
   const fontNames = useSystemFonts()
   const { state: entitlement } = useEntitlements()
@@ -634,7 +647,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
 
   const textObj = type === 'text' ? (obj as TextObj) : null
   /** 「打印机自建」清单随驱动变化；已绑定但当前驱动不认的字体也保留在列表里，避免选中值显示空白。 */
-  const printerFonts = printerFontOptions(printerDriver)
+  const printerFonts = printerFontOptions(printerDriver, printerBrand)
   const fontNotice = printerFontNotice(printerPortType, printerDriver)
   const fontNameOptions = fontCategory === 'printer'
     ? (textObj?.printerFont && !printerFonts.includes(textObj.printerFont) ? [textObj.printerFont, ...printerFonts] : printerFonts)
@@ -649,11 +662,16 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
   /** 示例区字号（pt → 屏幕 px）与打印机内建字体的近似预览 */
   const textPreviewFontPx = textObj ? Math.max(10, Math.min(34, (textObj.fontSize / PT_TO_MM) * 1.333)) : 12
   /** 含中文时内建字库打不出来：打印会按屏幕字体出位图，示例也照实显示屏幕字体。 */
+  // 中文点阵字库（TSS/TST）本身有中文字形，不套用「内建字库不能输出汉字」的提示。
   const textPrinterFallback = textObj && fontCategory === 'printer' && textObj.source?.kind === 'constant'
-    ? textPrinterFontFallbackReason(textObj.printerFont, textObjPreviewContent)
+    ? (printerFontSupportsChinese(textObj.printerFont, printerDriver, printerBrand)
+      ? null
+      : textPrinterFontFallbackReason(textObj.printerFont, textObjPreviewContent))
     : null
-  const textPrinterPreview = textObj && fontCategory === 'printer' && textObj.printerFont && !textPrinterFallback
-    ? printerFontPreviewStyle(textObj.printerFont, printerDriver, textPreviewFontPx)
+  // 示例区始终按所选打印机字库的近似样式显示（含中文时也换字号/字宽），
+  // 「不能输出汉字」的提示单独给出，不能因为提示就把示例退回屏幕 TrueType 字体。
+  const textPrinterPreview = textObj && fontCategory === 'printer' && textObj.printerFont
+    ? printerFontPreviewStyle(textObj.printerFont, printerDriver, textPreviewFontPx, printerBrand)
     : null
   /** 真机「文本」页 `类型` 组当前选中的单选（默认单行 —— 与真机 dump 的现场态一致） */
   const textKind = (textObj as { textType?: 'single' | 'multi' | 'circle' } | null)?.textType ?? 'single'
@@ -780,7 +798,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
 
       {(tab === 'font' || tab === 'text' || tab === 'shape' || tab === 'barcode' || tab === 'image') && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          {tab === 'font' && barcodeObj && <BarcodeFontFields obj={barcodeObj} onPatch={(patch) => onPatch(patch as Partial<LabelObject>)} printerDriver={printerDriver} printerPortType={printerPortType} />}
+          {tab === 'font' && barcodeObj && <BarcodeFontFields obj={barcodeObj} onPatch={(patch) => onPatch(patch as Partial<LabelObject>)} printerDriver={printerDriver} printerBrand={printerBrand} printerPortType={printerPortType} />}
           {textObj && (
             <>
               {tab === 'font' && <>
@@ -806,7 +824,16 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                     accessKey="t"
                     data-access-suffix="(T)"
                     value={fontCategory === 'printer' ? (textObj.printerFont ?? '') : textObj.fontFamily}
-                    onChange={(e) => onPatch(fontCategory === 'printer' ? ({ printerFont: e.target.value || undefined } as never) : ({ fontFamily: e.target.value, printerFont: undefined } as never))}
+                    onChange={(e) => {
+                      if (fontCategory !== 'printer') {
+                        onPatch({ fontFamily: e.target.value, printerFont: undefined })
+                        return
+                      }
+                      const value = e.target.value
+                      const display = printerFontDisplayFamily(value, printerDriver, printerBrand)
+                      // 打印机字库在电脑上没有真实字形：同步切换成目录里的模拟显示字体。
+                      onPatch({ printerFont: value || undefined, ...(display ? { fontFamily: display } : {}) } as never)
+                    }}
                     disabled={fontCategory === 'printer' && printerFonts.length === 0}
                     style={selStyle}
                   >
@@ -815,9 +842,11 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                         <option value=""><LText text="自动"/></option>
                         {fontNameOptions.map((f: string) => {
                           const spec = printerFontSpec(f, printerDriver)
+                          const label = printerFontLabel(f, printerDriver, printerBrand)
+                            ?? (f === 'Font0' ? 'Font0（8×12 点阵）' : spec ? `${f} (${spec})` : f)
                           return (
                             <option key={f} value={f}>
-                              {f === 'Font0' ? <LText text="Font0（8×12 点阵）"/> : spec ? `${f} (${spec})` : f}
+                              {label}
                             </option>
                           )
                         })}
@@ -928,6 +957,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                 <div data-testid="text-font-preview" style={{ border: '1px solid #D8D6CF', borderRadius: 6, padding: '10px 12px', background: '#FCFCFA' }}>
                   <div data-testid="text-font-sample-label" style={{ fontSize: 12, color: '#6B7280', marginBottom: 6 }}><MCaption text="显示示例"/></div>
                   <div
+                    data-testid="text-font-sample"
                     data-printer-font-preview={textPrinterPreview ? 'true' : undefined}
                     style={{
                       fontFamily: textPrinterPreview?.fontFamily ?? textObj.fontFamily,
@@ -949,7 +979,9 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                 </div>
                 <div data-testid="text-font-truetype-note" style={{ fontSize: 11.5, color: '#6B7280', marginTop: 8 }}>
                   {textPrinterPreview
-                    ? <LText text="这是打印机字体，显示与打印略有不同，且不能输出汉字！"/>
+                    ? (textPrinterPreview.chinese
+                      ? <LText text="这是打印机中文点阵字体：预览用近似字体显示，实际以打印机为准。"/>
+                      : <LText text="这是打印机字体，显示与打印略有不同，且不能输出汉字！"/>)
                     : <LText text="这是TRUETYPE字体，显示与打印完全相同!"/>}
                 </div>
               </fieldset>
@@ -2364,7 +2396,15 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                 </select>
               </FormField>
               <FormField label="背景(&B):">
-                <select data-testid="obj-background" accessKey="b" data-access-suffix="(B)" value={obj.backgroundTransparent === true ? 'transparent' : 'opaque'} onChange={(e) => onPatch({ backgroundTransparent: e.target.value === 'transparent' } as never)} style={selStyle}>
+                <select
+                  data-testid="obj-background"
+                  accessKey="b"
+                  data-access-suffix="(B)"
+                  // 图片默认透明：旧模板没有该字段时也显示「透明」；其它对象保持原来的「不透明」默认。
+                  value={(obj.type === 'image' ? obj.backgroundTransparent !== false : obj.backgroundTransparent === true) ? 'transparent' : 'opaque'}
+                  onChange={(e) => onPatch({ backgroundTransparent: e.target.value === 'transparent' } as never)}
+                  style={selStyle}
+                >
                   <option value="opaque"><LText text="不透明"/></option>
                   <option value="transparent"><LText text="透明"/></option>
                 </select>

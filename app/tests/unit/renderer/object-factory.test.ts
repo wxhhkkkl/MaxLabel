@@ -29,7 +29,8 @@ describe('new object defaults', () => {
     expect(create('ellipse')).toMatchObject({ type: 'ellipse', fill: '#ffffff', stroke: '#000000' })
     expect(create('line')).toMatchObject({ type: 'line', w: 30, h: 0, stroke: '#000000' })
     expect(create('diagonal')).toMatchObject({ type: 'line', w: 30, h: 8 })
-    expect(create('image')).toMatchObject({ type: 'image', w: 12, h: 8, imgType: 'embed', keepAspect: true })
+    // 图片默认透明背景（透明 PNG 不会被白底盖住）。
+    expect(create('image')).toMatchObject({ type: 'image', w: 12, h: 8, imgType: 'embed', keepAspect: true, backgroundTransparent: true })
   })
 
   it('reads the table keepSize default from system options', () => {

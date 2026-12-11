@@ -269,8 +269,9 @@ export default function LayerPanel({
                       )}
                     </span>
                     <span style={{ display: 'flex', gap: 2, color: '#9AA0A6', fontSize: 12 }}>
-                      <span onClick={(e) => { e.stopPropagation(); onReorderObject(o.id, -1) }} title={L('上移一层')} style={{ cursor: 'pointer', padding: '0 2px' }}>↑</span>
-                      <span onClick={(e) => { e.stopPropagation(); onReorderObject(o.id, 1) }} title={L('下移一层')} style={{ cursor: 'pointer', padding: '0 2px' }}>↓</span>
+                      {/* 列表显示顺序与 z 序相反：↑ 是向数组末尾（更上层）移动，↓ 反之。 */}
+                      <span onClick={(e) => { e.stopPropagation(); onReorderObject(o.id, 1) }} title={L('上移一层')} style={{ cursor: 'pointer', padding: '0 2px' }}>↑</span>
+                      <span onClick={(e) => { e.stopPropagation(); onReorderObject(o.id, -1) }} title={L('下移一层')} style={{ cursor: 'pointer', padding: '0 2px' }}>↓</span>
                       <span onClick={(e) => { e.stopPropagation(); onDeleteObject(o.id) }} title={L('删除')} style={{ cursor: 'pointer', padding: '0 2px' }}>×</span>
                     </span>
                   </div>

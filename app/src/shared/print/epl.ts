@@ -50,13 +50,15 @@ const EPL_BARCODE_TYPES: Record<string, string> = {
 const EAN_FAMILY = new Set(['ean13', 'ean8', 'upca', 'upce'])
 
 /** EPL2 内建点阵字体（203dpi 的常见规格，其它 dpi 按比例缩放）。 */
-export const EPL_NATIVE_FONTS: ReadonlySet<string> = new Set(['1', '2', '3', '4', '5'])
+export const EPL_NATIVE_FONTS: ReadonlySet<string> = new Set(['1', '2', '3', '4', '5', '6'])
 const EPL_FONT_METRICS: Record<string, { width: number; height: number }> = {
   '1': { width: 8, height: 12 },
   '2': { width: 10, height: 16 },
   '3': { width: 12, height: 20 },
   '4': { width: 14, height: 24 },
-  '5': { width: 32, height: 48 }
+  '5': { width: 32, height: 48 },
+  // Postek 的 6 号字库（EPL 系）按 8×12 近似。
+  '6': { width: 8, height: 12 }
 }
 
 function dots(mm: number, dpi: number): number {

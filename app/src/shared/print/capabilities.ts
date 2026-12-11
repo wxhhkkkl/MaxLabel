@@ -12,6 +12,7 @@ import { BPLA_NATIVE_FONTS, bplaNativeTextEligible } from './bplaFonts'
 import { bplaNativeLineEligible, bplaNativeRectEligible } from './bpla'
 import { escPos1DData } from './escpos'
 import { roundRectRadiusMm } from '../domain/paper'
+import { printerFontEntry } from './printerFontCatalog'
 
 export interface PrinterCapabilities {
   driver: PrinterConfig['driver']
@@ -161,6 +162,8 @@ const DEFAULT_BARCODE_TEXT_SIZE_MM = (8 * 25.4) / 72
 /** 选中的打印机内建字库在当前驱动下是否有效（TSPL Font0-8 / ZPL A-Z、0 / CPCL Font0-7）。 */
 export function barcodePrinterFontValid(font: string | undefined, driver: CommandSet): boolean {
   if (!font) return false
+  // 目录里的品牌字库（TSS24.BF2 / TEC Font A / Postek Font 6 …）直接按指令发出。
+  if (printerFontEntry(font, driver)) return true
   if (driver === 'tspl') return /^Font[0-8]$/i.test(font)
   if (driver === 'zpl') return /^[A-Z0-9]$/i.test(font)
   if (driver === 'cpcl') return /^Font[0-7]$/i.test(font)
@@ -269,7 +272,9 @@ export function textNeedsBitmap(text: TextObj, value: string, printer: PrinterCo
   if (text.flipX || text.flipY) return true
   // 浏览器字体 / 中文没有原生字库：这是「字体」原因，位图才能保住字形。
   if (text.fontFamily && !text.printerFont) return true
-  if (/[^\x00-\x7F]/.test(value) && !printerCapabilities(printer).supportsNativeChinese) return true
+  // TSPL 中文点阵固件字库（TSS*/TST*）本身能打印中文，按指令直出。
+  const nativeCjkFont = printer.driver === 'tspl' && printerFontEntry(text.printerFont, 'tspl')?.chinese === true
+  if (/[^\x00-\x7F]/.test(value) && !nativeCjkFont && !printerCapabilities(printer).supportsNativeChinese) return true
   return textStyleNeedsRaster(text, printer)
 }
 
@@ -279,7 +284,7 @@ function textStyleNeedsRaster(text: TextObj, printer: PrinterConfig): boolean {
   if (hasRotation(text.rotation) && !printerCapabilities(printer).supportsRotation) return true
   if (!isBlack(text.color)) return true
   if (text.printerFont) {
-    const validFont = printer.driver === 'tspl'
+    const validFont = Boolean(printerFontEntry(text.printerFont, printer.driver)) || (printer.driver === 'tspl'
       ? /^Font[0-8]$/i.test(text.printerFont)
       : printer.driver === 'zpl'
         ? /^[A-Z0-9]$/i.test(text.printerFont)
@@ -289,7 +294,7 @@ function textStyleNeedsRaster(text: TextObj, printer: PrinterConfig): boolean {
             ? /^[1-5]$/.test(text.printerFont)
             : printer.driver === 'tpcl'
               ? /^(?:[A-F]|K)$/.test(text.printerFont)
-              : false
+              : false)
     if (!validFont) return true
   }
   const escposStyles = printer.driver === 'escpos' && (text.bold || text.underline || text.reverse)

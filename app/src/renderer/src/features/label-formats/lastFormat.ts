@@ -7,6 +7,8 @@ import type { PaperShape } from '../../../../shared/domain/paper'
 export const LAST_LABEL_FORMAT_KEY = 'maxlabel.lastLabelFormat'
 
 const SHAPES: readonly PaperShape[] = ['rect', 'roundRect', 'ellipse']
+const START_POSITIONS = ['tl', 'tr', 'bl', 'br'] as const
+const PRINT_ORDERS = ['row', 'col'] as const
 
 function positive(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
@@ -46,7 +48,13 @@ export function normalizeLastLabelFormat(value: unknown): LabelFormatInitial | u
     ...(typeof raw.offsetYMm === 'number' && Number.isFinite(raw.offsetYMm) ? { offsetYMm: raw.offsetYMm } : {}),
     ...(shape ? { shape } : {}),
     ...(typeof raw.labelColor === 'string' && /^#[0-9a-f]{6}$/i.test(raw.labelColor) ? { labelColor: raw.labelColor } : {}),
-    ...(mediaType !== undefined ? { mediaType } : {})
+    ...(mediaType !== undefined ? { mediaType } : {}),
+    ...(START_POSITIONS.includes(raw.startPos as typeof START_POSITIONS[number])
+      ? { startPos: raw.startPos as typeof START_POSITIONS[number] }
+      : {}),
+    ...(PRINT_ORDERS.includes(raw.printOrder as typeof PRINT_ORDERS[number])
+      ? { printOrder: raw.printOrder as typeof PRINT_ORDERS[number] }
+      : {})
   }
 }
 

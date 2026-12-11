@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clampBarcodeHumanTextStyle, displayBarcodeText, eanHriSpec, resolveBarcode } from '@/editor/barcode'
+import { clampBarcodeHumanTextStyle, displayBarcodeText, eanHriInkTopOffsetPx, eanHriSpec, resolveBarcode } from '@/editor/barcode'
 
 describe('CodaBar 起始符/终止符显示', () => {
   it('默认起始符和终止符都是 A', () => {
@@ -137,5 +137,16 @@ describe('Code 39 内容规范化', () => {
 
   it('其它码制不受影响', () => {
     expect(resolveBarcode('code128', 'abc123', {}).text).toBe('abc123')
+  })
+})
+
+describe('EAN/UPC 人读文字贴紧柱体', () => {
+  it('按字形墨迹顶部而不是文本框顶部对齐，避免多出一截字体内部行距', () => {
+    // 字体上伸 15px、数字实际墨迹 12px → 文字需要上移 3px，可见间隙才等于设置值。
+    expect(eanHriInkTopOffsetPx(15, 12)).toBe(-3)
+    expect(eanHriInkTopOffsetPx(15, 15)).toBe(0)
+    // 度量缺失或异常时不偏移，保持旧行为。
+    expect(eanHriInkTopOffsetPx(0, 12)).toBe(0)
+    expect(eanHriInkTopOffsetPx(12, 15)).toBe(0)
   })
 })

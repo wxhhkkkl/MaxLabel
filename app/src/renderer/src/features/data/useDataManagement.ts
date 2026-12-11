@@ -3,6 +3,7 @@ import type { Dataset, DbConnectionConfig, LabelDoc } from '../../../../shared/d
 import { normalizeDataset, uid } from '../../../../shared/domain'
 import { rebindMissingSources, renameDatasetFieldReferences, replaceDatasetReferences } from '../../../../shared/domain/objects'
 import type { DocTab } from '../workspace/useDocumentWorkspace'
+import { reloadDatasetFromSource } from './reloadDatasetSource'
 
 interface Deps {
   doc?: LabelDoc
@@ -12,13 +13,15 @@ interface Deps {
   patchDocument: (key: string, patch: (doc: LabelDoc) => LabelDoc) => void
   applyDocument: (patch: (doc: LabelDoc) => LabelDoc, options?: { coalesceKey?: string }) => void
   resetMutationGrouping: () => void
+  /** 数据集内容变化后把当前标签记录/定位重置到第一条。 */
+  resetRecord: () => void
   saveDbSecret: (connection: DbConnectionConfig, password?: string, remove?: boolean) => Promise<void>
   setStatus: (status: string) => void
   tr: (key: string, params?: Record<string, string | number>) => string
 }
 
-export function useDataManagement({ doc, active, tabsRef, dbSecretOperationsRef, patchDocument, applyDocument, resetMutationGrouping, saveDbSecret, setStatus, tr }: Deps) {
-  const refreshAutoDb = useCallback(async (sourceDoc: LabelDoc | undefined = doc, tabKey: string = active, expectedRevision?: number, signal?: AbortSignal): Promise<{ doc: LabelDoc | undefined; error: string | null; revision?: number }> => {
+export function useDataManagement({ doc, active, tabsRef, dbSecretOperationsRef, patchDocument, applyDocument, resetMutationGrouping, resetRecord, saveDbSecret, setStatus, tr }: Deps) {
+  const refreshAutoDb = useCallback(async (sourceDoc: LabelDoc | undefined = doc, tabKey: string = active, expectedRevision?: number, signal?: AbortSignal, options: { manual?: boolean } = {}): Promise<{ doc: LabelDoc | undefined; error: string | null; revision?: number }> => {
     if (!sourceDoc) return { doc: sourceDoc, error: null }
     const sourceTab = tabsRef.current.find((tab) => tab.key === tabKey)
     const revision = expectedRevision ?? sourceTab?.revision
@@ -27,7 +30,9 @@ export function useDataManagement({ doc, active, tabsRef, dbSecretOperationsRef,
     if (changed() || (expectedRevision === undefined && sourceTab?.doc !== sourceDoc)) return { doc: sourceDoc, error: changeError }
     let nextDoc = sourceDoc
     for (const connection of Object.values(sourceDoc.connections ?? {})) {
-      if (!connection.autoRefresh || !connection.sql) continue
+      // 手动「更新数据库」刷新所有带 SQL 的连接；仅在打印前自动刷新时看 autoRefresh 开关。
+      if (!connection.sql) continue
+      if (!options.manual && !connection.autoRefresh) continue
       await dbSecretOperationsRef.current.get(connection.id)?.catch(() => {})
       const requestId = uid()
       const cancelRequest = () => { void window.maxlabel.db.cancel(requestId).catch(() => {}) }
@@ -58,6 +63,26 @@ export function useDataManagement({ doc, active, tabsRef, dbSecretOperationsRef,
         return { doc: sourceDoc, error: tr('status.dbRefreshFailedNamed', { name: connection.name, message: error instanceof Error ? error.message : String(error) }) }
       }
     }
+    // 手动「更新数据库」同时重新读取 CSV/TXT/Excel 数据集：按导入时的分隔符/编码/
+    // 首行/工作表重新解析源文件。打印前的自动刷新不动文件数据集（避免打印时读盘）。
+    if (options.manual) {
+      for (const [name, dataset] of Object.entries(sourceDoc.datasets ?? {})) {
+        if (!dataset.sourcePath) continue
+        if (changed()) return { doc: sourceDoc, error: changeError }
+        try {
+          const reloaded = await reloadDatasetFromSource(dataset)
+          nextDoc = { ...nextDoc, datasets: { ...(nextDoc.datasets ?? {}), [name]: reloaded } }
+        } catch (error) {
+          return {
+            doc: sourceDoc,
+            error: tr('status.datasetRefreshFailed', {
+              name,
+              message: error instanceof Error ? error.message : String(error)
+            })
+          }
+        }
+      }
+    }
     if (nextDoc === sourceDoc) return { doc: nextDoc, error: null }
     if (changed()) return { doc: sourceDoc, error: changeError }
     const currentRevision = tabsRef.current.find((tab) => tab.key === tabKey)?.revision ?? expectedRevision ?? 0
@@ -77,8 +102,9 @@ export function useDataManagement({ doc, active, tabsRef, dbSecretOperationsRef,
 
   const handleDbRefresh = useCallback(async () => {
     try {
-      const result = await refreshAutoDb()
-      setStatus(result.error ?? tr('status.dbUpdated'))
+      const result = await refreshAutoDb(undefined, undefined, undefined, undefined, { manual: true })
+      // 刷新数据库只重载数据，不改变当前打印到的记录序号（导入/替换/删除才回到第一条）。
+      setStatus(result.error ?? (result.revision !== undefined ? tr('status.dbUpdated') : tr('status.dbNoRefreshable')))
     } catch (error) {
       setStatus(tr('status.dbRefreshFailed', { message: error instanceof Error ? error.message : String(error) }))
     }
@@ -96,11 +122,12 @@ export function useDataManagement({ doc, active, tabsRef, dbSecretOperationsRef,
         const objects = rebindMissingSources(previous.objects, name, normalized.columns, Object.keys(previous.datasets ?? {}))
         return { ...previous, datasets, objects }
       })
+      resetRecord()
       setStatus(tr('status.datasetImported', { name: normalized.name, rows: normalized.rows.length }))
     } catch (error) {
       setStatus(tr('status.datasetImportFailed', { message: error instanceof Error ? error.message : String(error) }))
     }
-  }, [applyDocument, setStatus, tr])
+  }, [applyDocument, resetRecord, setStatus, tr])
 
   const handleDataDelete = useCallback((name: string) => {
     applyDocument((previous) => {
@@ -108,17 +135,19 @@ export function useDataManagement({ doc, active, tabsRef, dbSecretOperationsRef,
       delete datasets[name]
       return { ...previous, datasets, objects: replaceDatasetReferences(previous.objects, name) }
     })
+    resetRecord()
     setStatus(tr('status.datasetDeleted', { name }))
-  }, [applyDocument, setStatus, tr])
+  }, [applyDocument, resetRecord, setStatus, tr])
 
   const handleImportReplace = useCallback((name: string, data: Dataset) => {
     try {
       const normalized = normalizeDataset({ ...data, name }, name)
       applyDocument((previous) => ({ ...previous, datasets: { ...(previous.datasets ?? {}), [name]: normalized } }))
+      resetRecord()
     } catch (error) {
       setStatus(tr('status.datasetUpdateFailed', { message: error instanceof Error ? error.message : String(error) }))
     }
-  }, [applyDocument, setStatus, tr])
+  }, [applyDocument, resetRecord, setStatus, tr])
 
   /**
    * 单数据库模式：导入第二个数据库时替换掉现有数据库，并使用新数据库自己的名称。
@@ -135,11 +164,12 @@ export function useDataManagement({ doc, active, tabsRef, dbSecretOperationsRef,
           objects
         }
       })
+      resetRecord()
       setStatus(tr('status.datasetImported', { name: normalized.name, rows: normalized.rows.length }))
     } catch (error) {
       setStatus(tr('status.datasetImportFailed', { message: error instanceof Error ? error.message : String(error) }))
     }
-  }, [applyDocument, setStatus, tr])
+  }, [applyDocument, resetRecord, setStatus, tr])
 
   const handleConnectionSave = useCallback((connection: DbConnectionConfig) => {
     const { password, ...safeConnection } = connection

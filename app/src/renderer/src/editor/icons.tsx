@@ -161,6 +161,13 @@ export const IDiagonal = () => (
 )
 export const IRect = () => <Icon><rect x="4" y="6" width="16" height="12" rx="1" /></Icon>
 export const IEllipse = () => <Icon><ellipse cx="12" cy="12" rx="8" ry="5.5" /></Icon>
+export const IPdf = () => (
+  <Icon>
+    <path d="M6 3h8l4 4v14H6z" />
+    <path d="M14 3v4h4" />
+    <path d="M9 12h6M9 15.5h6M9 19h4" />
+  </Icon>
+)
 export const IImage = () => (
   <Icon>
     <rect x="3" y="4" width="18" height="16" rx="2" />

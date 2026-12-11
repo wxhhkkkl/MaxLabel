@@ -246,6 +246,22 @@ describe('auto rotation', () => {
     expect(after.primitives[0].object.rotation).toBe(90)
   })
 
+  it('moves object centers for 90/270 without swapping the frame (no double rotation)', () => {
+    const rect: LabelDoc['objects'][number] = {
+      id: 'r', type: 'rect', x: 10, y: 20, w: 40, h: 5, rotation: 0,
+      fill: '#fff', stroke: '#000', strokeWidth: 0.3
+    }
+    const oriented = (orientation: 90 | 270): LabelDoc => ({
+      ...sampleDoc({ objects: [rect] }), widthMm: 150, heightMm: 100, orientation
+    })
+    const scene = (orientation: 90 | 270) => resolvePrintScene(oriented(orientation), dataCtx()).primitives[0].object
+
+    // 画布 150×100（显示框），物理标签 100×150：顺时针转 90° 后矩形应竖直落在 x 75..80、y 10..50。
+    expect(scene(90)).toMatchObject({ x: 57.5, y: 27.5, w: 40, h: 5, rotation: 90 })
+    // 逆时针转 90°：矩形竖直落在 x 20..25、y 100..140。
+    expect(scene(270)).toMatchObject({ x: 2.5, y: 117.5, w: 40, h: 5, rotation: 270 })
+  })
+
   it('shares the rotated scene with the print plan while preserving 60×40 paper', () => {
     const source: LabelDoc = {
       version: 1,
@@ -283,11 +299,12 @@ describe('auto rotation', () => {
     expect({ widthMm: onScene.widthMm, heightMm: onScene.heightMm }).toEqual({ widthMm: 60, heightMm: 40 })
     expect(offScene.primitives[0].object.rotation).toBe(0)
     expect(onScene.primitives[0].object.rotation).toBe(90)
+    // 框尺寸不交换、由 rotation 转向：5×6 的框转 90° 后视觉包围盒才是 6×5（x51..57、y2..7）。
     expect({
       x: onScene.primitives[0].object.x,
       y: onScene.primitives[0].object.y,
       w: onScene.primitives[0].object.w,
       h: onScene.primitives[0].object.h
-    }).toEqual({ x: 51, y: 2, w: 6, h: 5 })
+    }).toEqual({ x: 51.5, y: 1.5, w: 5, h: 6 })
   })
 })

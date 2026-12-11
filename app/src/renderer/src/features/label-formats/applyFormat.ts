@@ -47,7 +47,9 @@ export function applyLabelFormatToDoc(
         ? { offsetYMm: format.offsetYMm }
         : {}),
       ...(format?.pagesPerBox ? { pagesPerBox: format.pagesPerBox } : {}),
-      ...(format?.mediaType !== undefined ? { mediaType: format.mediaType } : {})
+      ...(format?.mediaType !== undefined ? { mediaType: format.mediaType } : {}),
+      ...(format?.startPos ? { startPos: format.startPos } : {}),
+      ...(format?.printOrder ? { printOrder: format.printOrder } : {})
     }
   }
 }

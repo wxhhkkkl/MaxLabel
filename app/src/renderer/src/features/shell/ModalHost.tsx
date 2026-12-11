@@ -1,3 +1,4 @@
+import { loadPorts } from './portsCache'
 import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n/useI18n'
 import { localizeErrorText } from '../../../../shared/i18n/errors.en-US'
@@ -18,6 +19,7 @@ import {
   builtInPrinterValue,
   readInstalledPrinterIds,
   removeBuiltInPrinter,
+  printerBrandOf,
   usbPortForCatalogEntry
 } from './installedPrinters'
 import DataPanel from '../../dialogs/DataPanel'
@@ -160,6 +162,8 @@ function labelFormatInitialOf(doc: LabelDoc, fallbackShape: PaperShape): LabelFo
     ...(layout?.jointWidthMm !== undefined ? { jointWidthMm: layout.jointWidthMm } : {}),
     ...(layout?.jointOrientation ? { jointOrientation: layout.jointOrientation } : {}),
     ...(layout?.mediaType !== undefined ? { mediaType: layout.mediaType } : {}),
+    ...(layout?.startPos ? { startPos: layout.startPos } : {}),
+    ...(layout?.printOrder ? { printOrder: layout.printOrder } : {}),
     ...(layout?.labelColor ? { labelColor: layout.labelColor } : {}),
     ...(doc.printer?.printerName ? { printerName: doc.printer.printerName } : {}),
     ...(doc.formatKind ? { formatKind: doc.formatKind } : {})
@@ -213,7 +217,7 @@ export default function ModalHost(props: ModalHostProps) {
     // 绝不把别的打印机队列（Zenpert/HPRT）当成新机型的目标。
     let usbPort: string | undefined
     try {
-      const ports = await window.maxlabel.listPorts()
+      const ports = await loadPorts()
       const list = ports.usbPrinterPorts ?? []
       usbPort = usbPortForCatalogEntry(entry, list)
       if (!usbPort && list.length === 1) usbPort = list[0]
@@ -302,7 +306,7 @@ export default function ModalHost(props: ModalHostProps) {
       {props.modal === 'license' && <LicenseDialog onClose={close} />}
       {props.modal === 'tpllib' && <TemplateLibDialog onClose={() => { close(); props.onRefreshLibrary() }} onOpen={props.onOpenLib} docName={props.activeDoc?.name} docJson={props.activeDoc ? JSON.stringify(props.activeDoc) : undefined} onOpenJson={props.onOpenJson} onSaveCurrent={props.onSaveCurrent} onMsg={props.onMsg} />}
       {props.modal === 'options' && <OptionsDialog options={props.options} onSave={props.onOptionsSave} onClose={close} onHelp={() => props.onHelp('start')} />}
-      {props.modal === 'props' && props.activeDoc && props.selectedObj && <ObjectPropsDialog obj={props.selectedObj} datasets={props.activeDoc.datasets ?? {}} connections={props.activeDoc.connections ?? {}} allowMultipleDatabaseConnections={props.options.useMultipleDatabaseConnections} onPatch={props.onUpdateObject} onCommit={props.onObjectCommit} onClose={close} initialTab={props.propsTab} colorIndexTable={props.activeDoc.colorIndexTable} onPatchDoc={props.onPatchDoc} labelWidthMm={props.activeDoc.widthMm} labelHeightMm={props.activeDoc.heightMm} printerSupportsColor={printerSupportsVariableColor(props.printer)} printerDriver={props.printer.driver} printerDpi={props.printer.dpi} printerPortType={props.printer.port.type} docSharedNames={sharedNamesOf(props.activeDoc)} layers={props.activeDoc.layers ?? []} docKeyboardLabels={collectKeyboardLabels(props.activeDoc)} onHelp={() => props.onHelp('object')} />}
+      {props.modal === 'props' && props.activeDoc && props.selectedObj && <ObjectPropsDialog obj={props.selectedObj} datasets={props.activeDoc.datasets ?? {}} connections={props.activeDoc.connections ?? {}} allowMultipleDatabaseConnections={props.options.useMultipleDatabaseConnections} onPatch={props.onUpdateObject} onCommit={props.onObjectCommit} onClose={close} initialTab={props.propsTab} colorIndexTable={props.activeDoc.colorIndexTable} onPatchDoc={props.onPatchDoc} labelWidthMm={props.activeDoc.widthMm} labelHeightMm={props.activeDoc.heightMm} printerSupportsColor={printerSupportsVariableColor(props.printer)} printerDriver={props.printer.driver} printerBrand={printerBrandOf(props.printer)} printerDpi={props.printer.dpi} printerPortType={props.printer.port.type} docSharedNames={sharedNamesOf(props.activeDoc)} layers={props.activeDoc.layers ?? []} docKeyboardLabels={collectKeyboardLabels(props.activeDoc)} onHelp={() => props.onHelp('object')} />}
       {props.modal === 'changedata' && props.selectedObj && <ChangeDataDialog obj={props.selectedObj} onPatch={props.onUpdateObject} onClose={close} />}
       {props.modal === 'feedback' && <FeedbackDialog onClose={close} />}
       {props.modal === 'importwarn' && <ImportWarningDialog warnings={props.importWarnings} onClose={close} />}

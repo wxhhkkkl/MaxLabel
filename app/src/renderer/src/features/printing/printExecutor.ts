@@ -63,6 +63,11 @@ export interface PrintExecutionDeps {
   options: PrintExecutionOptions
   refreshAutoDb: (sourceDoc: LabelDoc, tabKey: string, expectedRevision?: number, signal?: AbortSignal) => Promise<{ doc: LabelDoc | undefined; error: string | null; revision?: number }>
   bumpSerial: (tabKey: string, count: number | SerialAdvanceCounts, expectedRevision: number, savePath?: string) => Promise<{ ok: boolean; message?: string }>
+  /**
+   * 正式打印成功后把数据库「当前记录」推进到已打印记录之后（测试打印不推进）。
+   * 只用于界面光标，不修改文档；失败不应影响打印结果。
+   */
+  advanceRecord?: (tabKey: string, nextRecordIndex: number, expectedRevision: number) => Promise<void>
 
   /**
    * 正式打印前发现条码内容不合法时询问用户：true = 跳过这些记录继续打印，false = 中止。
@@ -175,7 +180,25 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
   }
   const reportTerminal = (message: string) => deps.setStatus(message + (logWriteFailed ? ' · ' + tr('print.status.logWriteFailed') : ''))
   let serialResult: { ok: boolean; message?: string } | undefined
+  /** 已发送计划里的记录信息，用于打印后推进数据库当前记录。 */
+  let recordCursor: { records: ReadonlyArray<{ recordIndex: number }>; datasetCount: number } | undefined
+  let recordAdvanceCommitted = false
+  const commitKnownRecordAdvance = async (): Promise<void> => {
+    if (test || recordAdvanceCommitted || sentLogicalCount <= 0 || !recordCursor || recordCursor.datasetCount <= 0) return
+    const lastSent = recordCursor.records[Math.min(sentLogicalCount, recordCursor.records.length) - 1]
+    if (!lastSent) return
+    recordAdvanceCommitted = true
+    // 已打印到最后一个记录时停在原地；查重跳过记录时也按「最后一条已打印记录 + 1」推进。
+    const next = Math.min(recordCursor.datasetCount - 1, lastSent.recordIndex + 1)
+    if (next === printTab.recordIdx) return
+    try {
+      await deps.advanceRecord?.(printTabKey, next, printRevision)
+    } catch {
+      // 记录光标推进失败不影响已经完成的打印。
+    }
+  }
   const commitKnownSerials = async (): Promise<{ ok: boolean; message?: string }> => {
+    await commitKnownRecordAdvance()
     if (test || !options.advanced.updateSerial || sentLogicalCount <= 0) return { ok: true }
     if (serialResult) return serialResult
     try {
@@ -372,6 +395,7 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       skippedRecords += invalidRecords.size
     }
     if (skippedRecords) executablePlan.warnings.push(tr('print.status.preflightSkipped', { count: skippedRecords }))
+    recordCursor = { records: executablePlan.records, datasetCount: recordCount }
     if (!test && recordCount > 0) deps.setStatus(tr('print.status.printing'))
 
     const finishCommandFailure = async (status: PrintLogStatus, message: string): Promise<void> => {

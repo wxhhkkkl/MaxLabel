@@ -4,9 +4,11 @@ import { writeFile } from 'node:fs/promises'
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path'
 import { readBoundedFile, validateDatasetSourcePath, validateImagePath } from './validation'
 import { assertPathAccess, grantPath } from './pathAccess'
-import { MAX_IMAGE_DECOMPRESSED_BYTES, MAX_IMAGE_PIXELS } from '../../shared/print/limits'
+import { MAX_DATASET_SOURCE_BYTES, MAX_IMAGE_DECOMPRESSED_BYTES, MAX_IMAGE_PIXELS } from '../../shared/print/limits'
 import { sniffImageMime } from '../../shared/print/imageBytes'
 import { assertKnownIpcChannel, secureIpcHandler } from './senderGuard'
+import { IPC_CHANNELS } from '../../shared/ipcContract'
+import { isPdfBuffer, MAX_PDF_BYTES } from '../../shared/domain/pdf'
 import { IMAGE_FILE_FILTERS } from '../../shared/domain/imageFormats'
 import { CLOSE_CONFIRM_CANCEL_ID, CLOSE_CONFIRM_DEFAULT_ID, closeConfirmButtons, closeConfirmText, resolveCloseChoice } from '../../shared/domain/closeGuard'
 import { normalizeLanguage } from '../../shared/i18n/translate'
@@ -108,6 +110,17 @@ export function registerFileIpc(getWindow: () => BrowserWindow | null): void {
       return { ok: false, paths: [], failures: [], message: String((error as { message?: string }).message ?? error), messageKey: 'error.fileAccess' }
     }
   })
+  ipcMain.handle(IPC_CHANNELS.datasetReadSource, async (_e, filePath: unknown) => {
+    try {
+      // 路径来自用户导入的文件数据集（dataset.sourcePath），只允许数据文件扩展名；
+      // 读取上限与导入一致，避免异常大文件占满主进程内存。
+      const path = validateDatasetSourcePath(filePath)
+      const buffer = await readBoundedFile(path, MAX_DATASET_SOURCE_BYTES)
+      return { ok: true, base64: buffer.toString('base64'), fileName: basename(path), path }
+    } catch (error) {
+      return { ok: false, message: String((error as { message?: string }).message ?? error), messageKey: 'error.datasetSource' }
+    }
+  })
   ipcMain.handle('dataset:openSource', async (_e, filePath: unknown) => {
     try {
       const path = validateDatasetSourcePath(filePath)
@@ -159,6 +172,18 @@ export function registerFileIpc(getWindow: () => BrowserWindow | null): void {
             : ext === 'webp' ? 'image/webp'
               : ext === 'bmp' ? 'image/bmp' : 'image/png'
       return { ok: true, dataUrl: `data:${mime};base64,${buf.toString('base64')}`, path }
+    } catch (error) {
+      return { ok: false, message: String((error as { message?: string }).message ?? error), messageKey: 'error.fileAccess' }
+    }
+  })
+  ipcMain.handle(IPC_CHANNELS.pdfRead, async (_event, filePath: unknown) => {
+    try {
+      if (typeof filePath !== 'string' || !filePath.trim() || filePath.length > 4096) throw new Error('PDF 路径无效')
+      if (!filePath.trim().toLowerCase().endsWith('.pdf')) throw new Error('请选择 PDF 文件')
+      const path = await assertPathAccess(filePath.trim(), 'read')
+      const buffer = await readBoundedFile(path, MAX_PDF_BYTES)
+      if (!isPdfBuffer(buffer)) throw new Error('不是有效的 PDF 文件')
+      return { ok: true, base64: buffer.toString('base64'), fileName: basename(path), path }
     } catch (error) {
       return { ok: false, message: String((error as { message?: string }).message ?? error), messageKey: 'error.fileAccess' }
     }

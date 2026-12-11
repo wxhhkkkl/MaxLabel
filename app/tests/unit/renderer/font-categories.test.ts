@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { initialFontCategory, printerFontNotice, printerFontOptions, supportsPrinterFont } from '@/features/object-properties/fontCategories'
 
 describe('字体类别 → 字体清单', () => {
-  it('TSPL 驱动列出 Font0–Font8', () => {
+  it('TSPL 驱动列出 Font0–Font8 与跨品牌固件字库', () => {
     expect(printerFontOptions('tspl')).toEqual([
-      'Font0', 'Font1', 'Font2', 'Font3', 'Font4', 'Font5', 'Font6', 'Font7', 'Font8'
+      'Font0', 'Font1', 'Font2', 'Font3', 'Font4', 'Font5', 'Font6', 'Font7', 'Font8',
+      'TSS16.BF2', 'TSS24.BF2', 'TST24.BF2', 'ROMAN.TTF'
     ])
   })
 
@@ -18,12 +19,12 @@ describe('字体类别 → 字体清单', () => {
     expect(options).not.toContain('Font0')
   })
 
-  it('EPL 驱动列出内建字库 1–5', () => {
-    expect(printerFontOptions('epl')).toEqual(['1', '2', '3', '4', '5'])
+  it('EPL 驱动列出内建字库 1–6', () => {
+    expect(printerFontOptions('epl')).toEqual(['1', '2', '3', '4', '5', '6'])
   })
 
-  it('TPCL 驱动列出内建字库 A–F/K', () => {
-    expect(printerFontOptions('tpcl')).toEqual(['A', 'B', 'C', 'D', 'E', 'F', 'K'])
+  it('TPCL 驱动列出内建字库 A–R', () => {
+    expect([...printerFontOptions('tpcl')].sort()).toEqual([...'ABCDEFGHIJKLMNOPQR'].sort())
   })
 
   it('SATO 驱动列出 SBPL 字库，PGL 列出 OCR-A/OCR-B', () => {
@@ -45,8 +46,8 @@ describe('字体类别 → 字体清单', () => {
     ])
   })
 
-  it('ESC-POS / 未指定驱动时没有内建字库', () => {
-    expect(printerFontOptions('escpos')).toEqual([])
+  it('ESC-POS 列出 EPOS Font 0/1/3；未指定驱动时没有内建字库', () => {
+    expect(printerFontOptions('escpos')).toEqual(['0', '1', '3'])
     expect(printerFontOptions(undefined)).toEqual([])
   })
 
@@ -78,9 +79,9 @@ describe('字体类别 → 字体清单', () => {
     expect(printerFontNotice('file', 'tspl')).toBe('ready')
   })
 
-  it('直连端口但驱动没有内建字库（ESC-POS / 未指定）时单独提示', () => {
+  it('直连端口按驱动给字库；未指定驱动时单独提示', () => {
     expect(printerFontNotice('tcp', 'cpcl')).toBe('ready')
-    expect(printerFontNotice('tcp', 'escpos')).toBe('no-builtin-fonts')
+    expect(printerFontNotice('tcp', 'escpos')).toBe('ready')
     expect(printerFontNotice('tcp', undefined)).toBe('no-builtin-fonts')
   })
 })

@@ -91,10 +91,13 @@ export interface AppOptions {
 
 const DEFAULT_BG = '#22BDED'
 
+/** 「输出非打印对象」旧默认勾选的一次性迁移标记。 */
+const NON_PRINT_PRINTED_MIGRATION_KEY = 'maxlabel.options.nonPrintDefaultOffMigrated'
+
 export const DEFAULTS: AppOptions = {
   language: 'zh-CN',
   unit: 'mm',
-  printNonPrintable: true,
+  printNonPrintable: false,
   deselectNonPrintable: false,
   allowScript: false,
   workspaceBg: DEFAULT_BG,
@@ -113,14 +116,16 @@ export const DEFAULTS: AppOptions = {
   defaultCommandSet: 'tspl',
   defaultDpi: 203,
   gdiText: false,
-  nativeGdiPrint: false,
+  // 「原生GDI打印」默认勾选；旧配置显式保存的 false 仍按用户选择保留。
+  nativeGdiPrint: true,
   useMultipleDatabaseConnections: false,
   startWithWizard: false,
   updateCheckOnStartup: true,
   lastOpenTemplateSource: 'local',
   showRulers: true,
   showGrid: false,
-  showOutsideLabel: false,
+  // 「显示标签外内容」默认勾选；旧配置显式保存的 false 仍按用户选择保留。
+  showOutsideLabel: true,
   autoRotateOutput: false,
   // 真机「系统设置 → 常规」的「新建对象后自动打开属性页」（默认未勾选，见 65-dlg-options.png）
   autoOpenObjectProps: false,
@@ -183,11 +188,13 @@ export function normalizeAppOptions(value: unknown): AppOptions {
       : DEFAULTS.lastOpenTemplateSource,
     showRulers: raw.showRulers !== false,
     showGrid: raw.showGrid === true,
-    showOutsideLabel: raw.showOutsideLabel === true,
+    // 新默认勾选；只有显式存过 false 才关闭（已安装用户的旧选择保持不变）。
+    showOutsideLabel: raw.showOutsideLabel !== false,
     autoRotateOutput: raw.autoRotateOutput === true,
     autoOpenObjectProps: raw.autoOpenObjectProps === true,
     gdiText: raw.gdiText === true,
-    nativeGdiPrint: raw.nativeGdiPrint === true,
+    // 新默认勾选；只有显式存过 false 才关闭（已安装用户的旧选择保持不变）。
+    nativeGdiPrint: raw.nativeGdiPrint !== false,
     // 旧配置没有这个字段时按新默认值开启；只有显式存过 false 才关闭。
     dblClickBlankOpensLabelFormat: raw.dblClickBlankOpensLabelFormat !== false,
     tableKeepSizeOnResize: raw.tableKeepSizeOnResize === true,
@@ -200,6 +207,15 @@ export function loadOptions(): AppOptions {
   try {
     const raw = localStorage.getItem(OPTIONS_STORAGE_KEY)
     const saved = normalizeAppOptions(raw ? JSON.parse(raw) : undefined)
+    // 旧版本「输出非打印对象」默认勾选，导致对象勾了「不打印输出」仍会被输出。
+    // 升级后一次性改为不勾选；之后用户仍可在系统设置里手动重新开启。
+    if (localStorage.getItem(NON_PRINT_PRINTED_MIGRATION_KEY) === null) {
+      localStorage.setItem(NON_PRINT_PRINTED_MIGRATION_KEY, '1')
+      if (saved.printNonPrintable) {
+        saved.printNonPrintable = false
+        if (raw) localStorage.setItem(OPTIONS_STORAGE_KEY, JSON.stringify(saved))
+      }
+    }
     // First launch follows the OS language (English/Chinese); other locales use Chinese.
     if (!raw) saved.language = detectBrowserLanguage()
     // 地址固定：把独立 key 也纠正回产品值，供授权/更新/云窗口等读取方使用。
@@ -422,7 +438,7 @@ export default function OptionsDialog({ options, onSave, onClose, onHelp }: Prop
                   复刻版只渲染已有真实行为可挂的项；其余（打印到文件 / 打印设置(S) / 使用常规 Excel engine /
                   发现重复数据时允许打印）登记为待实现，见 parity/diffs.md DIFF-71，不做空壳控件。 */}
               <ExtGroup>
-                <Row label="原生GDI打印" hint="Windows 驱动端口改用主进程 GDI 直接画到打印机 DC：文字/线框/圆为原生绘制，条码/图片为位图；不再经过 Chromium 图片页。默认关闭">
+                <Row label="原生GDI打印" hint="Windows 驱动端口改用主进程 GDI 直接画到打印机 DC：文字/线框/圆为原生绘制，条码/图片为位图；不再经过 Chromium 图片页。默认开启">
                   <input data-testid="gdi-text" type="checkbox" checked={o.nativeGdiPrint} onChange={(e) => set({ nativeGdiPrint: e.target.checked })} style={{ width: 16, height: 16, cursor: 'pointer' }} />
                 </Row>
               </ExtGroup>

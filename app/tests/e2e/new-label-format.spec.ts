@@ -22,7 +22,8 @@ test('creates a label from the default sheet format and shows preview annotation
     await expect(w.locator('[data-testid="new-label-media-sheet"]')).toBeChecked()
     await expect(w.locator('[data-testid="new-label-param-width"]')).toHaveValue('100')
     await expect(w.locator('[data-testid="new-label-param-height"]')).toHaveValue('70')
-    await expect(w.locator('[data-testid="new-label-param-pages"]')).toBeVisible()
+    // 平张不再提供「每盒页数」。
+    await expect(w.locator('[data-testid="new-label-param-pages"]')).toHaveCount(0)
 
     // 默认平张格式的预览与标注
     await expect(w.locator('[data-testid="new-label-preview-number"]')).toHaveCount(8)
@@ -46,7 +47,7 @@ test('creates a label from the default sheet format and shows preview annotation
     await expect(selectButton).toHaveCSS('background-color', 'rgb(46, 110, 147)')
     const pickerButton = w.locator('[data-testid="new-label-format-picker"]')
     await expect(pickerButton).toHaveCSS('border-top-color', 'rgb(46, 110, 147)')
-    // 主界面只保留形状；孔洞与页面设置收进「高级设置」
+    // 主界面只保留形状；打印顺序（平张）/孔洞（卷筒）与页面设置收进「高级设置」
     await expect(w.locator('[data-testid="new-label-shape"]')).toBeVisible()
     await expect(w.locator('[data-testid="new-label-hole"]')).toHaveCount(0)
     await expect(w.locator('[data-testid="new-label-advanced-toggle"]')).toContainText('高级设置')
@@ -54,7 +55,8 @@ test('creates a label from the default sheet format and shows preview annotation
     await expect(w.locator('[data-testid="new-label-page-width"]')).toHaveCount(0)
     await w.locator('[data-testid="new-label-advanced-toggle"]').click()
     await expect(w.locator('[data-testid="new-label-advanced-toggle"]')).toHaveAttribute('aria-expanded', 'true')
-    await expect(w.locator('[data-testid="new-label-hole"]')).toBeVisible()
+    await expect(w.locator('[data-testid="new-label-start-pos"]')).toBeVisible()
+    await expect(w.locator('[data-testid="new-label-print-order"]')).toBeVisible()
     await expect(w.locator('[data-testid="new-label-page-width"]')).toHaveValue('210')
     await expect(w.locator('[data-testid="new-label-page-height"]')).toHaveValue('297')
     await expect(w.locator('[data-testid="new-label-page-left"]')).toHaveValue('4')
@@ -169,6 +171,7 @@ test('高级设置集中孔洞与页面设置', async () => {
   try {
     await w.locator('[data-testid="toolbar"] button[title="新建标签模版"]').click()
     await w.locator('[data-testid="new-label-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="new-label-media-roll"]').check()
 
     // 主界面不再直接露出孔洞，改为收进折叠的「高级设置」
     await expect(w.locator('[data-testid="new-label-hole"]')).toHaveCount(0)
@@ -182,6 +185,78 @@ test('高级设置集中孔洞与页面设置', async () => {
     await expect(w.locator('[data-testid="new-label-page-left"]')).toBeVisible()
     await expect(w.locator('[data-testid="new-label-offset-x"]')).toBeVisible()
     await expect(w.locator('[data-testid="new-label-offset-y"]')).toBeVisible()
+  } finally {
+    await launched.close()
+  }
+})
+
+test('平张高级设置用打印顺序替代孔洞，并去掉每盒页数', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    await w.locator('[data-testid="toolbar"] button[title="新建标签模版"]').click()
+    const dialog = w.locator('[data-testid="new-label-dialog"]')
+    await dialog.waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="new-label-media-sheet"]').check()
+
+    // 平张不再提供「每盒页数」。
+    await expect(w.locator('[data-testid="new-label-param-pages"]')).toHaveCount(0)
+    await w.locator('[data-testid="new-label-advanced-toggle"]').click()
+    // 孔洞只给卷筒；平张在同一位置提供打印顺序。
+    await expect(w.locator('[data-testid="new-label-hole"]')).toHaveCount(0)
+    const start = w.locator('[data-testid="new-label-start-pos"]')
+    const order = w.locator('[data-testid="new-label-print-order"]')
+    await expect(start).toHaveValue('tl')
+    await expect(order).toHaveValue('row')
+    // 文案「首选方向」改为「方向」。
+    await expect(order).toHaveAttribute('aria-label', '方向(W):')
+    // 起始位置与方向必须排在同一行。
+    const startBox = await start.boundingBox()
+    const orderBox = await order.boundingBox()
+    expect(Math.abs((startBox?.y ?? 0) - (orderBox?.y ?? 0))).toBeLessThan(4)
+
+    // 序号跟随打印顺序：右下角开始、垂直方向 → 左上角是最后一个号。
+    await start.selectOption('br')
+    await order.selectOption('col')
+    const numbers = w.locator('[data-testid="new-label-preview-number"]')
+    await expect(numbers).toHaveCount(8)
+    await expect(numbers.first()).toHaveText('8')
+    await expect(numbers.last()).toHaveText('1')
+
+    // 确认后写进文档，重新打开「标签格式设置」仍保留。
+    await w.locator('[data-testid="new-label-select"]').click()
+    await expect(dialog).toHaveCount(0, { timeout: 10_000 })
+    await w.locator('[data-testid="toolbar"] button[title="标签格式设置"]').click()
+    await w.locator('[data-testid="new-label-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="new-label-advanced-toggle"]').click()
+    await expect(w.locator('[data-testid="new-label-start-pos"]')).toHaveValue('br')
+    await expect(w.locator('[data-testid="new-label-print-order"]')).toHaveValue('col')
+  } finally {
+    await launched.close()
+  }
+})
+
+test('A5 纸张小于标签网格时预览仍显示完整', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    await w.locator('[data-testid="toolbar"] button[title="新建标签模版"]').click()
+    await w.locator('[data-testid="new-label-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="new-label-media-sheet"]').check()
+    await w.locator('[data-testid="new-label-advanced-toggle"]').click()
+    await w.locator('[data-testid="new-label-page-preset"]').selectOption('a5')
+
+    const paper = w.locator('[data-testid="new-label-preview-paper"]')
+    await expect(paper).toHaveAttribute('data-paper-width-mm', '148')
+    await expect(paper).toHaveAttribute('data-paper-height-mm', '210')
+    // 默认平张格式是 100×70 × 2 列 4 行（含间距 286mm 高），比 A5 高；
+    // 预览的 viewBox 仍要覆盖整版，否则第 4 行会被裁掉。
+    const numbers = w.locator('[data-testid="new-label-preview-number"]')
+    await expect(numbers).toHaveCount(8)
+    const viewBox = (await w.locator('[data-testid="new-label-preview"] svg').getAttribute('viewBox')) ?? ''
+    const viewHeight = Number(viewBox.split(' ')[3])
+    expect(viewHeight).toBeGreaterThan(286)
+    expect(Number(await numbers.last().getAttribute('y'))).toBeLessThan(viewHeight)
   } finally {
     await launched.close()
   }
@@ -310,7 +385,7 @@ test('卷筒默认规格：高级热敏纸标签 40×30 双列', async () => {
   }
 })
 
-test('选择规格下拉四种来源、四列参数并记住上次选择', async () => {
+test('选择规格只提供常见品牌标签和用户自定义标签', async () => {
   const launched = await launchApp()
   const w = launched.window
   try {
@@ -320,21 +395,57 @@ test('选择规格下拉四种来源、四列参数并记住上次选择', async
 
     const mode = w.locator('[data-testid="new-label-spec-mode"]')
     await expect(mode).toHaveValue('brand')
-    await expect(mode.locator('option')).toHaveCount(4)
+    await expect(mode.locator('option')).toHaveCount(2)
+    await expect(mode.locator('option').nth(0)).toHaveText('常见品牌标签')
+    await expect(mode.locator('option').nth(1)).toHaveText('用户自定义标签')
     // 介质类型下面改为四列：标签 / 行列 / 间距 / 形状
     expect(await w.locator('[data-testid="new-label-params"] > fieldset').count()).toBe(4)
-    await expect(w.locator('[data-testid="new-label-format-picker"]')).toBeVisible()
+    const picker = w.locator('[data-testid="new-label-format-picker"]')
+    await expect(picker).toBeVisible()
+    // 文案改为「选择规格」，但按钮尺寸保持原样（不随文案缩短而变小）。
+    await expect(picker).toHaveText('选择规格')
+    const pickerBox = await picker.boundingBox()
+    expect(pickerBox?.width).toBeCloseTo(111, 0)
+    expect(pickerBox?.height).toBeCloseTo(30, 0)
     await expect(w.locator('[data-testid="new-label-spec-name"]')).toBeVisible()
-    await expect(w.locator('[data-testid="new-label-buy"]')).toBeVisible()
+    const buyBox = await w.locator('[data-testid="new-label-buy"]').boundingBox()
+    // 「去购买」不能被挤成两行。
+    expect(buyBox?.height).toBeLessThan(32)
 
-    await mode.selectOption('purchased')
-    await expect(w.locator('[data-testid="new-label-purchased"]')).toBeVisible()
     await mode.selectOption('custom')
+    await expect(w.locator('[data-testid="new-label-custom"]')).toBeVisible()
     await dialog.locator('button[aria-label="关闭"]').click()
     await expect(dialog).toHaveCount(0)
 
     await w.locator('[data-testid="toolbar"] button[title="新建标签模版"]').click()
     await expect(w.locator('[data-testid="new-label-spec-mode"]')).toHaveValue('custom')
+  } finally {
+    await launched.close()
+  }
+})
+
+test('用户自定义标签在保存按钮后面提供去定制入口并打开商城定制页', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    await w.locator('[data-testid="toolbar"] button[title="新建标签模版"]').click()
+    await w.locator('[data-testid="new-label-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="new-label-spec-mode"]').selectOption('custom')
+
+    const row = w.locator('[data-testid="new-label-custom"]')
+    await expect(row.locator('button')).toHaveCount(2)
+    await expect(row.locator('button').nth(0)).toHaveAttribute('data-testid', 'new-label-save-custom')
+    const customize = row.locator('button').nth(1)
+    await expect(customize).toHaveAttribute('data-testid', 'new-label-custom-buy')
+    await expect(customize).toContainText('去定制')
+
+    await customize.click()
+    await expect.poll(async () => {
+      const urls = await launched.app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().map((win) => win.webContents.getURL())
+      )
+      return urls.some((url) => url.endsWith('/customization'))
+    }).toBe(true)
   } finally {
     await launched.close()
   }
@@ -367,28 +478,38 @@ test('用户自定义标签保存到本机模板库', async () => {
   }
 })
 
-test('最近使用记录并恢复上次规格', async () => {
+test('自定义模板属于其他介质时自动切换介质', async () => {
   const launched = await launchApp()
   const w = launched.window
   try {
-    await w.locator('[data-testid="toolbar"] button[title="新建标签模版"]').click()
-    await w.locator('[data-testid="new-label-dialog"]').waitFor({ timeout: 10_000 })
-    await w.locator('[data-testid="new-label-spec-mode"]').selectOption('custom')
-    await w.locator('[data-testid="new-label-param-width"]').fill('55')
-    await w.locator('[data-testid="new-label-param-height"]').fill('45')
-    await w.locator('[data-testid="new-label-select"]').click()
-    await expect(w.locator('[data-testid="new-label-dialog"]')).toHaveCount(0, { timeout: 10_000 })
+    await w.evaluate(async () => {
+      await window.maxlabel.saveTemplateToLib('E2E卷筒自定义', JSON.stringify({
+        version: 2,
+        name: 'E2E卷筒自定义',
+        widthMm: 60,
+        heightMm: 40,
+        customFormat: true,
+        objects: [],
+        layout: {
+          rows: 1, cols: 1, rowGapMm: 0, colGapMm: 0, shape: 'rect', labelColor: '#ffffff',
+          mediaType: 0, pageWidthMm: 61, pageHeightMm: 40, pageLeftMm: 0, pageTopMm: 0, offsetXMm: 0, offsetYMm: 0
+        }
+      }))
+    })
 
     await w.locator('[data-testid="toolbar"] button[title="新建标签模版"]').click()
-    await w.locator('[data-testid="new-label-spec-mode"]').selectOption('recent')
-    const recent = w.locator('[data-testid="new-label-recent-select"]')
-    await expect(recent).toBeVisible()
-    const values = await recent.locator('option').evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value))
-    const index = values.find((value) => value !== '')
-    if (index === undefined) throw new Error('最近使用列表为空')
-    await recent.selectOption(index)
-    await expect(w.locator('[data-testid="new-label-param-width"]')).toHaveValue('55')
-    await expect(w.locator('[data-testid="new-label-param-height"]')).toHaveValue('45')
+    await w.locator('[data-testid="new-label-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="new-label-media-sheet"]').check()
+    await w.locator('[data-testid="new-label-spec-mode"]').selectOption('custom')
+    const customSelect = w.locator('[data-testid="new-label-custom-select"]')
+    await expect(customSelect).toBeEnabled({ timeout: 10_000 })
+    await customSelect.selectOption({ label: 'E2E卷筒自定义' })
+
+    // 模板属于卷筒介质：直接切到卷筒并套用尺寸，不再提示「请先切换介质类型」。
+    await expect(w.locator('[data-testid="new-label-media-roll"]')).toBeChecked()
+    await expect(w.locator('[data-testid="new-label-param-width"]')).toHaveValue('60')
+    await expect(w.locator('[data-testid="new-label-param-height"]')).toHaveValue('40')
+    await expect(w.locator('[data-testid="new-label-custom-msg"]')).toHaveCount(0)
   } finally {
     await launched.close()
   }
