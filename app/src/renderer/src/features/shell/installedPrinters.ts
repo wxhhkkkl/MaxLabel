@@ -122,7 +122,7 @@ const PRINTER_BRAND_ALIASES: Array<[RegExp, string]> = [
   [/qirui|iprt|启锐/i, 'QIRUI'],
   [/leden|雷丹|\bapl\b/i, 'Leden'],
   [/sprt|斯普瑞特/i, 'SPRT'],
-  [/\brta\b/i, 'RTA'],
+  [/\brta\b|rongta|容大/i, 'RTA'],
   [/\bzj\b|资江|ziji/i, 'ZJ'],
   [/printronix|普印力|\bpgl\b/i, 'Printronix']
 ]

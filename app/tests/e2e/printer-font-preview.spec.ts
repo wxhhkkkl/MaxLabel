@@ -47,7 +47,7 @@ test('字体页按打印机品牌过滤字库（对标 LabelShop 的按机型清
     expect(labels).not.toContain('Tsc Font 4')
 
     await family.selectOption('Font4')
-    await expect.poll(() => sampleFontFamily(w)).toContain('黑体')
+    await expect.poll(() => sampleFontFamily(w)).toContain('Courier New')
   } finally {
     await launched.close()
   }
@@ -103,7 +103,8 @@ test('XPrinter 自建字体切换时示例跟着变化', async () => {
     const small = await sampleFont()
     await family.selectOption('Font5')
     const large = await sampleFont()
-    expect(small.family).toContain('黑体')
+    expect(small.family).toContain('Arial')
+    expect(large.family).toContain('Courier New')
     expect(large.size).toBeGreaterThan(small.size + 10)
 
     // 中文点阵字库切到宋体近似。
@@ -141,7 +142,7 @@ test('字体页提供跨品牌打印机字库并映射模拟显示字体', async
 
     // 点阵字库映射到等宽近似字体。
     await family.selectOption('Font4')
-    await expect.poll(() => sampleFontFamily(w)).toContain('黑体')
+    await expect.poll(() => sampleFontFamily(w)).toContain('Courier New')
 
     // 确认后写进文档，重新打开字体页仍保留所选打印机字库。
     await w.locator('[data-testid="object-props-ok"]').click()

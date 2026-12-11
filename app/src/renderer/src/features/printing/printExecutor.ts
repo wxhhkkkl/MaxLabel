@@ -445,6 +445,7 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
         }
         const rendered = await renderDriverPage(printDoc, {
           dpi: printer.dpi,
+          printer,
           layout,
           scene: resolvedJob.pages[0]?.scene,
           includeSuppressed: options.printNonPrintable,

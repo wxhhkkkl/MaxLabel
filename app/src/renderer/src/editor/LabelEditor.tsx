@@ -1367,7 +1367,11 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
     const buildObject = async (o: LabelObject) => {
       // 条码在画布上也用矢量（Path2D 现画）：位图条码只有 8 px/mm，放大后就糊了。
       const renderObject = isObjectLocked(doc, o) ? { ...o, locked: true } : o
-      const obj = await makeObject(renderObject, scale, { colorTable: doc.colorIndexTable, ctx: editorCtx, vectorBarcodes: 'canvas', nativeText: nativeTextPage, nativeTextDpi: doc.printer?.dpi && doc.printer.dpi > 0 ? doc.printer.dpi : 203 })
+      const obj = await makeObject(renderObject, scale, {
+        colorTable: doc.colorIndexTable, ctx: editorCtx, printer: doc.printer,
+        vectorBarcodes: 'canvas', nativeText: nativeTextPage,
+        nativeTextDpi: doc.printer?.dpi && doc.printer.dpi > 0 ? doc.printer.dpi : 203
+      })
       if (obj) (obj as any).dataId = o.id
       return obj
     }

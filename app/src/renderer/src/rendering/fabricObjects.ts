@@ -11,12 +11,15 @@ import { barcodeHasQrIcon } from '../editor/qrIcon'
 import { VectorUnsupportedError } from '../print/vectorSupport'
 import { layoutTextForEditor } from '../print/nativeText'
 import { gdiFontFamily, nativeTextAppliesSmall } from '../../../shared/print/nativeText'
-import { printerFontDisplayFamily, printerFontSimulation } from '../../../shared/print/printerFontCatalog'
+import { printerFontDisplayFamily, printerFontEntry, printerFontSimulation } from '../../../shared/print/printerFontCatalog'
+import type { PrinterConfig } from '../../../shared/domain/printer'
+import { printerBrandOf } from '../features/shell/installedPrinters'
 import { buildFragmentOps, drawFragmentOps, type FragmentOp } from './svgFragmentDraw'
 import { lineHeightFactorForText } from './textMetrics'
 
 export interface ObjectRenderOptions {
   ctx?: DataCtx
+  printer?: PrinterConfig
   colorTable?: string[]
   /** Output excludes editor-only objects and fails on missing resources. */
   output?: boolean
@@ -40,6 +43,14 @@ export interface ObjectRenderOptions {
   nativeText?: boolean
   /** 编辑画布 GDI 位图使用的分辨率：与打印同一个打印机 dpi，保证度量完全一致。 */
   nativeTextDpi?: number
+}
+
+export function withPrinterDisplayFont<T extends { printerFont?: string; fontFamily?: string }>(object: T, printer?: PrinterConfig): T {
+  if (!object.printerFont) return object
+  const entry = printer && printerFontEntry(object.printerFont, printer.driver, printerBrandOf(printer))
+  // 旧模板可能引用自定义固件字库。只有目录匹配或可识别的旧字库名才覆盖文档字体。
+  const fontFamily = entry?.displayFamily ?? printerFontDisplayFamily(object.printerFont)
+  return fontFamily ? { ...object, fontFamily } : object
 }
 
 /**
@@ -436,15 +447,11 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
       const textContent = resolveObjectText(o, ctx)
       // 打印机内建字库没有真实字形：按「打印机字体 → 模拟显示字体」映射显示，
       // 点阵字库再按格高/16 放大（打印时字库有最小尺寸，编辑器要显示同样的量级）。
-      const displayFamily = o.printerFont ? printerFontDisplayFamily(o.printerFont) : null
+      const displayTextObject = withPrinterDisplayFont(o, options.printer)
       const simulator = o.printerFont ? printerFontSimulation(o.printerFont) : null
-      const textObject = (displayFamily || simulator)
-        ? ({
-            ...o,
-            ...(displayFamily ? { fontFamily: displayFamily } : {}),
-            ...(simulator ? { fontSize: o.fontSize * simulator.heightDots / 16 } : {})
-          } as typeof o)
-        : o
+      const textObject = simulator
+        ? { ...displayTextObject, fontSize: o.fontSize * simulator.heightDots / 16 }
+        : displayTextObject
       const simulatorScaleX = simulator ? (simulator.widthDots / simulator.heightDots) / 0.6 : 1
       // 竖排：逐字符换行后再交给 fabric；颜色计划仍按**原文本**算，索引不变
       const displayText = o.vertical ? verticalText(textContent) : textContent
@@ -670,16 +677,12 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
       const blocks = barcodePlan.kind === 'block' || barcodePlan.kind === 'gradient'
       // 供人识读字符用打印机字库时，预览同样换成映射后的模拟显示字体，
       // 点阵字库按格高放大（与文本对象、字体页示例同一口径）。
-      const hriDisplayFamily = o.printerFont ? printerFontDisplayFamily(o.printerFont) : null
+      const displayBarcode = withPrinterDisplayFont(o, options.printer)
       const hriSimulator = o.printerFont ? printerFontSimulation(o.printerFont) : null
       const renderOptions = {
-        humanTextStyle: (hriDisplayFamily || hriSimulator)
-          ? {
-              ...o,
-              ...(hriDisplayFamily ? { fontFamily: hriDisplayFamily } : {}),
-              ...(hriSimulator ? { fontSize: (o.fontSize ?? 2.8) * hriSimulator.heightDots / 16 } : {})
-            }
-          : o,
+        humanTextStyle: hriSimulator
+          ? { ...displayBarcode, fontSize: (o.fontSize ?? 2.8) * hriSimulator.heightDots / 16 }
+          : displayBarcode,
         barcodeOptions: (o as { barcodeOptions?: import('../types').BarcodeOptions }).barcodeOptions,
         moduleWidthMm: (o as { moduleWidthMm?: number }).moduleWidthMm,
         wideRatio: (o as { wideRatio?: number }).wideRatio,

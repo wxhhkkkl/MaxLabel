@@ -26,11 +26,9 @@ export interface PrinterFontEntry {
   chinese?: boolean
 }
 
+// LabelShop 的字库记录将屏幕替代字体与固件字库编号分别保存。
 const MONO = 'Courier New'
-/** 点阵字库的模拟显示：黑体（无衬线、含中文字形，接近 LabelShop 的模拟字体）。 */
-const DOT_CN = '黑体'
 const SONG = '宋体'
-const JHENGHEI = 'Microsoft JhengHei'
 const SERIF = 'Times New Roman'
 const SANS = 'Arial'
 const OCR_A = 'OCR A Extended'
@@ -49,11 +47,20 @@ function tsplBrandFonts(brand: string, labelBrand: string, digits: number[]): Pr
       brand,
       value: `Font${digit}`,
       label: `${labelBrand} Font ${digit}`,
-      displayFamily: DOT_CN,
+      displayFamily: (brand === 'TSC' && digit <= 2 || brand === 'XPrinter' && digit === 0) ? SANS : MONO,
       widthDots,
       heightDots
     }
   })
+}
+
+function tpclDisplayFamily(value: string): string {
+  if (value <= 'F') return SERIF
+  return value <= 'N' ? SANS : MONO
+}
+
+function satoDisplayFamily(value: string): string {
+  return value.startsWith('X') ? SANS : MONO
 }
 
 function cjk(brand: string | undefined, value: string, label: string, displayFamily: string, size = 24): PrinterFontEntry {
@@ -79,30 +86,31 @@ const GENERIC_ENTRIES: PrinterFontEntry[] = [
       driver: 'tspl' as const,
       value: `Font${digit}`,
       label: `Font${digit}（${widthDots}×${heightDots} 点阵）`,
-      displayFamily: DOT_CN,
+      displayFamily: digit === '0' ? SANS : MONO,
       widthDots,
       heightDots
     }
   }),
   cjk(undefined, 'TSS16.BF2', 'TSS16.BF2（宋体 16×16）', SONG, 16),
   cjk(undefined, 'TSS24.BF2', 'TSS24.BF2（宋体 24×24）', SONG),
-  cjk(undefined, 'TST24.BF2', 'TST24.BF2（繁体 24×24）', JHENGHEI),
-  { driver: 'tspl', value: 'ROMAN.TTF', label: 'ROMAN.TTF（Roman 8×12）', displayFamily: SERIF, widthDots: 8, heightDots: 12, scalable: true },
+  cjk(undefined, 'TST24.BF2', 'TST24.BF2（繁体 24×24）', SONG),
+  { driver: 'tspl', value: 'ROMAN.TTF', label: 'ROMAN.TTF（Roman 8×12）', displayFamily: SANS, widthDots: 8, heightDots: 12, scalable: true },
   // ZPL：A–Z / 0（Zebra 字库名按字母区分；其余品牌按字母复用）。
   ...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', ...'0123456789'].map((value) => ({
     driver: 'zpl' as const,
     value,
     label: value === '0' ? '0（可缩放）' : value,
-    displayFamily: value === '0' ? SANS : MONO,
+    displayFamily: value === '0' ? SANS : value === 'E' ? OCR_B : MONO,
     scalable: value === '0'
   })),
   ...['Font0', 'Font1', 'Font2', 'Font3', 'Font4', 'Font5', 'Font6', 'Font7'].map((value) => ({ driver: 'cpcl' as const, value, label: value, displayFamily: MONO })),
   ...['1', '2', '3', '4', '5', '6'].map((value) => ({ driver: 'epl' as const, value, label: value, displayFamily: MONO })),
-  ...['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R'].map((value) => ({ driver: 'tpcl' as const, value, label: value, displayFamily: SANS })),
-  ...['U', 'S', 'M', 'WB', 'WL', 'XB', 'XL', 'XM', 'XS', 'XU'].map((value) => ({ driver: 'sato' as const, value, label: value, displayFamily: MONO })),
-  { driver: 'sato', value: 'OA', label: 'OA（OCR-A）', displayFamily: OCR_A },
+  ...[...'ABCDEFGHIJKLMNOPQR'].map((value) => ({ driver: 'tpcl' as const, value, label: value, displayFamily: tpclDisplayFamily(value) })),
+  ...['U', 'S', 'M', 'WB', 'WL', 'XB', 'XL', 'XM', 'XS', 'XU'].map((value) => ({ driver: 'sato' as const, value, label: value, displayFamily: satoDisplayFamily(value) })),
+  { driver: 'sato', value: 'OA', label: 'OA（OCR-A）', displayFamily: MONO },
+  // LabelShop 的两处内置表对 OB 分别使用 Courier New 和 OCR-B-10 BT；沿用后者。
   { driver: 'sato', value: 'OB', label: 'OB（OCR-B）', displayFamily: OCR_B },
-  { driver: 'pgl', value: 'OA', label: 'OA（OCR-A）', displayFamily: OCR_A },
+  { driver: 'pgl', value: 'OA', label: 'OA（OCR-A）', displayFamily: MONO },
   { driver: 'pgl', value: 'OB', label: 'OB（OCR-B）', displayFamily: OCR_B },
   ...['0', '1', '2', '3', '4', '5', '6', '7', '8', '000', '001', '002', '003', '004', '005', '006', '007', 'P06', 'P08', 'P10', 'P12', 'P14', 'P18'].map((value) => ({ driver: 'bpla' as const, value, label: value, displayFamily: MONO })),
   // ESC/POS：ESC M 选字库（0=A、1=B、3=部分机型扩展字库）。
@@ -119,27 +127,27 @@ const BRAND_ENTRIES: PrinterFontEntry[] = [
   ...tsplBrandFonts('TSC', 'Tsc', [0, 1, 2, 3, 4, 5, 6, 7, 8]),
   cjk('TSC', 'TSS16.BF2', 'TSS16.BF2', SONG, 16),
   cjk('TSC', 'TSS24.BF2', 'TSS24.BF2', SONG),
-  cjk('TSC', 'TST24.BF2', 'TST24.BF2', JHENGHEI),
-  { driver: 'tspl', brand: 'TSC', value: 'ROMAN.TTF', label: 'Tsc Roman', displayFamily: SERIF, widthDots: 8, heightDots: 12, scalable: true },
+  cjk('TSC', 'TST24.BF2', 'TST24.BF2', SONG),
+  { driver: 'tspl', brand: 'TSC', value: 'ROMAN.TTF', label: 'Tsc Roman', displayFamily: SANS, widthDots: 8, heightDots: 12, scalable: true },
   ...tsplBrandFonts('Gprinter', 'GP', [1, 2, 3, 4, 5, 6, 7, 8]),
   cjk('Gprinter', 'TSS24.BF2', 'GP TSS24', SONG),
   ...tsplBrandFonts('XPrinter', 'XP', [0, 1, 2, 3, 4, 5, 6, 7, 8]),
-  { driver: 'tspl', brand: 'XPrinter', value: 'ROMAN.TTF', label: 'XP Roman', displayFamily: SERIF, widthDots: 8, heightDots: 12, scalable: true },
+  { driver: 'tspl', brand: 'XPrinter', value: 'ROMAN.TTF', label: 'XP Roman', displayFamily: SANS, widthDots: 8, heightDots: 12, scalable: true },
   cjk('XPrinter', 'TSS16.BF2', 'XP TSS16(GBK)', SONG, 16),
   cjk('XPrinter', 'TSS24.BF2', 'XP TSS24(GBK)', SONG),
-  cjk('XPrinter', 'TST24.BF2', 'XP TST24(BIG5)', JHENGHEI),
+  cjk('XPrinter', 'TST24.BF2', 'XP TST24(BIG5)', SONG),
   ...tsplBrandFonts('ZJ', 'ZJ', [0, 1, 2, 3, 4, 5, 6, 7, 8]),
   cjk('ZJ', 'TSS24.BF2', 'ZJ TSS24(GB18030)', SONG),
-  cjk('ZJ', 'TST24.BF2', 'ZJ TST24(BIG5)', JHENGHEI),
+  cjk('ZJ', 'TST24.BF2', 'ZJ TST24(BIG5)', SONG),
   ...tsplBrandFonts('RTA', 'RTA', [1, 2, 3, 4, 5, 6, 7, 8]),
   cjk('RTA', 'TSS24.BF2', 'RTA TSS24(GB)', SONG),
-  cjk('RTA', 'TST24.BF2', 'RTA TST24(BIG5)', JHENGHEI),
+  cjk('RTA', 'TST24.BF2', 'RTA TST24(BIG5)', SONG),
   cjk('SPRT', 'TSS24.BF2', 'SPRT TSS24(GB)', SONG),
-  cjk('SPRT', 'TST24.BF2', 'SPRT TST24(BIG5)', JHENGHEI),
+  cjk('SPRT', 'TST24.BF2', 'SPRT TST24(BIG5)', SONG),
   cjk('HPRT', 'TSS16.BF2', 'HPRT Font16', SONG, 16),
   cjk('HPRT', 'TSS24.BF2', 'HPRT Font24', SONG),
   ...tsplBrandFonts('Argox', 'Argox', [0, 1, 2, 3, 4, 5, 6]),
-  { driver: 'tspl', brand: 'Argox', value: 'OCR-A', label: 'Argox OCR A', displayFamily: OCR_A },
+  { driver: 'tspl', brand: 'Argox', value: 'OCR-A', label: 'Argox OCR A', displayFamily: MONO },
   { driver: 'tspl', brand: 'Argox', value: 'OCR-B', label: 'Argox OCR B', displayFamily: OCR_B },
   { driver: 'tspl', brand: 'Leden', value: 'Arial P', label: 'LEDEN Arial P', displayFamily: SANS },
   { driver: 'tspl', brand: 'Leden', value: 'Courier', label: 'LEDEN Courier', displayFamily: MONO },
@@ -147,15 +155,15 @@ const BRAND_ENTRIES: PrinterFontEntry[] = [
   // ZPL 系（Zebra / GoDEX）：ZPL 的 E=OCR-B、H=OCR-A，所以普通字库列出 A–D/F/G。
   ...['A', 'B', 'C', 'D', 'F', 'G'].map((value) => ({ driver: 'zpl' as const, brand: 'Zebra', value, label: `Zebra Font ${value}`, displayFamily: MONO })),
   { driver: 'zpl', brand: 'Zebra', value: '0', label: 'Zebra Scalable', displayFamily: SANS, scalable: true },
-  { driver: 'zpl', brand: 'Zebra', value: 'H', label: 'Zebra OCR A', displayFamily: OCR_A },
+  { driver: 'zpl', brand: 'Zebra', value: 'H', label: 'Zebra OCR A', displayFamily: MONO },
   { driver: 'zpl', brand: 'Zebra', value: 'E', label: 'Zebra OCR B', displayFamily: OCR_B },
-  ...['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'].map((value) => ({ driver: 'zpl' as const, brand: 'GoDEX', value, label: `EZ Font ${value}`, displayFamily: MONO })),
+  ...[...'ABCDEFGHI'].map((value) => ({ driver: 'zpl' as const, brand: 'GoDEX', value, label: `EZ Font ${value}`, displayFamily: value === 'I' ? MONO : SANS })),
   // TPCL（东芝泰格）
-  ...['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R'].map((value) => ({ driver: 'tpcl' as const, brand: 'TOSHIBA-TEC', value, label: `TEC Font ${value}`, displayFamily: SANS })),
+  ...[...'ABCDEFGHIJKLMNOPQR'].map((value) => ({ driver: 'tpcl' as const, brand: 'TOSHIBA-TEC', value, label: `TEC Font ${value}`, displayFamily: tpclDisplayFamily(value) })),
   // EPL（博思得）
-  ...['1', '2', '3', '4', '5', '6'].map((value) => ({ driver: 'epl' as const, brand: 'Postek', value, label: `Postek Font ${value}`, displayFamily: MONO })),
+  ...['1', '2', '3', '4', '5', '6'].map((value) => ({ driver: 'epl' as const, brand: 'Postek', value, label: `Postek Font ${value}`, displayFamily: value === '6' ? SONG : MONO })),
   // BPLA（新北洋）
-  ...['0', '1', '2', '3', '4', '5', '6', '7', '8'].map((value) => ({ driver: 'bpla' as const, brand: 'SNBC', value, label: `BY Font ${value}`, displayFamily: MONO })),
+  ...['0', '1', '2', '3', '4', '5', '6', '7', '8'].map((value) => ({ driver: 'bpla' as const, brand: 'SNBC', value, label: `BY Font ${value}`, displayFamily: value === '8' ? OCR_B : MONO })),
   // CPCL（济强 / 芝柯 / 爱印 / 映之美 / 瑞工 / 维庭 / 汉印 / 启锐）
   ...['1', '2', '3', '4', '5', '6', '7'].map((value) => ({ driver: 'cpcl' as const, brand: 'JQTEK', value: `Font${value}`, label: `JQTEK Font ${value}`, displayFamily: MONO })),
   ...['16', '24'].map((value) => ({ driver: 'cpcl' as const, brand: 'ZICOX', value, label: `ZICOX Font${value}`, displayFamily: SONG })),
@@ -168,10 +176,10 @@ const BRAND_ENTRIES: PrinterFontEntry[] = [
   { driver: 'cpcl', brand: 'HPRT', value: '24', label: 'HPRT Font24', displayFamily: SONG },
   { driver: 'cpcl', brand: 'QIRUI', value: '16', label: 'QR Font16', displayFamily: SONG },
   // SATO / PGL 品牌名（值沿用协议字库代号）
-  ...['U', 'S', 'M', 'WB', 'WL', 'XB', 'XL', 'XM', 'XS', 'XU'].map((value) => ({ driver: 'sato' as const, brand: 'SATO', value, label: `SATO Font ${value}`, displayFamily: MONO })),
-  { driver: 'sato', brand: 'SATO', value: 'OA', label: 'SATO OCR A', displayFamily: OCR_A },
+  ...['U', 'S', 'M', 'WB', 'WL', 'XB', 'XL', 'XM', 'XS', 'XU'].map((value) => ({ driver: 'sato' as const, brand: 'SATO', value, label: `SATO Font ${value}`, displayFamily: satoDisplayFamily(value) })),
+  { driver: 'sato', brand: 'SATO', value: 'OA', label: 'SATO OCR A', displayFamily: MONO },
   { driver: 'sato', brand: 'SATO', value: 'OB', label: 'SATO OCR B', displayFamily: OCR_B },
-  { driver: 'pgl', brand: 'Printronix', value: 'OA', label: 'Printronix OCR-A', displayFamily: OCR_A },
+  { driver: 'pgl', brand: 'Printronix', value: 'OA', label: 'Printronix OCR-A', displayFamily: MONO },
   { driver: 'pgl', brand: 'Printronix', value: 'OB', label: 'Printronix OCR-B', displayFamily: OCR_B },
   // PGL FONT;FACE 93952（Courier New Bold）。
   { driver: 'pgl', brand: 'Printronix', value: '93952', label: 'Printronix Courier Bold', displayFamily: MONO }
@@ -214,13 +222,12 @@ export function printerFontDisplayFamily(value: string | undefined, driver?: Com
   if (!value) return null
   const entry = driver ? printerFontEntry(value, driver, brand) : undefined
   if (entry) return entry.displayFamily
-  if (/^TST24\.BF2$/i.test(value)) return JHENGHEI
-  if (/^TSS(16|24)\.BF2$/i.test(value) || /\.BF2$/i.test(value)) return SONG
-  if (/^ROMAN\.TTF$/i.test(value)) return SERIF
+  if (/\.BF2$/i.test(value)) return SONG
+  if (/^ROMAN\.TTF$/i.test(value)) return SANS
   if (/OCR.?A/i.test(value)) return OCR_A
   if (/OCR.?B/i.test(value)) return OCR_B
   // Font0–8 只在 TSPL/CPCL 里出现，都是点阵字库，无驱动上下文也能安全映射。
-  if (/^Font[0-8]$/i.test(value)) return DOT_CN
+  if (/^Font[0-8]$/i.test(value)) return /^Font0$/i.test(value) ? SANS : MONO
   if (driver && /^\d{1,3}$/.test(value)) return MONO
   if (driver) return /^[A-Z0-9]{1,3}$/i.test(value) ? MONO : SANS
   // 无驱动上下文时只处理无歧义的值；单字母可能是 ZPL/TPCL/SATO，返回 null 交给原字体。
@@ -239,7 +246,7 @@ export function printerFontSimulation(value: string | undefined, driver?: Comman
   const bitmap = /^Font([0-8])$/i.exec(value)
   if (bitmap) {
     const [widthDots, heightDots] = TSPL_BITMAP_METRICS[bitmap[1]] ?? [8, 12]
-    return { fontFamily: DOT_CN, widthDots, heightDots }
+    return { fontFamily: bitmap[1] === '0' ? SANS : MONO, widthDots, heightDots }
   }
   return null
 }

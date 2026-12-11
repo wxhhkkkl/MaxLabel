@@ -23,9 +23,11 @@ export async function renderLabelSvg(doc: LabelDoc, opts: RenderOptions): Promis
   })
   try {
     const scene = resolveOutputScene(doc, opts)
+    const printer = opts.printer ?? doc.printer
     for (const primitive of scene.primitives) {
-      const object = await nativePrintText(primitive, opts) ?? await makeObject(materializeScenePrimitive(primitive), PX_PER_MM, {
+      const object = await nativePrintText(primitive, opts, printer) ?? await makeObject(materializeScenePrimitive(primitive), PX_PER_MM, {
         output: true,
+        printer,
         ctx: primitive.context,
         colorTable: doc.colorIndexTable,
         resolveImage: opts.resolveImage,
