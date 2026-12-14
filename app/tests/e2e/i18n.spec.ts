@@ -151,7 +151,7 @@ test('follows the OS language on first launch and otherwise falls back to Chines
 
 test('fits the English print, printer-settings and object-properties dialogs at the minimum size', async () => {
   const fixture = await makeFixtureTemplate()
-  const launched = await launchApp({ MAXLABEL_OPEN_PATH: fixture.path })
+  const launched = await launchApp({ MAXLABEL_OPEN_PATH: fixture.path }, { seedInstalledPrinters: ['ls-001'] })
   const w = launched.window
   try {
     await w.evaluate(() => localStorage.setItem('maxlabel.options', JSON.stringify({ language: 'en-US' })))
@@ -161,6 +161,9 @@ test('fits the English print, printer-settings and object-properties dialogs at 
     await w.locator('[data-testid="print-dock"]').waitFor({ timeout: 15_000 })
     await w.setViewportSize({ width: 1024, height: 700 })
 
+    // 打印对话框「打印机属性」对 Windows 驱动打印机弹系统首选项；切到内置直连打印机进入应用设置页。
+    await w.locator('[data-testid="print-printer"]').selectOption('ls:ls-001')
+    await w.waitForTimeout(150)
     await w.locator('[data-testid="toolbar"] [title="Print"]').click()
     const printDialog = w.locator('[data-testid="print-dialog"]')
     await expect(printDialog).toBeVisible()
@@ -168,7 +171,7 @@ test('fits the English print, printer-settings and object-properties dialogs at 
     await expect(w.locator('[data-testid="print-dialog-submit"]')).toBeVisible()
     expect((await printDialog.textContent()) ?? '').not.toMatch(/[一-鿿]/)
 
-    // 面板「设置」对 Windows 队列打印机会打开系统属性；应用内设置页从打印对话框的「打印机属性」进入。
+    // 已切到内置直连打印机：打印对话框的「打印机属性」进入应用内设置页（驱动打印机则弹系统首选项）。
     await w.locator('[data-testid="print-dialog-printer-properties"]').click()
     const printerDialog = w.locator('[data-testid="printer-settings-dialog"]')
     await expect(printerDialog).toBeVisible()

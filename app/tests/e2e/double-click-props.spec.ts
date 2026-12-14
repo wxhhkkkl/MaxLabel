@@ -193,7 +193,12 @@ test('双击无法绘制的图片（缺图/云图未下载）打开对象属性�
     await openFixture(w)
     await expect(w.locator('[data-object-id="missing-image"]')).toBeVisible({ timeout: 10_000 })
 
-    // 用一个能绘制的矩形取当前缩放；缺图对象没有 Fabric 对象可读包围盒。
+    // 缺图的链接图片在编辑器里显示 × 占位框：对象可见、可选中，尺寸等于对象框。
+    await w.locator('[data-object-id="missing-image"]').click()
+    await expect(w.locator('[data-active-fabric-transform]').first()).toBeVisible({ timeout: 10_000 })
+    const placeholder = JSON.parse((await w.locator('[data-active-fabric-transform]').first().getAttribute('data-active-fabric-transform')) ?? '{}') as { width?: number; height?: number }
+    expect(placeholder.width).toBeCloseTo(400, 0)
+    expect(placeholder.height).toBeCloseTo(300, 0)
     await w.locator('[data-object-id="rect-1"]').click()
     const before = await snapshot(w)
     const canvas = w.locator('canvas.upper-canvas').first()
@@ -201,6 +206,7 @@ test('双击无法绘制的图片（缺图/云图未下载）打开对象属性�
     if (!box) throw new Error('canvas has no bounding box')
     const sceneX = (10 + 40 / 2) * 10
     const sceneY = (10 + 30 / 2) * 10
+    // 选中矩形后双击缺图对象中心：X 占位框不应抢走「打开对象属性」的双击语义。
     await w.mouse.dblclick(box.x + sceneX * before.zoom, box.y + sceneY * before.zoom)
 
     await expect(w.locator('[data-testid="object-props-dialog"]')).toBeVisible({ timeout: 10_000 })
@@ -221,6 +227,8 @@ test('双击普通条码也默认打开条码属性页', async () => {
     if (!canvasBox) throw new Error('canvas has no bounding box')
     await w.mouse.click(canvasBox.x + 300, canvasBox.y + 240)
     await expect(w.locator('[data-active-fabric-transform]')).toBeVisible({ timeout: 10_000 })
+    // 条码创建后会异步测量实际码宽并重画对象框；等框稳定后再读中心，否则可能点到旧框外。
+    await w.waitForTimeout(800)
 
     const raw = await w.locator('[data-active-fabric-transform]').first().getAttribute('data-active-fabric-transform')
     const t = JSON.parse(raw ?? '{}') as { left: number; top: number; width: number; height: number; scaleX?: number; scaleY?: number; zoom?: number; originX?: string; originY?: string }
@@ -234,6 +242,8 @@ test('双击普通条码也默认打开条码属性页', async () => {
     await expect(w.locator('[data-testid="object-props-dialog"]')).toBeVisible({ timeout: 10_000 })
     await expect(w.locator('[data-testid="object-props-tab-barcode"]')).toHaveAttribute('data-active', 'true')
     await expect(w.locator('[data-testid="barcode-symbology"]')).toBeVisible()
+    // 现场要求：条码设置里不再显示各码制的介绍文字（原「码制特性」面板）。
+    await expect(w.locator('[data-testid="barcode-charset"]')).toHaveCount(0)
   } finally {
     await launched.close()
   }

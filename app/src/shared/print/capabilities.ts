@@ -74,11 +74,6 @@ export function printerCapabilities(printer: PrinterConfig): PrinterCapabilities
   return { driver: 'tspl', profile: printer.profile ?? 'generic', coordinateDpi: printer.dpi, nativeBarcodes: TSPL_NATIVE_BARCODES, supportsBitmap: true, supportsEllipse: false, supportsRfid: true, supportsTable: true, supportsRotation: true, supportsNativeChinese: false, maxCopies: 99999 }
 }
 
-/** 帮助原文（getstart_color.html 特别说明）。 */
-export const VARIABLE_COLOR_JUDGE_NOTE = 'MaxLabel 会根据打印机自动判断是否支持可变颜色打印（彩色打印）'
-/** 帮助原文（getstart_color.html 特别说明）。 */
-export const VARIABLE_COLOR_UNSUPPORTED_NOTE = '普通条码标签打印机无法选择彩色打印'
-
 /**
  * 帮助 getstart_color.html：内置驱动 会根据打印机自动判断是否支持可变颜色打印。
  * 复刻版判据：经 Windows 打印机驱动输出时，目标机型可能是平张页式的激光/喷墨打印机，
@@ -301,7 +296,8 @@ function textStyleNeedsRaster(text: TextObj, printer: PrinterConfig): boolean {
   if ((!escposStyles && (text.bold || text.underline || text.reverse)) || text.italic || text.strikeout || text.backgroundColor) return true
   if (text.align === 'justify' || text.verticalAlign === 'middle' || text.verticalAlign === 'bottom') return true
   if (text.vertical || text.textType === 'multi' || text.lineWidth !== undefined ||
-      (text.charSpacing ?? 0) !== 0 || (text.fontWidthScale ?? 1) !== 1) return true
+      (text.charSpacing ?? 0) !== 0 || (text.fontWidthScale ?? 1) !== 1 ||
+      (text.lineSpacingMm ?? 0) !== 0) return true
   if (text.lineSpacing !== undefined && printer.driver !== 'escpos') return true
   if (text.arc || text.textType === 'circle') return true
   return false
@@ -313,6 +309,10 @@ export function primitiveNeedsRasterization(primitive: ResolvedPrintPrimitive, p
   const object = primitive.object
   // 反白（白码黑底）无法用原生 1D 条码命令表达，整条对象走位图。
   if (primitive.kind === 'barcode' && (primitive.object as BarcodeObj).barcodeOptions?.inverse === true) return true
+  // 缩减量（BWR）只能按位图缩黑条；原生 1D 指令没有这个参数。
+  if (primitive.kind === 'barcode' &&
+    !TWO_DIMENSIONAL_SYMBOLOGIES.has((primitive.object as BarcodeObj).symbology) &&
+    ((primitive.object as BarcodeObj).reductionMm ?? 0) > 0) return true
   // 用户横向拉伸的一维码：码宽是连续值，原生 BARCODE 只能按整数点，改走对象位图。
   // 「X 尺寸 = 固定宽度」同理：宽度由对象框决定，原生 BARCODE 没有对应参数。
   if (primitive.kind === 'barcode' &&
@@ -438,7 +438,7 @@ function plannedAsBitmap(primitive: ResolvedPrintPrimitive, printer: PrinterConf
  * 对象是否完整落在「可打印区域」内（带内径的光盘：外圆内、且不压住中心孔）。
  * 原生指令没有裁剪能力，只有对象位图能被遮罩裁掉；越界的原生图元只能整页位图。
  */
-function insidePrintableArea(scene: ResolvedPrintScene, object: LabelObject): boolean {
+export function insidePrintableArea(scene: ResolvedPrintScene, object: LabelObject): boolean {
   const geometry = scene.paperGeometry
   const shape = scene.labelShape ?? geometry?.shape ?? 'rect'
   const hole = geometry?.innerDiameterMm ?? (shape === 'disc' ? 15 : 0)

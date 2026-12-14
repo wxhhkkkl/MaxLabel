@@ -9,7 +9,7 @@ import { renderLabel } from './renderLabel'
 import { GDI_RENDER_FALLBACK, nativeTextPrintEnabled, nativeTextPrintRequested, rasterizeTextMonoForPrint } from './nativeText'
 import { isSmallPrintText, nativeTextAppliesSmall } from '../../../shared/print/nativeText'
 import { attachSceneBitmaps, attachSceneHumanTextBitmaps, attachScenePageBitmap, isPrimitiveFullyWithinLabel, labelCellContaining, materializeScenePrimitive, qrOutsideLabelWarning, type ResolvedPrintJob, type ResolvedPrintPrimitive, type ResolvedPrintScene, type SceneHumanTextBitmap } from '../../../shared/print/scene'
-import { primitiveIsolatable, primitiveNeedsRasterization, printerCapabilities, sceneHasRepeatedObjectInstances, sceneNeedsPageBitmap, textNeedsBitmap } from '../../../shared/print/capabilities'
+import { insidePrintableArea, primitiveIsolatable, primitiveNeedsRasterization, printerCapabilities, sceneHasRepeatedObjectInstances, sceneNeedsPageBitmap, textNeedsBitmap } from '../../../shared/print/capabilities'
 import { centeredObjectBounds, rotatedObjectBounds } from '../../../shared/print/bounds'
 import { paperPath } from '../../../shared/domain/paper'
 
@@ -176,7 +176,9 @@ async function measuredObjectBoundsMm(object: LabelObject, paddingMm: number, ct
   try {
     // 与打印位图同一条渲染通路（矢量片段按画布绘制），否则量到的宽度和实际画出来的
     // 宽度可能差一两个像素。
-    const fabricObject = await makeObject(object, PX_PER_MM, { ctx, printer, vectorBarcodes: 'canvas' })
+    // 量的是**打印版式**：output=true 让文字/图片按输出规则建框（编辑器里单行文本的
+    // 画布框可能撑成对象框，但打印位图仍按内容宽度，二者不能混用）。
+    const fabricObject = await makeObject(object, PX_PER_MM, { ctx, printer, vectorBarcodes: 'canvas', output: true })
     if (fabricObject) {
       fabricObject.setCoords()
       const rect = fabricObject.getBoundingRect()
@@ -699,10 +701,11 @@ export async function prepareBitmapsForScene(scene: ResolvedPrintScene, printer:
   const gdiPage = scene.primitives.some((primitive) => {
     if (!gdiText(primitive) || primitive.kind !== 'text' || !nativeTextAppliesSmall(primitive.object, primitive.value)) return false
     // ESC/POS streams standalone bitmaps in sequence. Compose the page to keep label positions.
-    // Rotated text near the printable edge also needs the page's exact clipping.
+    // 圆角/异形纸型只有文字真的压到不可打印区时才需要整页；框在可打印区内的
+    // 小字仍走对象位图，否则改一个字距就会把整张标签拖成位图。
     const object = primitive.object
     return gdiMode === 'gdi' && (object.rotation % 360 !== 0 ||
-      !/^#(?:000|000000)$/i.test(object.color) || scene.labelShape !== 'rect' && scene.labelShape !== undefined)
+      !/^#(?:000|000000)$/i.test(object.color) || !insidePrintableArea(scene, object))
   })
   const mask = [scene.paperGeometry, scene.widthMm, scene.heightMm, scene.labelCells]
   /**

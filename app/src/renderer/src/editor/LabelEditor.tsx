@@ -66,6 +66,31 @@ let fabricDefaultsApplied = false
 
 /** 当前 Fabric 变换快照（DOM 只读镜像，供回归脚本/CDP 探针读取）。 */
 function fabricTransformSnapshot(target: fabric.Object, zoom: number): string {
+  // 文字的画布框可能被撑成对象框（单行撑满），实际字形宽度/左端/逐行宽度另存一份
+  // 供回归脚本读取。逐行宽度按字符盒的最后一位计算，能反映多行撑满补出来的字间距。
+  const getLineWidth = (target as { getLineWidth?: unknown }).getLineWidth
+  const getLineLeftOffset = (target as { _getLineLeftOffset?: unknown })._getLineLeftOffset
+  const textObj = target as fabric.Text & {
+    _textLines?: string[][]
+    __charBounds?: Array<Array<{ left: number; width: number }>>
+  }
+  const scaleXAbs = Math.abs(Number(target.scaleX ?? 1))
+  const lineWidthAt = (index: number): number => {
+    const line = textObj._textLines?.[index]
+    const bounds = textObj.__charBounds?.[index]
+    const last = line && bounds ? bounds[Math.max(0, line.length - 1)] : undefined
+    if (last) return (last.left + last.width) * scaleXAbs
+    return typeof getLineWidth === 'function' ? (target as fabric.Text).getLineWidth(index) * scaleXAbs : 0
+  }
+  const textLineWidths = textObj._textLines?.map((_, index) => lineWidthAt(index))
+  // textWidth 保持 fabric 的行宽口径（单行撑满补的字间距会被计入），逐行字符盒宽度
+  // 另放在 textLineWidths，供多行撑满的回归断言使用。
+  const textWidth = typeof getLineWidth === 'function'
+    ? (target as fabric.Text).getLineWidth(0) * scaleXAbs
+    : undefined
+  const textLeft = typeof getLineLeftOffset === 'function'
+    ? (target.left ?? 0) + (target as unknown as { _getLineLeftOffset: (i: number) => number })._getLineLeftOffset(0) * Number(target.scaleX ?? 1)
+    : undefined
   return JSON.stringify({
     left: target.left ?? 0,
     top: target.top ?? 0,
@@ -76,7 +101,10 @@ function fabricTransformSnapshot(target: fabric.Object, zoom: number): string {
     zoom,
     angle: target.angle ?? 0,
     originX: target.originX,
-    originY: target.originY
+    originY: target.originY,
+    ...(textWidth === undefined ? {} : { textWidth }),
+    ...(textLeft === undefined ? {} : { textLeft }),
+    ...(textLineWidths === undefined ? {} : { textLineWidths })
   })
 }
 
@@ -579,7 +607,8 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
         baseScaleY: Number((target as { dataBoxScaleY?: number }).dataBoxScaleY ?? 1),
         corner: String(e.transform?.corner ?? ''),
         shiftKey: Boolean((e.e as MouseEvent | PointerEvent | undefined)?.shiftKey || e.transform?.shiftKey),
-        pixelsPerMm: scale
+        pixelsPerMm: scale,
+        printerDpi: Number((target as { dataBarcodePrinterDpi?: number }).dataBarcodePrinterDpi) || undefined
       })
       // 文字的 fabric 框在拖动过程中保持稳定（实测宽度/高度不变，只有 scale 在变），
       // 所以角手柄按字形比例、边手柄单向拉伸直接用 constrainFabricResize 的结果即可。

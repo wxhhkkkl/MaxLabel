@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import * as fabric from 'fabric'
 import { describe, expect, it } from 'vitest'
-import type { GroupObj } from '@shared/domain/objects'
+import type { GroupObj, TextObj } from '@shared/domain/objects'
 import { boxAlignment, modelBoxOffset, syncFromFabric } from '@/features/canvas/syncFromFabric'
 import { makeObject } from '@/rendering/fabricObjects'
 import { barcodeObject, textObject } from '../../helpers/color'
@@ -70,6 +70,77 @@ describe('Fabric ↔ model group geometry', () => {
     expect(boxAlignment(qr)).toEqual({ x: 'center', y: 'top' })
     // 人读文字在上方时图片顶边是文字，仍按 middle 回写。
     expect(boxAlignment(barcodeObject({ symbology: 'qrcode', barcodeOptions: { humanPosition: 'above' } }))).toEqual({ x: 'center', y: 'middle' })
+  })
+
+  it('keeps 撑满 alignment and the object frame after resizing a justify text', async () => {
+    const text = textObject({ align: 'justify', textDock: 'both', w: 40, h: 8 })
+    const fabricText = await makeObject(text, 1)
+    if (!fabricText) throw new Error('text was not created')
+    if (!(fabricText instanceof fabric.Text)) throw new Error('expected fabric.Text')
+    // 单行撑满的画布框宽度 = 对象框（行宽度），高度仍是文字内容高度（不留底部空白）。
+    expect((fabricText.width ?? 0) * (fabricText.scaleX ?? 1)).toBeCloseTo(40, 1)
+    const contentHeight = fabricText.height ?? 0
+    expect(contentHeight).toBeGreaterThan(0)
+    expect(contentHeight).toBeLessThan(8)
+    // 拖动手柄后走文本重算分支：对齐方式不能变成 left；横向只改框、不折成字宽，
+    // 纵向仍按普通文字缩放字号（框高跟着文字走）。
+    fabricText.set({ scaleX: (fabricText.scaleX ?? 1) * 1.2, scaleY: (fabricText.scaleY ?? 1) * 1.5 })
+    fabricText.setCoords()
+    const synced = syncFromFabric(text, fabricText, 1) as TextObj
+    expect(synced.align).toBe('justify')
+    expect(synced.textDock).toBe('both')
+    expect(synced.w).toBeCloseTo(48, 1)
+    expect(synced.h).toBeCloseTo(contentHeight * 1.5, 1)
+    expect(synced.fontSize).toBeCloseTo(6, 1)
+    expect(synced.fontWidthScale ?? 1).toBeCloseTo(1, 6)
+  })
+
+  it('updates multi-line text width when fabric changes the box width directly', async () => {
+    // 多行 Textbox 横向拉手柄时 fabric 改的是 width（scaleX 不变），不能当成纯移动。
+    const text = textObject({ textType: 'multi', align: 'center', w: 16.5, h: 4.64, source: { kind: 'constant', value: '接天莲叶无穷碧，\n映日荷花别样红' } })
+    const node = await makeObject(text, 10)
+    if (!node) throw new Error('text was not created')
+    expect(node).toBeInstanceOf(fabric.Textbox)
+    node.set({ width: (node.width ?? 0) * 2 })
+    node.setCoords()
+    const synced = syncFromFabric(text, node, 10) as TextObj
+    expect(synced.w).toBeCloseTo(33, 1)
+    expect(synced.fontWidthScale ?? 1).toBeCloseTo(1, 6)
+
+    // 纯移动仍然保留模型框尺寸。
+    const movedNode = await makeObject(text, 10)
+    if (!movedNode) throw new Error('text was not created')
+    movedNode.set({ left: Number(movedNode.left ?? 0) + 50, top: Number(movedNode.top ?? 0) + 20 })
+    movedNode.setCoords()
+    const moved = syncFromFabric(text, movedNode, 10) as TextObj
+    expect(moved.w).toBe(16.5)
+    expect(moved.h).toBe(4.64)
+  })
+
+  it('justifies every multi-line line to the box width (CJK without spaces)', async () => {
+    const text = textObject({
+      textType: 'multi',
+      align: 'justify',
+      textDock: 'both',
+      w: 33,
+      h: 8,
+      fontSize: 4,
+      source: { kind: 'constant', value: '接天莲叶无穷碧，\n映日荷花别样红' }
+    })
+    const node = await makeObject(text, 10)
+    if (!(node instanceof fabric.Textbox)) throw new Error('expected fabric.Textbox')
+    const boxWidth = Number(node.width ?? 0)
+    expect(boxWidth).toBeCloseTo(330, 1)
+    const lines = (node as unknown as { _textLines: string[][] })._textLines
+    const charBounds = (node as unknown as { __charBounds: Array<Array<{ left: number; width: number }>> }).__charBounds
+    expect(lines.length).toBeGreaterThanOrEqual(2)
+    // 每行（含最后一行）的最后一个字符右端都应落在对象框右边缘。
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i]
+      const last = charBounds[i]?.[line.length - 1]
+      expect(last).toBeDefined()
+      if (last) expect(last.left + last.width).toBeCloseTo(boxWidth, 1)
+    }
   })
 
   it('keeps text position correct when it is temporarily inside an ActiveSelection', async () => {

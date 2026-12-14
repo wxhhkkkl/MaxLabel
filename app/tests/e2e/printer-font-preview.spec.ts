@@ -121,6 +121,80 @@ test('XPrinter 自建字体切换时示例跟着变化', async () => {
   }
 })
 
+test('切换到 Windows 驱动端口时提示打印机字体不可用', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    await createLabel(w)
+    await w.locator('[data-tool="text"]').click()
+    await w.locator('canvas').first().click({ position: { x: 300, y: 280 }, force: true })
+    await w.keyboard.press('Alt+Enter')
+    await w.locator('[data-testid="object-props-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="object-props-tab-font"]').click()
+    await w.locator('[data-testid="text-font-category"]').selectOption('printer')
+    const family = w.locator('[data-testid="object-props-font-family"]')
+    const options = await family.locator('option').evaluateAll((els) => els.map((e) => (e as HTMLOptionElement).value))
+    const font = options.find((value) => /^Font[1-8]$/.test(value)) ?? options.find(Boolean)
+    expect(font).toBeTruthy()
+    await family.selectOption(font!)
+    await w.locator('[data-testid="object-props-ok"]').click()
+
+    // 切到 Windows 驱动端口：驱动链路按屏幕字体输出，不再读打印机内建字库。
+    const dock = w.locator('[data-testid="print-printer"]')
+    await expect.poll(async () => dock.locator('option').count(), { timeout: 15_000 }).toBeGreaterThan(1)
+    const values = await dock.locator('option').evaluateAll((els) => els.map((e) => (e as HTMLOptionElement).value))
+    const system = values.find((value) => value && !value.startsWith('ls:') && value !== '__maxlabel_current_printer__')
+    expect(system).toBeTruthy()
+    await dock.selectOption(system!)
+
+    await w.keyboard.press('Alt+Enter')
+    await w.locator('[data-testid="object-props-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="object-props-tab-font"]').click()
+    await expect(w.locator('[data-testid="text-font-printer-unavailable"]')).toContainText('Windows 驱动端口')
+  } finally {
+    await launched.close()
+  }
+})
+
+test('大字号打印机字体不把字体页撑出横向滚动条，示例不超出示例框', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    await createLabel(w)
+    await w.locator('[data-tool="text"]').click()
+    await w.locator('canvas').first().click({ position: { x: 300, y: 280 }, force: true })
+    await w.keyboard.press('Alt+Enter')
+    await w.locator('[data-testid="object-props-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="object-props-tab-font"]').click()
+    await w.locator('[data-testid="text-font-category"]').selectOption('printer')
+    const family = w.locator('[data-testid="object-props-font-family"]')
+    const options = await family.locator('option').evaluateAll((els) => els.map((e) => (e as HTMLOptionElement).value))
+    const font = options.find((value) => /^Font[1-8]$/.test(value)) ?? options.find(Boolean)
+    expect(font).toBeTruthy()
+    await family.selectOption(font!)
+    const size = w.locator('[data-testid="object-props-font-size"]')
+    await size.fill('40')
+    await size.blur()
+    await w.waitForTimeout(400)
+
+    const metrics = await w.evaluate(() => {
+      const dialog = document.querySelector('[data-testid="object-props-dialog"]') as HTMLElement
+      const content = dialog?.children[1] as HTMLElement | undefined
+      const sample = document.querySelector('[data-testid="text-font-sample"]') as HTMLElement | null
+      return {
+        contentScroll: content?.scrollWidth ?? 0,
+        contentClient: content?.clientWidth ?? 0,
+        sampleRight: sample?.getBoundingClientRect().right ?? 0,
+        contentRight: content?.getBoundingClientRect().right ?? 0
+      }
+    })
+    expect(metrics.contentScroll).toBeLessThanOrEqual(metrics.contentClient)
+    expect(metrics.sampleRight).toBeLessThanOrEqual(metrics.contentRight + 1)
+  } finally {
+    await launched.close()
+  }
+})
+
 test('字体页提供跨品牌打印机字库并映射模拟显示字体', async () => {
   const launched = await launchApp()
   const w = launched.window
@@ -138,7 +212,6 @@ test('字体页提供跨品牌打印机字库并映射模拟显示字体', async
     await expect(family.locator('option', { hasText: 'TSS24.BF2' })).toHaveCount(1)
     await family.selectOption('TSS24.BF2')
     await expect.poll(() => sampleFontFamily(w)).toContain('宋体')
-    await expect(w.locator('[data-testid="text-font-truetype-note"]')).toContainText('中文点阵')
 
     // 点阵字库映射到等宽近似字体。
     await family.selectOption('Font4')

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { resolveObjectText, sanitizeSharedName, isValidSharedName } from '@shared/domain/datasource'
-import { propagateSharedSources } from '@shared/domain/sharedSources'
+import { propagateSharedSources, updateObjectWithSharedSources } from '@shared/domain/sharedSources'
 import type { DataCtx, DataSource } from '@shared/domain/datasource'
-import type { GroupObj } from '@shared/domain/objects'
+import type { GroupObj, TextObj } from '@shared/domain/objects'
 import { colorCtx, textObject } from '../../../helpers/color'
 
 const ctx = (over: Partial<DataCtx> = {}): DataCtx => ({ ...colorCtx(), ...over }) as DataCtx
@@ -64,6 +64,43 @@ describe('共享变量以最后保存为准', () => {
     const group: GroupObj = { id: 'g', type: 'group', x: 0, y: 0, w: 10, h: 10, rotation: 0, children: [child] }
     const result = propagateSharedSources([group], saved)
     expect((result[0] as GroupObj).children[0]).toMatchObject({ source: saved.source })
+  })
+})
+
+describe('编辑数据源时同步共享变量', () => {
+  it('修改常量值后把最新数据源同步到同名共享变量的其它对象', () => {
+    const a = textObject({ id: 'a', source: { kind: 'constant', value: '旧值', sharedName: 'Batch' } })
+    const b = textObject({ id: 'b', source: { kind: 'constant', value: '旧值', sharedName: 'Batch' } })
+    const result = updateObjectWithSharedSources([a, b], 'a', {
+      source: { kind: 'constant', value: '新值', sharedName: 'Batch' }
+    })
+    expect((result[0] as TextObj).source).toEqual({ kind: 'constant', value: '新值', sharedName: 'Batch' })
+    expect((result[1] as TextObj).source).toEqual({ kind: 'constant', value: '新值', sharedName: 'Batch' })
+  })
+
+  it('修改子串后按共享变量名同步子串', () => {
+    const a = textObject({
+      id: 'a',
+      source: { kind: 'constant', value: 'A' },
+      subSources: [{ kind: 'constant', value: '旧单位', sharedName: 'unit' } as DataSource]
+    })
+    const b = textObject({
+      id: 'b',
+      source: { kind: 'constant', value: 'B' },
+      subSources: [{ kind: 'constant', value: '旧单位', sharedName: 'unit' } as DataSource]
+    })
+    const result = updateObjectWithSharedSources([a, b], 'a', {
+      subSources: [{ kind: 'constant', value: '新单位', sharedName: 'unit' } as DataSource]
+    })
+    expect((result[0] as TextObj).subSources?.[0]).toEqual({ kind: 'constant', value: '新单位', sharedName: 'unit' })
+    expect((result[1] as TextObj).subSources?.[0]).toEqual({ kind: 'constant', value: '新单位', sharedName: 'unit' })
+  })
+
+  it('不改数据源的补丁不会动其它对象', () => {
+    const a = textObject({ id: 'a', source: { kind: 'constant', value: '旧值', sharedName: 'Batch' } })
+    const b = textObject({ id: 'b', source: { kind: 'constant', value: '旧值', sharedName: 'Batch' } })
+    const result = updateObjectWithSharedSources([a, b], 'a', { x: 12 })
+    expect(result[1]).toBe(b)
   })
 })
 

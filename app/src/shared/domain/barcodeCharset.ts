@@ -246,7 +246,7 @@ export const BARCODE_CHARSETS: Record<string, BarcodeCharsetSpec> = {
     digitsOnly: true,
     specialOptions: [
       '保持 GS1 规格：条码的尺寸比例保持 GS1 标准推荐的尺寸比例',
-      '类型：全向式 / 截断式 / 层排式 / 全向层排式 / 限定式',
+      '类型：全向式 / 截短式 / 层排式 / 全向层排式 / 限定式 / 扩展式 / 层排扩展式',
       '分隔符：分隔符尺寸与 X 尺寸的比值'
     ]
   },
@@ -388,23 +388,128 @@ export function readableBarcodeText(symbology: string, text: string): string {
     if (digits.length === 6) return `0${digits}${upceCheckDigit('0', digits)}`
     return text
   }
-  // GS1 DataBar 编码器需要 (01) 应用标识符，但人读文字按 LabelShop 只显示 GTIN 数字。
-  if (symbology === 'databaromni') return (text ?? '').replace(/^\(01\)/, '')
+  // GS1 DataBar 编码器需要 (01) 应用标识符；LabelShop 人读文字显示「数据 + 校验位」，
+  // 并去掉补位用的前导 0（1234567890 → 0001234567890 + 校验 5 → 12345678905）。
+  if (symbology === 'databaromni') {
+    const digits = (text ?? '').replace(/^\(01\)/, '').trim()
+    if (!/^\d+$/.test(digits)) return digits
+    if (digits.length === 13) return `${digits}${eanCheckDigit(digits)}`.replace(/^0+(?=\d)/, '')
+    if (digits.length === 14) return digits.replace(/^0+(?=\d)/, '')
+    return digits
+  }
   const dataLength = symbology === 'ean13' ? 12 : symbology === 'ean8' ? 7 : symbology === 'upca' ? 11 : symbology === 'itf14' ? 13 : undefined
   return dataLength !== undefined && text.length === dataLength && /^\d+$/.test(text) ? text + eanCheckDigit(text) : text
 }
 
+/** EAN/UPC 附加码的主码总位数（含校验位）与数据位数。 */
+const EAN_ADDON_MAIN_LAYOUT: Record<string, { dataChars: number; totalChars: number }> = {
+  ean13: { dataChars: 12, totalChars: 13 },
+  ean8: { dataChars: 7, totalChars: 8 },
+  upca: { dataChars: 11, totalChars: 12 },
+  // UPC-E 按 8 位人读形式（号制位 + 6 位数据 + 校验位）计算。
+  upce: { dataChars: 7, totalChars: 8 }
+}
+
 /**
- * 供人识读的文字：EAN/UPC 补校验位；CodaBar 可按选项隐藏起始符/终止符。
+ * EAN/UPC 附加码，按 LabelShop 的定长口径拆主码与附加码：
+ * 整串先左补 0（或超长取末尾）到「主码总长 + 附加码长度」，末尾 2/5 位是附加码，
+ * 主码再取前 dataChars 位。因此短输入中落到「校验位」位置的数字会被丢弃，
+ * 例如 1234567890 + 2 位附加码 → 主码数据 000001234567、附加码 90。
+ * 显式用空格分隔主码与附加码（`主码 90`）时，空格前按主码原样处理。
+ */
+export function splitEanAddon(
+  symbology: string,
+  text: string,
+  addon?: 'none' | '2' | '5'
+): { main: string; addon?: string } {
+  if (!addon || addon === 'none') return { main: text }
+  const layout = EAN_ADDON_MAIN_LAYOUT[symbology]
+  if (!layout) return { main: text }
+  const length = addon === '2' ? 2 : 5
+  const raw = (text ?? '').trim()
+  const space = raw.search(/\s/)
+  if (space > 0) {
+    const main = raw.slice(0, space).replace(/\s+/g, '')
+    const tail = raw.slice(space + 1).replace(/\s+/g, '')
+    if (/^\d+$/.test(main) && new RegExp(`^\\d{${length}}$`).test(tail)) return { main, addon: tail }
+  }
+  if (!/^\d+$/.test(raw)) return { main: raw }
+  const total = layout.totalChars + length
+  const fixed = raw.length > total ? raw.slice(-total) : raw.padStart(total, '0')
+  return { main: fixed.slice(0, layout.dataChars), addon: fixed.slice(-length) }
+}
+
+/**
+ * 原生 EAN/UPC 附加码指令的数据：打印指令要的是「主码数据 + 附加码」，
+ * 场景值里带的主码校验位在这里去掉（EAN-13 → 12+2，UPC-E → 7+2）。
+ */
+export function nativeEanAddonValue(
+  symbology: string,
+  value: string,
+  addon?: 'none' | '2' | '5'
+): string {
+  if (!addon || addon === 'none') return value
+  const layout = EAN_ADDON_MAIN_LAYOUT[symbology]
+  if (!layout || !/^\d+$/.test(value)) return value
+  const length = addon === '2' ? 2 : 5
+  if (value.length !== layout.totalChars + length) return value
+  return value.slice(0, layout.dataChars) + value.slice(-length)
+}
+
+const CODE39_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%'
+
+/** Code 39 模 43 校验字符（帮助 label_object_page_barcode_code39.html）。 */
+export function code39Mod43CheckDigit(text: string): string {
+  let sum = 0
+  for (const char of text.toUpperCase()) {
+    const index = CODE39_CHARS.indexOf(char)
+    if (index < 0) return ''
+    sum += index
+  }
+  return CODE39_CHARS[sum % CODE39_CHARS.length] ?? ''
+}
+
+/** Code 39 模 43：数据末尾是否已经带了正确的校验字符（避免再补一个）。 */
+export function code39HasMod43Check(text: string): boolean {
+  if (text.length < 2) return false
+  return code39Mod43CheckDigit(text.slice(0, -1)) === text.slice(-1)
+}
+
+/**
+ * 供人识读的文字：EAN/UPC 补校验位；CodaBar 可按选项隐藏起始符/终止符；
+ * Code 39 按「启始符/终止符」选项决定是否显示 `*`，模 43 校验字符也画进人读文字。
  * 注意隐藏的只是**文字**——条码本身仍按起始符/终止符编码，否则码制不合法。
  * 画布、矢量/位图打印与原生指令的 TEXT 输出必须共用这一份口径。
  */
-export function displayBarcodeText(symbology: string, encodedText: string, bo?: Pick<import('./objects').BarcodeOptions, 'codabarShowStartStop' | 'codabarStart' | 'codabarStop'>): string {
+export function displayBarcodeText(
+  symbology: string,
+  encodedText: string,
+  bo?: Pick<import('./objects').BarcodeOptions, 'codabarShowStartStop' | 'codabarStart' | 'codabarStop' | 'code39Stars' | 'code39Check' | 'rssType'>
+): string {
+  // GS1 DataBar 扩展式/层排扩展式：LabelShop 人读只显示原始数据（去掉补位 0 和 GTIN 校验位），
+  // 例如编码 (01)00012345678905 → 1234567890；RSS-14 系列仍显示 数据+校验位。
+  if (symbology === 'databaromni' && (bo?.rssType === 'expanded' || bo?.rssType === 'expandedstacked')) {
+    const digits = (encodedText ?? '').replace(/^\(01\)/, '').trim()
+    if (/^\d{14}$/.test(digits)) return digits.slice(0, -1).replace(/^0+(?=\d)/, '')
+    if (/^\d{13}$/.test(digits)) return digits.replace(/^0+(?=\d)/, '')
+    return digits
+  }
   let text = readableBarcodeText(symbology, encodedText)
   if (symbology === 'codabar' && bo?.codabarShowStartStop === false) {
     const start = bo.codabarStart ? bo.codabarStart.toUpperCase() : 'A'
     const stop = bo.codabarStop ? bo.codabarStop.toUpperCase() : 'A'
     if (text.length > 2 && text.startsWith(start) && text.endsWith(stop)) text = text.slice(1, -1)
+  }
+  if (symbology === 'code39') {
+    // '*' 只作为起止符：数据里带了也先剥掉，否则会显示成 **123**。
+    text = text.replace(/^\*+|\*+$/g, '')
+    if (text) {
+      // 模 10 / 图书馆校验已在编码阶段拼进 encodedText；模 43 由 bwip 加在条码里，
+      // 人读文字要把校验字符补在数据后面（例如 12345678 → *12345678-*）。
+      // 数据末尾已经带了正确校验字符时不再重复追加（如 12345678-）。
+      if (bo?.code39Check === 'mod43' && !code39HasMod43Check(text)) text += code39Mod43CheckDigit(text)
+      if (bo?.code39Stars !== false) text = `*${text}*`
+    }
   }
   return text
 }
@@ -461,6 +566,8 @@ export function normalizeBarcodeValue(
   options?: { pharmacodeTwoTrack?: boolean }
 ): string {
   let text = symbology === 'code39' && /[a-z]/.test(value) ? value.toUpperCase() : value
+  // Code 39 的 '*' 只是起止符，编码器会自己加；数据里带了不能当数据字符重复编码。
+  if (symbology === 'code39') text = text.replace(/^\*+|\*+$/g, '')
   const charset = BARCODE_CHARSETS[symbology]
   if (charset?.digitsOnly) text = text.trim()
   if (symbology === 'pharmacode') return normalizePharmacodeValue(text, options?.pharmacodeTwoTrack === true)
@@ -488,6 +595,9 @@ export function validateBarcodeContent(symbology: string, text: string): Barcode
   if (!spec) return OK
   let value = (text ?? '').trim()
   if (value === '') return OK
+  // Code 39 数据里带起止符 * 是常见输入（.lsdx 也这样存）：外层 * 视为起止符，
+  // 去掉后再校验；中间的 * 仍按「仅作启始符/终止符」报错。
+  if (symbology === 'code39') value = value.replace(/^\*+|\*+$/g, '')
   if (symbology === 'databaromni' && value.startsWith('(01)')) value = value.slice(4)
 
   // UPC-E 的合法输入：6 位数据（号制位按 0）、7 位号制位+数据、8 位号制位+数据+校验位。

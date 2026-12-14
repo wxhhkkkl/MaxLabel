@@ -41,6 +41,7 @@ test('二维码带人读文字时始终等比、且重画后尺寸稳定', async
     await w.locator('[data-testid="object-props-dialog"]').waitFor({ timeout: 10_000 })
     await w.locator('[data-testid="object-props-tab-barcode"]').click()
     await w.locator('[data-testid="barcode-symbology"]').selectOption('qrcode')
+    await w.locator('[data-testid="object-props-tab-general"]').click()
     const showText = w.locator('[data-testid="barcode-show-text"]')
     await showText.scrollIntoViewIfNeeded()
     // LabelShop 2D 默认不输出 HRI；切到 QR 后默认关闭，需要时手动勾选。
@@ -152,6 +153,7 @@ test('二维码横向拖边手柄也只等比缩放，不会把码拉宽', async
     await w.locator('[data-testid="object-props-dialog"]').waitFor({ timeout: 10_000 })
     await w.locator('[data-testid="object-props-tab-barcode"]').click()
     await w.locator('[data-testid="barcode-symbology"]').selectOption('qrcode')
+    await w.locator('[data-testid="object-props-tab-general"]').click()
     const showText = w.locator('[data-testid="barcode-show-text"]')
     await showText.scrollIntoViewIfNeeded()
     await showText.check()
@@ -189,7 +191,7 @@ test('二维码横向拖边手柄也只等比缩放，不会把码拉宽', async
     const xLabel = await w.locator('[data-testid="barcode-x-size"]').inputValue()
     expect(parseFloat(xLabel)).toBeGreaterThan(10.5)
     // 改 X 尺寸时框同步到实际打印点：21 模组 × 20mil 取整为 4 点/模组 ≈ 10.51mm。
-    await w.locator('[data-testid="barcode-x-size"]').selectOption('20.00 mil')
+    await w.locator('[data-testid="barcode-x-size"]').selectOption('19.70 mil')
     await w.locator('[data-testid="object-props-ok"]').click()
     await w.waitForTimeout(500)
     const geometry = w.locator('[data-testid="layer-object-row"]').first()

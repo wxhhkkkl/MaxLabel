@@ -354,7 +354,7 @@ function paperShapeFromLsdx(form: Element | null): 'rect' | 'roundRect' | 'ellip
 
 /**
  * 原版保存的打印机名 → 指令集。同族机型复用现有引擎（EZPL/GPLZ/BPLZ→ZPL、PPLA→TSPL、BPLA→BPLA 等）；
- * 无法识别的私有指令集按 TSPL 绑定并告警，避免静默按错误协议打印。
+ * 本机找不到 / 不认识的打印机名按 TSPL 兜底并告警，提示用户安装或重新选择打印机。
  */
 function commandSetFromPrinterName(name: string, warnings: string[]): CommandSet {
   const family = printerLanguageFamily(name)
@@ -362,7 +362,7 @@ function commandSetFromPrinterName(name: string, warnings: string[]): CommandSet
   if (driver) return driver
   if (family === 'other' && /ZEBRA|斑马/i.test(name)) return 'zpl'
   if (name) {
-    const note = '打印机「' + name + '」的指令集（私有指令集）暂未支持，已按 TSPL 绑定；请勿直接打印'
+    const note = '当前系统中未找到或未识别打印机「' + name + '」，已暂时按 TSPL 绑定；请安装该打印机，或在「打印机设置」中选择正确的打印机'
     if (!warnings.includes(note)) warnings.push(note)
   }
   return 'tspl'

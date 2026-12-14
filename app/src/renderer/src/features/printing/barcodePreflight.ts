@@ -2,7 +2,7 @@ import { compilePrintTemplate, resolvePrintJob } from '../../../../shared/print/
 import { printPageBatches, type CompactPrintPlan, type PrintPlan } from '../../../../shared/print/plan'
 import type { PageLayout } from '../../../../shared/print/layout'
 import type { BarcodeObj, LabelObject } from '../../../../shared/domain/objects'
-import { validateBarcodeContent } from '../../../../shared/domain/barcodeCharset'
+import { splitEanAddon, validateBarcodeContent } from '../../../../shared/domain/barcodeCharset'
 import { loadBwip, resolveBarcode, toBwipOptions } from '../../editor/barcode'
 import type { DataCtx, LabelDoc } from '../../types'
 
@@ -47,13 +47,15 @@ function checkBarcodeText(
   // 同一种「码制 + 内容 + 专属选项」只真正编码一次（千行数据里重复值很常见）。
   const key = `${object.symbology}\u0000${value}\u0000${JSON.stringify(object.barcodeOptions ?? null)}`
   if (cache.has(key)) return cache.get(key) ?? null
-  const known = validateBarcodeContent(object.symbology, value)
+  // EAN/UPC 附加码场景值带「主码 + 附加码」，校验按主码数据部分做，避免整串被当成超长主码。
+  const split = splitEanAddon(object.symbology, value, object.barcodeOptions?.eanAddon)
+  const known = validateBarcodeContent(object.symbology, split.addon ? split.main : value)
   let problem: string | null = known.ok ? null : known.message
   if (!problem) {
     try {
       const resolved = resolveBarcode(object.symbology, value, object.barcodeOptions)
       bwip.raw({
-        ...toBwipOptions(object.symbology, value, { barcodeOptions: object.barcodeOptions }),
+        ...toBwipOptions(object.symbology, value, { barcodeOptions: object.barcodeOptions, bwipjs: bwip }),
         bcid: resolved.bcid,
         text: resolved.text
       })

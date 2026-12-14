@@ -3,7 +3,7 @@
 //
 import type { TextObj } from '../../../shared/domain/objects'
 import type { NativeTextRasterResult } from '../../../shared/ipcContract'
-import { computeNativeTextDraw, isSmallPrintText, nativeTextAppliesSmall, nativeTextOriginMm, ptFromMm, type NativeTextDraw, type NativeTextLayout, type NativeTextRequest } from '../../../shared/print/nativeText'
+import { charSpacingPermille, computeNativeTextDraw, isSmallPrintText, nativeTextAppliesSmall, nativeTextOriginMm, ptFromMm, type NativeTextDraw, type NativeTextLayout, type NativeTextRequest } from '../../../shared/print/nativeText'
 
 import { OPTIONS_STORAGE_KEY } from '../features/shell/optionsStorage'
 import { lineHeightFactorForText } from '../rendering/textMetrics'
@@ -66,11 +66,13 @@ function decodeBase64(value: string): Uint8Array {
 function buildRequest(obj: TextObj, text: string, dpi: number): NativeTextRequest {
   const dpm = dpi / 25.4
   const multiline = obj.textType === 'multi' || obj.lineWidth !== undefined
+  // 模型字间距是毫米；GDI 用千分之一 em。
+  const spacing = charSpacingPermille(obj.charSpacing, obj.fontSize)
   return {
     text,
     fontFamily: obj.fontFamily.trim() || 'Arial',
     fontWidthScale: obj.fontWidthScale,
-    charSpacing: obj.charSpacing,
+    ...(spacing > 0 ? { charSpacing: spacing } : {}),
     fontSizePt: ptFromMm(obj.fontSize),
     dpi,
     boxWidthPx: Math.max(1, Math.round((obj.lineWidth ?? obj.w) * dpm)),

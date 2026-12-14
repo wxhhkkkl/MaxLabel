@@ -70,6 +70,12 @@ export interface PrintExecutionDeps {
   advanceRecord?: (tabKey: string, nextRecordIndex: number, expectedRevision: number) => Promise<void>
 
   /**
+   * 正式打印成功提交后回调本次实际输出的物理标签数（测试打印不回调），
+   * 用于「自动跟踪起始标签位置」推进下一张纸的起始槽位。
+   */
+  onPrinted?: (physicalLabelCount: number) => void
+
+  /**
    * 正式打印前发现条码内容不合法时询问用户：true = 跳过这些记录继续打印，false = 中止。
    * 未提供时按中止处理（不允许静默打印出坏码）。
    */
@@ -482,6 +488,7 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
         const allWarnings = [...new Set([...executablePlan.warnings, ...sceneWarnings])]
         const planWarningText = allWarnings.slice(0, 3).join(tr('print.status.warningSeparator')) + (allWarnings.length > 3 ? tr('print.status.moreWarnings', { count: allWarnings.length - 3 }) : '')
         reportTerminal(tr('print.status.driverSubmitted', { count: executablePlan.physicalLabelCount }) + (recordCount > 0 ? ' · ' + tr('print.status.databaseRecord') : '') + (allWarnings.length ? ' (' + planWarningText + ')' : '') + (!serial.ok ? ' · ' + tr('print.status.serialNotWritten', { message: serial.message ?? tr('print.status.unknown') }) : '') + (test ? ' · ' + tr('print.status.testNote') : ''))
+        if (!test) deps.onPrinted?.(sentLabelCount)
         return serial.ok && !signal?.aborted
       }
       const result = await submit(() => window.maxlabel.printLabel(
@@ -508,6 +515,8 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       const allWarnings = [...new Set([...executablePlan.warnings, ...sceneWarnings])]
       const planWarningText = allWarnings.slice(0, 3).join(tr('print.status.warningSeparator')) + (allWarnings.length > 3 ? tr('print.status.moreWarnings', { count: allWarnings.length - 3 }) : '')
       reportTerminal(tr('print.status.driverSubmitted', { count: executablePlan.physicalLabelCount }) + (recordCount > 0 ? ' · ' + tr('print.status.databaseRecord') : '') + (allWarnings.length ? ' (' + planWarningText + ')' : '') + (!serial.ok ? ' · ' + tr('print.status.serialNotWritten', { message: serial.message ?? tr('print.status.unknown') }) : '') + (test ? ' · ' + tr('print.status.testNote') : ''))
+      // 标签已经实际输出：即使序列号回写失败也推进起始槽位，下次不会重复打到同一张纸上。
+      if (!test) deps.onPrinted?.(sentLabelCount)
       return serial.ok && !signal?.aborted
     }
 
@@ -646,6 +655,7 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
     const warningText = allWarnings.slice(0, 3).join(tr('print.status.warningSeparator')) + (allWarnings.length > 3 ? tr('print.status.moreWarnings', { count: allWarnings.length - 3 }) : '')
     const warning = warnings.length ? tr('print.status.hintPrefix') + warningText + tr('print.status.hintSuffix') : ''
     reportTerminal(tr('print.status.sent', { sent: sentLabelCount }) + warning + (!serial.ok ? ' · ' + tr('print.status.serialNotWritten', { message: serial.message ?? tr('print.status.unknown') }) : '') + (test ? ' · ' + tr('print.status.testNote') : ''))
+    if (!test) deps.onPrinted?.(sentLabelCount)
     return serial.ok && !signal?.aborted
   } catch (err) {
     if (err instanceof ScaleResolutionError) {

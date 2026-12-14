@@ -105,8 +105,11 @@ describe('条形码摆位', () => {
     for (const vectorBarcodes of ['svg', 'canvas'] as const) {
       const made = await makeObject(obj, SC, { vectorBarcodes, barcodePrintDpi: 203, nativeTextDpi: 203, output: true })
       expect(made).not.toBeNull()
-      const visualTop = made!.top! - (vectorBarcodes === 'canvas' ? (made!.height ?? 0) * (made!.scaleY ?? 1) / 2 : 0)
-      expect(visualTop).toBeCloseTo(obj.y * SC, 1)
+      // 矩阵码现在统一走位图点阵（originY=top）；矢量片段仍是中心原点，需要减半高。
+      const visualTop = made!.top! - (made!.originY === 'top' ? 0 : (made!.height ?? 0) * (made!.scaleY ?? 1) / 2)
+      // 打印通路的落位会对齐到打印机整数点：203dpi 下最多差半个点（0.0625mm）。
+      const halfDotPx = (SC * 25.4 / 203) / 2
+      expect(Math.abs(visualTop - obj.y * SC)).toBeLessThanOrEqual(halfDotPx + 0.01)
     }
   })
 

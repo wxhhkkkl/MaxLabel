@@ -1569,7 +1569,6 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
         <div
           data-testid="new-label-save-dialog"
           style={{ position: 'fixed', inset: 0, zIndex: 330, background: 'rgba(0,0,0,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-          onClick={() => setSaveDialogOpen(false)}
         >
           <div
             role="dialog"

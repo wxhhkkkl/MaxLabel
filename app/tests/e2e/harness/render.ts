@@ -82,6 +82,10 @@ export async function run() {
     await makeObject({ ...brokenImage, missingImage: 'error' } as never, 1, { ctx, doc, output: true, resolveImage: async () => { throw new Error('无法读取图片') } } as never)
   } catch { threwOnMissing = true }
   check(threwOnMissing, 'invalid image with 中止输出 still fails the print output (default behaviour kept)')
+  // 编辑器里链接图片丢失时仍画 × 占位框，尺寸等于对象框；输出策略不受影响。
+  const editorMissing = await makeObject({ ...brokenImage, missingImage: 'skip' } as never, 1, { ctx, doc, output: false, resolveImage: async () => { throw new Error('无法读取图片') } } as never) as (fabric.Object & { dataImagePlaceholder?: boolean }) | null
+  check(!!editorMissing && editorMissing.dataImagePlaceholder === true, 'missing linked image renders an × placeholder in the editor')
+  check(!!editorMissing && editorMissing.width === 20 && editorMissing.height === 12, 'editor × placeholder keeps the object frame size')
 
   // ---- 标签纸颜色只在编辑期显示（帮助 label_page_page.html）----
   const colorDoc = { ...doc, objects: [text], layout: { rows: 1, cols: 1, rowGapMm: 0, colGapMm: 0, shape: 'rect' as const, labelColor: '#fff8e1' } }

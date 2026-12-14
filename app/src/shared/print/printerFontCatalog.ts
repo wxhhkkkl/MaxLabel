@@ -251,6 +251,28 @@ export function printerFontSimulation(value: string | undefined, driver?: Comman
   return null
 }
 
+/**
+ * TSPL Font0–8 的整数放大倍率，与打印指令 `TEXT ... x-multiplier,y-multiplier` 完全一致。
+ * 0 号字库按 12 点字高、1–8 按 16 点基准；画布/预览也必须用同一个整数倍率，
+ * 否则显示宽度和打印宽度的取整差会让居中文本整体偏移（字号越大偏得越多）。
+ */
+export function tsplBitmapFontMultiplier(value: string | undefined, fontSizeMm: number, dpi: number): number | null {
+  const match = /^Font([0-8])$/i.exec(value ?? '')
+  if (!match) return null
+  const dots = Math.round(fontSizeMm * dpi / 25.4)
+  const base = match[1] === '0' ? 12 : 16
+  return Math.max(1, Math.round(dots / base))
+}
+
+/** 画布/预览里点阵字库应显示的等效字号（毫米），与 TSPL 打印的整数倍率一致。 */
+export function tsplBitmapFontDisplayMm(value: string | undefined, fontSizeMm: number, dpi: number): number | null {
+  const match = /^Font([0-8])$/i.exec(value ?? '')
+  if (!match) return null
+  const [, heightDots] = TSPL_BITMAP_METRICS[match[1]] ?? [8, 12]
+  const multiplier = tsplBitmapFontMultiplier(value, fontSizeMm, dpi)
+  return multiplier === null ? null : (heightDots * multiplier) / (dpi / 25.4)
+}
+
 /** 字体页下拉优先使用的品牌名（供 UI 判断当前是否可按品牌过滤）。 */
 export function knownPrinterFontBrands(): string[] {
   return [...new Set(BRAND_ENTRIES.map((entry) => entry.brand).filter((brand): brand is string => Boolean(brand)))]

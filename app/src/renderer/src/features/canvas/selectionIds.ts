@@ -18,6 +18,11 @@ export function selectionIdsToRestore(
   primaryId: string | null | undefined
 ): string[] {
   const ids = [...new Set(activeIds.filter((id) => id !== '' && !id.startsWith('__')))]
+  const primary = primaryId && !primaryId.startsWith('__') ? primaryId : null
+  // 模型主选中若已经切到画布选中之外（粘贴后选中的是新副本、图层面板点选等），
+  // 说明这次是程序化选中：以模型为准，否则重建会把选中退回旧对象，
+  // 随后改字体/属性就落到了旧对象上。
+  if (primary && !ids.includes(primary)) return [primary]
   if (ids.length) return ids
-  return primaryId && !primaryId.startsWith('__') ? [primaryId] : []
+  return primary ? [primary] : []
 }

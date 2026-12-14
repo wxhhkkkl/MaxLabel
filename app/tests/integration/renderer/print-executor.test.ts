@@ -17,6 +17,10 @@ vi.mock('@/print/bitmapSource', () => ({
   prepareBitmapsForPrintJob: vi.fn(async (job: unknown) => job)
 }))
 
+vi.mock('@/print/gdiJob', () => ({
+  buildGdiPrintJob: vi.fn(async () => ({ printerName: 'Microsoft Print to PDF', widthMm: 210, heightMm: 297, pages: [] }))
+}))
+
 vi.mock('@/features/printing/printJobJournal', () => ({
   printJobJournal: {
     begin: vi.fn(),
@@ -81,12 +85,25 @@ function deps(doc: LabelDoc, printer = printerConfig(), overrides: Partial<Print
   }
 }
 
-function installWindow(printLabel = vi.fn(async () => ({ ok: true, status: 'submitted' })), printCommand = vi.fn(async () => ({ ok: true, status: 'submitted' }))) {
+function installWindow(
+  printLabel = vi.fn(async () => ({ ok: true, status: 'submitted' })),
+  printCommand = vi.fn(async () => ({ ok: true, status: 'submitted' })),
+  options: { nativeGdi?: boolean } = {}
+) {
+  const printGdiNative = vi.fn(async () => ({ ok: true }))
   ;(globalThis as { window?: unknown }).window = {
-    maxlabel: { printLabel, printCommand, stagePrintCommand: vi.fn(async () => {}), printCommandFile: vi.fn(async () => ({ ok: true, status: 'submitted' })) },
-    prompt: vi.fn()
+    maxlabel: {
+      printLabel,
+      printCommand,
+      stagePrintCommand: vi.fn(async () => {}),
+      printCommandFile: vi.fn(async () => ({ ok: true, status: 'submitted' })),
+      ...(options.nativeGdi ? { printGdiNative } : {})
+    },
+    prompt: vi.fn(),
+    // 原生 GDI 开关读取 localStorage：新安装默认开启（没有选项记录）。
+    ...(options.nativeGdi ? { localStorage: { getItem: () => null } } : {})
   }
-  return { printLabel, printCommand }
+  return { printLabel, printCommand, printGdiNative }
 }
 
 beforeEach(() => {
@@ -96,6 +113,35 @@ beforeEach(() => {
 const tcpPrinter = printerConfig({ driver: 'tspl', port: { type: 'tcp', encoding: 'utf8', tcpHost: '127.0.0.1', tcpPort: 9100 } })
 
 describe('print pipeline safety', () => {
+  it('reports the physical label count after a successful print for start-label tracking', async () => {
+    installWindow()
+    const onPrinted = vi.fn()
+    const doc = sampleDoc({ layout: { rows: 3, cols: 3, rowGapMm: 0, colGapMm: 0, shape: 'rect', mediaType: 1 } })
+    const d = deps(doc, printerConfig(), { onPrinted, printTab: tab(doc, { count: 5, startLabel: 1 }) })
+    await expect(executePrint(false, d, {})).resolves.toBe(true)
+    expect(onPrinted).toHaveBeenCalledWith(5)
+  })
+
+  it('does not advance the start-label cursor for a test print', async () => {
+    installWindow()
+    const onPrinted = vi.fn()
+    const doc = sampleDoc({ layout: { rows: 3, cols: 3, rowGapMm: 0, colGapMm: 0, shape: 'rect', mediaType: 1 } })
+    const d = deps(doc, printerConfig(), { onPrinted, printTab: tab(doc, { count: 5, startLabel: 1 }) })
+    await expect(executePrint(true, d, {})).resolves.toBe(true)
+    expect(onPrinted).not.toHaveBeenCalled()
+  })
+
+  it('reports the physical label count after a native GDI print', async () => {
+    const { printGdiNative } = installWindow(undefined, undefined, { nativeGdi: true })
+    const onPrinted = vi.fn()
+    const doc = sampleDoc({ layout: { rows: 3, cols: 3, rowGapMm: 0, colGapMm: 0, shape: 'rect', mediaType: 1 } })
+    const printer = printerConfig({ printerName: 'Microsoft Print to PDF', port: { type: 'driver', encoding: 'utf8' } })
+    const d = deps(doc, printer, { onPrinted, printTab: tab(doc, { count: 5, startLabel: 1 }) })
+    await expect(executePrint(false, d, {})).resolves.toBe(true)
+    expect(printGdiNative).toHaveBeenCalledOnce()
+    expect(onPrinted).toHaveBeenCalledWith(5)
+  })
+
   it('keeps canceled port enumeration from reaching preparation or submission', async () => {
     const { printCommand } = installWindow()
     const controller = new AbortController()

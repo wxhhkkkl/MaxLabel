@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { clampBarcodeHumanTextStyle, displayBarcodeText, eanHriInkTopOffsetPx, eanHriSpec, resolveBarcode } from '@/editor/barcode'
+import { clampBarcodeHumanTextStyle, displayBarcodeText, eanHriGapPx, eanHriInkTopOffsetPx, eanHriSpec, resolveBarcode, EAN_HRI_MIN_GAP_MM } from '@/editor/barcode'
+import { splitEanAddon } from '@shared/domain/barcodeCharset'
 
 describe('CodaBar 起始符/终止符显示', () => {
   it('默认起始符和终止符都是 A', () => {
@@ -17,6 +18,65 @@ describe('CodaBar 起始符/终止符显示', () => {
 
   it('其它码制不受该选项影响', () => {
     expect(displayBarcodeText('code128', 'ABC', { codabarShowStartStop: false })).toBe('ABC')
+  })
+})
+
+describe('Code 39 启始符/终止符与校验字符显示', () => {
+  it('默认在人读文字里显示 * 启始/终止符', () => {
+    expect(displayBarcodeText('code39', 'ABC', {})).toBe('*ABC*')
+  })
+
+  it('取消勾选后只隐藏文字里的 *，编码仍合法', () => {
+    const options = { code39Stars: false }
+    expect(resolveBarcode('code39', 'ABC', options).text).toBe('ABC')
+    expect(displayBarcodeText('code39', 'ABC', options)).toBe('ABC')
+  })
+
+  it('模 43 校验字符追加在人读文字的数据后面', () => {
+    const options = { code39Check: 'mod43' as const }
+    const resolved = resolveBarcode('code39', 'ABC', options)
+    expect(resolved.text).toBe('ABC')
+    expect(displayBarcodeText('code39', resolved.text, options)).toBe('*ABCX*')
+    // 用户实际数据：12345678 的模 43 校验字符是 '-'。
+    expect(displayBarcodeText('code39', '12345678', options)).toBe('*12345678-*')
+    // 数据末尾已经带了校验字符时不再补第二个。
+    expect(displayBarcodeText('code39', '12345678-', options)).toBe('*12345678-*')
+  })
+
+  it('数据里自带 * 时也只显示一层启始/终止符', () => {
+    expect(resolveBarcode('code39', '**12345678**', {}).text).toBe('12345678')
+    expect(displayBarcodeText('code39', '**12345678**', {})).toBe('*12345678*')
+    expect(displayBarcodeText('code39', '**12345678**', { code39Stars: false })).toBe('12345678')
+  })
+})
+
+describe('EAN/UPC 附加码', () => {
+  it('按 LabelShop 定长口径拆分：整串补到 15 位后，附加码是末尾 2 位，主码取前 12 位', () => {
+    expect(splitEanAddon('ean13', '1234567890', '2')).toEqual({ main: '000001234567', addon: '90' })
+    const resolved = resolveBarcode('ean13', '000001234567090', { eanAddon: '2' })
+    expect(resolved.text).toBe('000001234567 90')
+    expect(resolved.displayText).toBe('000001234567')
+    expect(resolved.addonText).toBe('90')
+  })
+
+  it('LabelShop 示例：1234567890 + 2 位附加码的人读文字是 0000012345670 + 90', () => {
+    const resolved = resolveBarcode('ean13', '1234567890', { eanAddon: '2' })
+    expect(displayBarcodeText('ean13', resolved.displayText!)).toBe('0000012345670')
+    expect(resolved.addonText).toBe('90')
+  })
+
+  it('支持用空格分隔主码与附加码', () => {
+    expect(splitEanAddon('ean13', '0000012345670 90', '2')).toEqual({ main: '0000012345670', addon: '90' })
+    expect(splitEanAddon('ean13', '0000012345670 12345', '5')).toEqual({ main: '0000012345670', addon: '12345' })
+  })
+
+  it('附加码参与 HRI 布局：模块数与文本都进入 EanHriSpec', () => {
+    const spec = eanHriSpec('ean13', '0000012345670', '90')!
+    expect(spec.moduleCount).toBe(95 + 12 + 20)
+    expect(spec.addon).toEqual({ text: '90', startModule: 95 + 12, modules: 20 })
+    const five = eanHriSpec('ean8', '00001234', '12345')!
+    expect(five.moduleCount).toBe(67 + 12 + 47)
+    expect(five.addon?.modules).toBe(47)
   })
 })
 
@@ -112,8 +172,15 @@ describe('GS1 DataBar 人读文字', () => {
   it('编码器需要 (01) 应用标识符，但人读文字不显示它', () => {
     const resolved = resolveBarcode('databaromni', '1234567890123', {})
     expect(resolved.text).toBe('(01)1234567890123')
-    expect(displayBarcodeText('databaromni', resolved.text, {})).toBe('1234567890123')
+    // 人读文字按 LabelShop：补上 GTIN 校验位，并去掉补位前导 0。
+    expect(displayBarcodeText('databaromni', resolved.text, {})).toBe('12345678901231')
     expect(displayBarcodeText('databaromni', '(01)12345678901234', {})).toBe('12345678901234')
+    // 现场：1234567890 + 保持 GS1 → 0001234567890 + 校验 5 → 12345678905。
+    expect(displayBarcodeText('databaromni', '(01)0001234567890', {})).toBe('12345678905')
+    // 扩展式/层排扩展式：人读只显示原始数据（去掉校验位/补位 0）。
+    expect(displayBarcodeText('databaromni', '(01)00012345678905', { rssType: 'expanded' })).toBe('1234567890')
+    expect(displayBarcodeText('databaromni', '(01)00012345678905', { rssType: 'expandedstacked' })).toBe('1234567890')
+    expect(displayBarcodeText('databaromni', '(01)00012345678905', { rssType: 'omni' })).toBe('12345678905')
   })
 })
 
@@ -148,5 +215,18 @@ describe('EAN/UPC 人读文字贴紧柱体', () => {
     // 度量缺失或异常时不偏移，保持旧行为。
     expect(eanHriInkTopOffsetPx(0, 12)).toBe(0)
     expect(eanHriInkTopOffsetPx(12, 15)).toBe(0)
+  })
+
+  it('默认留 1mm 可见间隙，小字号按行高余量收缩，用户更大偏移优先', () => {
+    const dpm = 203 / 25.4
+    expect(EAN_HRI_MIN_GAP_MM).toBe(1)
+    // 8pt 的行高余量足够：1mm。
+    expect(eanHriGapPx(0, dpm, 21, 13)).toBe(Math.round(dpm))
+    // 小字号只剩 3px 余量：不能再下移，避免数字底部被裁。
+    expect(eanHriGapPx(0, dpm, 16, 13)).toBe(3)
+    // 用户设置 2mm 时以用户为准。
+    expect(eanHriGapPx(2, dpm, 40, 13)).toBe(Math.round(2 * dpm))
+    // 用户设置小于 1mm 时仍保证 1mm 的最小间隙。
+    expect(eanHriGapPx(0.2, dpm, 40, 13)).toBe(Math.round(dpm))
   })
 })

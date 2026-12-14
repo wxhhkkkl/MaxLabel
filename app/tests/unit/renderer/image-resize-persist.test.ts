@@ -2,6 +2,7 @@
 import * as fabric from 'fabric'
 import { describe, expect, it } from 'vitest'
 import { syncFromFabric } from '@/features/canvas/syncFromFabric'
+import { constrainFabricResize } from '@/features/editor/resizeBehavior'
 import type { ImageObj } from '@shared/domain/objects'
 
 const SC = 96 / 25.4
@@ -68,6 +69,33 @@ describe('比例缩放图片拖动手柄后保持新尺寸', () => {
     const synced = syncFromFabric(scaleImage(), node, SC) as ImageObj
     expect(synced.widthPercent).toBeCloseTo(25, 1)
     expect(synced.heightPercent).toBeCloseTo(25, 1)
+  })
+
+  it('保持长宽比拖动后，宽高百分比仍然相等', () => {
+    const node = imageNode({ w: 960, h: 480 }, { w: 127, h: 63.5 })
+    const baseScaleX = node.scaleX ?? 1
+    const baseScaleY = node.scaleY ?? 1
+    // 用户只横向拖了 2 倍、纵向 1.2 倍（自由缩放）；保持长宽比应收成同一比例。
+    node.set({ scaleX: baseScaleX * 2, scaleY: baseScaleY * 1.2 })
+    const resized = constrainFabricResize({
+      object: scaleImage(),
+      baseWidthPx: node.width ?? 1,
+      baseHeightPx: node.height ?? 1,
+      scaleX: node.scaleX ?? 1,
+      scaleY: node.scaleY ?? 1,
+      baseScaleX,
+      baseScaleY,
+      corner: 'br',
+      shiftKey: false,
+      pixelsPerMm: SC
+    })
+    node.set({ scaleX: resized.scaleX, scaleY: resized.scaleY })
+    node.setCoords()
+
+    const synced = syncFromFabric(scaleImage(), node, SC) as ImageObj
+    expect(synced.widthPercent).toBeCloseTo(100, 1)
+    expect(synced.heightPercent).toBeCloseTo(100, 1)
+    expect(synced.w / synced.h).toBeCloseTo(2, 1)
   })
 
   it('只移动不缩放时保留原百分比', () => {

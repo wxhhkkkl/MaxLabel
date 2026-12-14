@@ -212,7 +212,8 @@ export interface BarcodeOptions {
   /** 反白（白码黑底）：Data Matrix 等码制按反相输出。 */
   inverse?: boolean
   rssGs1?: boolean
-  rssType?: 'omni' | 'truncated' | 'stacked' | 'stackedomni' | 'limited'
+  rssType?: 'omni' | 'truncated' | 'stacked' | 'stackedomni' | 'limited' | 'expanded' | 'expandedstacked'
+  /** 层排类（层排式/全向层排式/层排扩展式）的行分隔符高度，单位 X。 */
   rssSep?: number
   humanPosition?: 'default' | 'below' | 'above' | 'none'
   humanAlign?: 'left' | 'center' | 'right' | 'justify'
@@ -220,12 +221,14 @@ export interface BarcodeOptions {
   datamatrixEcc?: 'ECC200'
   /**
    * PDF 417 `层数(&R):` = 符号的**行数**（真机 89 项下拉 `自动` + 3…90，默认 `自动`）。
-   * round-129 更正：复刻版此前叫 `pdf417LayerHeightX`，语义被写成「每层高度 = X 尺寸的几倍」——
-   * 那是自造语义（真机没有这个字段），且该值当时**根本没进渲染**。现按真机改正并接上 bwip-js 的 `rows`。
+   * 帮助 `label_object_page_barcode_pdf417.html`：层数 = 每层的高度（默认 X 的三倍），
+   * 不是行数；转发 bwip-js 的 `rowmult`，实际行数由编码器按数据/纠错/列数自动计算。
    */
   pdf417Rows?: number
   /** PDF 417 `列数(&C):` = 符号的**列数**（真机 31 项下拉 `自动` + 1…30，默认 `自动`），转发 bwip-js `columns`。 */
   pdf417Columns?: number
+  /** PDF417 数据压缩模式（复刻版调试项；LabelShop 本身由引擎自动选择）。 */
+  pdf417Compaction?: 'auto' | 'text' | 'byte' | 'numeric'
 }
 
 /** 二维码（矩阵码）：原生条码指令画不出供人识读文字，尺寸也不按对象框走 —— 打印统一用对象位图。 */

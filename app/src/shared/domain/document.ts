@@ -369,14 +369,16 @@ function normalizeBarcodeOptions(value: unknown, path: string): BarcodeOptions |
   const codabarCheck = ['none', 'mod10', 'library'] as const
   const codabarStart = ['a', 'b', 'c', 'd'] as const
   const codabarStop = ['a', 'b', 'c', 'd'] as const
-  const rssType = ['omni', 'truncated', 'stacked', 'stackedomni', 'limited'] as const
+  const rssType = ['omni', 'truncated', 'stacked', 'stackedomni', 'limited', 'expanded', 'expandedstacked'] as const
+  const pdf417Compaction = ['auto', 'text', 'byte', 'numeric'] as const
   const humanPosition = ['default', 'below', 'above', 'none'] as const
   const humanAlign = ['left', 'center', 'right', 'justify'] as const
   const itf14BearerMode = ['none', 'box', 'bar'] as const
   const enumFields: Array<[string, readonly string[]]> = [
     ['charset', charset], ['encoding', encoding], ['code39Check', code39Check], ['eanAddon', eanAddon],
     ['codabarCheck', codabarCheck], ['codabarStart', codabarStart], ['codabarStop', codabarStop], ['rssType', rssType],
-    ['humanPosition', humanPosition], ['humanAlign', humanAlign], ['itf14BearerMode', itf14BearerMode]
+    ['humanPosition', humanPosition], ['humanAlign', humanAlign], ['itf14BearerMode', itf14BearerMode],
+    ['pdf417Compaction', pdf417Compaction]
   ]
   for (const [key, allowed] of enumFields) if (allowed.includes(value[key] as string)) output[key] = value[key]
   if (value.datamatrixEcc === 'ECC200') output.datamatrixEcc = 'ECC200'

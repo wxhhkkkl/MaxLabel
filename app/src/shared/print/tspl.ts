@@ -37,11 +37,6 @@ function rot(d: number): number {
   return (((Math.round(d / 90) % 4) + 4) % 4) * 90
 }
 
-function estTextWidthMm(text: string, xmult: number, dpi: number): number {
-  // TSPL 内置点阵字体字符基宽 8 点
-  return (text.length * 8 * xmult) / (dpi / 25.4)
-}
-
 /** TSPL 字体名是数字 "0"-"8"；内部配置使用 Font0-Font8。 */
 function tsplFontName(printerFont: string | undefined): string {
   const bitmap = /^Font([0-8])$/i.exec(printerFont ?? '')
@@ -69,18 +64,20 @@ function tsplFontMultipliers(fontName: string, printerFont: string | undefined, 
     return { xmult: scale, ymult: scale }
   }
   const ymult = Math.max(1, Math.round(h / 16))
-  const xmult = Math.max(1, Math.round(ymult / 2))
-  return { xmult, ymult }
+  // Font1–8 的显示模拟按 heightDots/16 放大、宽度保持字库格宽比，
+  // 因此 x 倍率必须与 y 倍率一致；只放大一半会让打印字比画布窄一半，
+  // 居中时还会被推向右（现场「打印机字体越打越偏右」）。
+  return { xmult: ymult, ymult }
 }
 
 function tsplTextWidthMm(text: string, fontName: string, printerFont: string | undefined, xmult: number, d: number): number {
-  // Font0–8 是 8 点基宽的点阵字；品牌固件字库按目录格宽估算（用于对齐/居中）。
-  if (!/^[0-8]$/.test(fontName)) {
-    const entry = printerFontEntry(printerFont, 'tspl')
-    const widthDots = Math.max(1, entry?.widthDots ?? 8)
-    return Array.from(text).length * widthDots * xmult / d
-  }
-  return estTextWidthMm(text, xmult, d)
+  // Font0–8 各自有基准格宽（Font4 是 24×32，不是 8×12）；品牌固件字库按目录格宽估算。
+  const entry = /^[0-8]$/.test(fontName)
+    ? printerFontEntry(`Font${fontName}`, 'tspl')
+    : printerFontEntry(printerFont, 'tspl')
+  const widthDots = Math.max(1, entry?.widthDots ?? 8)
+  // d 是 dpi；格宽是点数，换算成毫米要除以「每毫米点数」。
+  return Array.from(text).length * widthDots * xmult / (d / 25.4)
 }
 
 /** TSPL 没有 LINE 命令；水平/垂直线用 BAR 绘制，斜线交由整页位图回退。 */
@@ -262,8 +259,11 @@ function tsplText(obj: TextObj, text: string, mono: MonoBitmap | undefined, labe
   const { xmult, ymult } = tsplFontMultipliers(fontName, obj.printerFont, obj.fontSize, d)
   let x = mm2dot(obj.x, d)
   const estW = tsplTextWidthMm(text, fontName, obj.printerFont, xmult, d)
-  if (obj.align === 'center') x = mm2dot(obj.x, d) + mm2dot(Math.max(0, (obj.w - estW) / 2), d)
-  else if (obj.align === 'right') x = mm2dot(obj.x, d) + mm2dot(Math.max(0, obj.w - estW), d)
+  // 文字比对象框宽时，居中/右对齐的起点会落到框左边甚至标签外；画布就是这样画的，
+  // 不能再把偏移钳成 0（否则打印比画布整体偏右，字号越大偏得越多）。
+  if (obj.align === 'center') x += mm2dot((obj.w - estW) / 2, d)
+  else if (obj.align === 'right') x += mm2dot(obj.w - estW, d)
+  x = Math.max(0, x)
   const y = mm2dot(obj.y, d)
   return `TEXT ${x},${y},${q(fontName)},${rot(obj.rotation)},${xmult},${ymult},0,${q(text)}`
 }
@@ -403,13 +403,13 @@ function tsplBarcodeHumanText(obj: BarcodeObj, text: string, d: number, barHeigh
   const humanText = displayBarcodeText(obj.symbology, text, obj.barcodeOptions)
   const estW = tsplTextWidthMm(humanText, fontName, obj.printerFont, xmult, d)
   const align = obj.barcodeOptions?.humanAlign ?? 'center'
-  const xMm = align === 'left' ? obj.x : align === 'right' ? obj.x + Math.max(0, obj.w - estW) : obj.x + Math.max(0, (obj.w - estW) / 2)
+  const xMm = align === 'left' ? obj.x : align === 'right' ? obj.x + (obj.w - estW) : obj.x + (obj.w - estW) / 2
   const gap = Math.max(0, obj.barcodeOptions?.humanOffsetMm ?? 0)
   // 文字块在对象框内部：上方文字贴着框顶，下方文字接在柱体下方（柱体已让出文字块）。
   const yMm = obj.barcodeOptions?.humanPosition === 'above'
     ? Math.max(0, obj.y)
     : Math.max(0, obj.y + barHeightMm + gap)
-  return `TEXT ${mm2dot(xMm, d)},${mm2dot(yMm, d)},${q(fontName)},0,${xmult},${ymult},0,${q(humanText)}`
+  return `TEXT ${mm2dot(Math.max(0, xMm), d)},${mm2dot(yMm, d)},${q(fontName)},0,${xmult},${ymult},0,${q(humanText)}`
 }
 
 /** 表格：外框 BOX + 内部网格 BAR（TSPL 原生支持） */

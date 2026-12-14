@@ -1091,7 +1091,7 @@ describe('原版 .lsdx import', () => {
     expect(() => normalizeDocument(imported.doc)).not.toThrow()
   })
 
-  it('maps 原版机型名 to engines and warns for unsupported command sets', async () => {
+  it('maps 原版机型名 to engines and warns when the printer is not found', async () => {
     const xml = (printer: string) => `<labelshopdocument><labelform>
       <paper width="8000" height="3000"/>
       <label width="4000" height="3000" rows="1" cols="1" rowgap="0" colgap="0"/>
@@ -1115,12 +1115,14 @@ describe('原版 .lsdx import', () => {
       ['Zebra CPCL-N (203 dpi)', 'cpcl', false],
       ['Zebra ZT220 (203 dpi)', 'zpl', false],
       // 只有品牌、没有指令集型号的现场 Windows 驱动名：Zenpert 是 TSC 的 TSPL 系。
-      ['Zenpert 4T530', 'tspl', false]
+      ['Zenpert 4T530', 'tspl', false],
+      // 本机没有、也不认识的打印机名：按 TSPL 兜底，并明确提示“系统中未找到”。
+      ['DL-888B(NEW)', 'tspl', true]
     ]
     for (const [name, driver, warned] of cases) {
       const imported = await importLsdx(xml(name), 'printer.lsdx')
       expect(imported.doc.printer?.driver, name).toBe(driver)
-      expect(imported.warnings.some((warning) => warning.includes('暂未支持')), name).toBe(warned)
+      expect(imported.warnings.some((warning) => warning.includes('未找到或未识别打印机')), name).toBe(warned)
     }
   })
 

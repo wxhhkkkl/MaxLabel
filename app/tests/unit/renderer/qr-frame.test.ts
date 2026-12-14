@@ -9,10 +9,27 @@ describe('二维码对象框 = 模组数 × X 尺寸', () => {
     expect(await qrCodeSideMm('qrcode', '1234567890', { xSizeMil: 10, xSizeMm: 0.254 })).toBeCloseTo(5.26, 2)
   })
 
-  it('固定宽度 / 非 QR / 空文本无法确定框尺寸', async () => {
+  it('固定宽度 / 非矩阵码 / 空文本无法确定框尺寸', async () => {
     expect(await qrCodeSideMm('qrcode', '1234567890', { xSizeFixed: true })).toBeNull()
     expect(await qrCodeSideMm('code128', '1234567890', { xSizeMil: 10 })).toBeNull()
     expect(await qrCodeSideMm('qrcode', '   ', { xSizeMil: 10 })).toBeNull()
+  })
+
+  it('Data Matrix：12 模组 × 10mil 在 203dpi 取整为 2 点/模组 = 3mm', async () => {
+    expect(await qrCodeSideMm('datamatrix', '1234567890', { xSizeMil: 10, xSizeMm: 0.254 })).toBeCloseTo(3, 2)
+  })
+
+  it('汉信码：23 模组 × 10mil 在 203dpi 取整为 2 点/模组 = 5.76mm', async () => {
+    expect(await qrCodeSideMm('hanxin', '1234567890', { xSizeMil: 10, xSizeMm: 0.254 })).toBeCloseTo(23 * 2 / (203 / 25.4), 2)
+    await loadBwip()
+    const sync = qrCodeSideMmSync('hanxin', '1234567890', { xSizeMil: 10, xSizeMm: 0.254 })
+    expect(sync).toBeCloseTo(23 * 2 / (203 / 25.4), 2)
+  })
+
+  it('Data Matrix 改对象框时同样反算 X：框 10mm、12 模组 → 7 点/模组，码区 10.51mm', async () => {
+    const x = await qrXSizeForFrame('datamatrix', '1234567890', { xSizeMil: 10, xSizeMm: 0.254 }, 10, 203)
+    expect(x?.xSizeMm).toBeCloseTo(7 / (203 / 25.4), 3)
+    expect(await qrCodeSideMm('datamatrix', '1234567890', x ? { ...x } : undefined, 203)).toBeCloseTo(10.51, 2)
   })
 
   it('中文 ANSI 文本按 GBK 模组数计算（45 模组，16.67mil 取整为 3 点/模组）', async () => {

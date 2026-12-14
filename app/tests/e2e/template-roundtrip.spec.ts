@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
+import { basename } from 'node:path'
 import { test, expect } from '@playwright/test'
 import { launchApp, makeFixtureTemplate, openFixture } from './fixtures/electron-app'
 
@@ -17,7 +18,8 @@ test('opens a template, saves it and preserves the document', async () => {
 
     const saved = JSON.parse(readFileSync(path, 'utf8'))
     expect(saved.format).toBe('maxlabel-msdx')
-    expect(saved.doc.name).toBe('E2E 测试')
+    // 本地模板保存时以文件名（去掉 .msdx）作为文档名（见 template-name.spec.ts）。
+    expect(saved.doc.name).toBe(basename(path).replace(/\.msdx$/i, ''))
     expect(saved.doc.widthMm).toBe(60)
     expect(saved.doc.heightMm).toBe(40)
     expect(saved.doc.objects).toHaveLength(1)

@@ -39,3 +39,33 @@ export function printerSettingsEntry(
   const inQueue = installed.some((item) => item.name.trim().toLowerCase() === key)
   return inQueue ? { kind: 'windows', printerName: name, mode: 'preferences' } : { kind: 'app' }
 }
+
+export interface PrinterSettingsHandlers {
+  /** 打开应用内打印机设置页（端口的唯一配置入口）。 */
+  openAppSettings: () => void
+  /** 交给 Windows 驱动打开自己的打印首选项（printui `/e`）。 */
+  openDriverSettings: (payload: { printerName: string; mode: 'preferences' | 'properties' }) => Promise<{ ok: boolean; message?: string }>
+  onError: (message: string) => void
+}
+
+/**
+ * 打印对话框「打印机属性」按钮：按当前打印机分流。
+ * Windows 驱动队列弹驱动自己的首选项；内置直连 / TCP / COM 等仍进应用内设置页。
+ */
+export async function openPrinterSettingsEntry(
+  printer: { printerName?: string; port: { type: string } } | undefined,
+  installed: readonly InstalledPrinterLike[],
+  handlers: PrinterSettingsHandlers
+): Promise<void> {
+  const entry = printerSettingsEntry(printer, installed)
+  if (entry.kind === 'app') {
+    handlers.openAppSettings()
+    return
+  }
+  try {
+    const result = await handlers.openDriverSettings({ printerName: entry.printerName, mode: entry.mode })
+    if (!result.ok) handlers.onError(result.message ?? '')
+  } catch (error) {
+    handlers.onError(error instanceof Error ? error.message : String(error))
+  }
+}

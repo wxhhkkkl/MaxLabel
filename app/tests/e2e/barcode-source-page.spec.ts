@@ -69,8 +69,9 @@ test('barcode data-source page follows the original layout', async () => {
     const initialOptions = await w.locator('[data-testid="serial-initial-source"] option').allTextContents()
     expect(initialOptions).toEqual(['默认', '键盘输入'])
     await expect(w.locator('[data-testid="serial-settings"]')).not.toContainText('序列起始值')
-    // 额外设置（显示数据 / 前缀 / 位数）不再出现在面板里
-    await expect(w.locator('[data-testid="serial-current"]')).toHaveCount(0)
+    // 额外设置（显示数据 / 前缀 / 位数）不再出现在面板里；初始值单独放在设置上方的框里
+    await expect(w.locator('[data-testid="serial-initial-value"]')).toBeVisible()
+    await expect(w.locator('[data-testid="serial-settings"] [data-testid="serial-current"]')).toHaveCount(0)
     await expect(w.locator('[data-testid="serial-settings"]')).not.toContainText('位数')
     // 重置按钮与「按标签变化复位」勾选也一并移除
     await expect(w.locator('[data-testid="serial-reset"]')).toHaveCount(0)
@@ -107,6 +108,8 @@ test('barcode data-source page follows the original layout', async () => {
     // 初始值来源选「键盘输入」→ 出现「提示(P)」，内容就是打印时弹框里显示的那句话
     await w.locator('[data-testid="serial-initial-source"]').selectOption('keyboard')
     await expect(w.locator('[data-testid="serial-initial-prompt"]')).toBeVisible()
+    // 没填提示时自动补一个默认名，打印时才会弹出输入框。
+    await expect(w.locator('[data-testid="serial-initial-prompt"]')).toHaveValue('输入1')
     await w.locator('[data-testid="serial-initial-prompt"]').fill('起始编号')
     await expect(w.locator('[data-testid="serial-initial-prompt"]')).toHaveValue('起始编号')
   } finally {

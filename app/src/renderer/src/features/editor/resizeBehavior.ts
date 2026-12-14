@@ -1,5 +1,6 @@
 import type { BarcodeObj, LabelObject } from '../../types'
-import { isSquareMatrixCode } from '../../editor/barcodeTypes'
+import { isSquareMatrixCode, isTwoDimensional } from '../../editor/barcodeTypes'
+import { snapXSizeMil } from '../../../../shared/print/barcodeXSize'
 
 /** 原版 uses a tenth of a millimetre as the coarse output step for
  * printer-driven objects.  Keeping this in the editor adapter makes the
@@ -65,6 +66,8 @@ export interface FabricResizeInput {
   corner: string
   shiftKey: boolean
   pixelsPerMm: number
+  /** 当前打印机 DPI：一维码横向拉伸时按它的 X 点阵阶梯吸附。 */
+  printerDpi?: number
 }
 
 export interface FabricResizeOutput {
@@ -113,14 +116,56 @@ export function constrainFabricResize(input: FabricResizeInput): FabricResizeOut
     const baseX = Math.abs(input.baseScaleX ?? 1) || 1
     const baseY = Math.abs(input.baseScaleY ?? 1) || 1
     heightMm = widthMm * (height / width) * (baseY / baseX)
+  } else if (input.object.type === 'image' && input.object.keepAspect !== false) {
+    // 图片「保持长宽比」：按**当前显示比例**等比缩放（基准缩放比取自上次渲染，
+    // 拖动过程中的 scaleX/scaleY 不能用，它们正是被本次拖动改写的量）。
+    // 角手柄由变化更大的方向驱动；左右边手柄由宽度驱动，上下边手柄由高度驱动，
+    // 另一个方向按比例跟随——帮助原文「改变高度会引起宽度的变化，改变宽度也会引起高度的变化」。
+    const baseX = Math.abs(input.baseScaleX ?? 1) || 1
+    const baseY = Math.abs(input.baseScaleY ?? 1) || 1
+    const factorX = Math.abs(input.scaleX) / baseX
+    const factorY = Math.abs(input.scaleY) / baseY
+    const factor = corner
+      ? Math.abs(factorX - 1) >= Math.abs(factorY - 1) ? factorX : factorY
+      : input.corner === 'mr' || input.corner === 'ml' ? factorX : factorY
+    widthMm = factor * width * baseX / input.pixelsPerMm
+    heightMm = factor * height * baseY / input.pixelsPerMm
   } else if (input.shiftKey && hasSquareShiftBehavior(input.object)) {
     const side = Math.max(widthMm, heightMm)
     widthMm = side
     heightMm = side
   }
 
+  // 一维码横向拉伸：宽度按打印机 X 点阵阶梯吸附（LabelShop 的“阶梯感”）。
+  // 新 X = 当前 X × 目标框宽 / 当前框宽，吸附后再反算实际框宽；不动 X 的上下边手柄不参与。
+  let barcodeXSnapped = false
+  if (input.object.type === 'barcode'
+    && !isTwoDimensional((input.object as BarcodeObj).symbology)
+    && !isSquareMatrixCode((input.object as BarcodeObj).symbology, (input.object as BarcodeObj).barcodeOptions)
+    && (input.object as BarcodeObj).barcodeOptions?.xSizeFixed !== true
+    && (corner || input.corner === 'mr' || input.corner === 'ml')) {
+    const bar = input.object as BarcodeObj
+    const currentX = bar.barcodeOptions?.xSizeMm && bar.barcodeOptions.xSizeMm > 0
+      ? bar.barcodeOptions.xSizeMm
+      : bar.barcodeOptions?.xSizeMil && bar.barcodeOptions.xSizeMil > 0
+        ? bar.barcodeOptions.xSizeMil * 0.0254
+        : 0.254
+    if (currentX > 0 && bar.w > 0 && widthMm > 0) {
+      const dpi = input.printerDpi && input.printerDpi > 0 ? input.printerDpi : 203
+      const targetMil = (currentX / 0.0254) * (widthMm / bar.w)
+      const snappedMil = snapXSizeMil(targetMil, dpi)
+      widthMm = bar.w * (snappedMil * 0.0254) / currentX
+      barcodeXSnapped = true
+    }
+  }
+
+  // PDF417 不能直接拉高：高度由 X 尺寸/条宽比/层数决定（LabelShop 同样不提供码高拖动）。
+  if (input.object.type === 'barcode' && (input.object as BarcodeObj).symbology === 'pdf417') {
+    heightMm = input.object.h
+  }
+
   if (hasOutputStep(input.object)) {
-    widthMm = snapResizeMm(widthMm)
+    widthMm = barcodeXSnapped ? Math.round(widthMm * 100) / 100 : snapResizeMm(widthMm)
     heightMm = snapResizeMm(heightMm)
   }
 

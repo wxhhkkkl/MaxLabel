@@ -15,6 +15,12 @@ describe('画布重建后的选中恢复', () => {
     expect(selectionIdsToRestore([], null)).toEqual([])
   })
 
+  it('模型主选中已在画布选中之外（如粘贴出的新副本）时以模型为准', () => {
+    // 粘贴后模型 selectedId 指向新副本，但重建前画布仍选着旧对象：
+    // 此时若恢复旧选中，会把 selectedId 覆盖回去，随后改字体就落到原对象上。
+    expect(selectionIdsToRestore(['old'], 'new')).toEqual(['new'])
+  })
+
   it('辅助对象不会被当成待恢复的选中', () => {
     expect(selectionIdsToRestore(['__grid__'], '__bg__')).toEqual([])
   })

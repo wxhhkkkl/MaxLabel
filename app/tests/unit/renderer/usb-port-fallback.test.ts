@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { defaultPrinterConfig, type PrinterConfig } from '@shared/domain/printer'
-import { withResolvedUsbPort } from '@/features/printing/usbPort'
+import { pickUsbPortForPrinter, withResolvedUsbPort } from '@/features/printing/usbPort'
 
 function usbPrinter(overrides: Partial<PrinterConfig> = {}): PrinterConfig {
   return {
@@ -27,6 +27,16 @@ describe('打印前补 USB 端口', () => {
     expect((await withResolvedUsbPort(usbPrinter(), async () => ({ usbPrinterPorts: ['USB001 (Other)'] }), listQueues)).port.usbPort).toBeUndefined()
   })
 
+  it('内置打印机的队列名带前缀时，按端口标签里的打印机名匹配', async () => {
+    const listPorts = vi.fn(async () => ({ usbPrinterPorts: [
+      'USB001 (Zenpert 4T530)',
+      'USB004 (MaxLabel XPrinter TSPL-N (203 dpi) (USB004))'
+    ] }))
+    const printer = usbPrinter({ printerName: 'XPrinter TSPL-N (203 dpi)' })
+    expect((await withResolvedUsbPort(printer, listPorts)).port.usbPort)
+      .toBe('USB004 (MaxLabel XPrinter TSPL-N (203 dpi) (USB004))')
+  })
+
   it('已经记住端口、非 USB 端口都原样返回', async () => {
     const listPorts = vi.fn(async () => ({ usbPrinterPorts: ['USB001 (Other)'] }))
     const configured = usbPrinter({ port: { type: 'usb', encoding: 'utf8', usbPort: 'USB003 (Mine)' } })
@@ -50,5 +60,23 @@ describe('打印前补 USB 端口', () => {
     const resolving = withResolvedUsbPort(printer, () => new Promise(() => {}), undefined, controller.signal)
     controller.abort()
     await expect(resolving).resolves.toBe(printer)
+  })
+})
+
+describe('按打印机挑 USB 端口', () => {
+  const ports = [
+    'USB001 (Zenpert 4T530)',
+    'USB004 (MaxLabel XPrinter TSPL-N (203 dpi) (USB004))'
+  ]
+
+  it('按打印机名匹配对应端口，不盲选第一项', () => {
+    expect(pickUsbPortForPrinter(ports, { printerName: 'XPrinter TSPL-N (203 dpi)' }))
+      .toBe('USB004 (MaxLabel XPrinter TSPL-N (203 dpi) (USB004))')
+  })
+
+  it('匹配不到、没有打印机名或多个同样命中时保持未设置', () => {
+    expect(pickUsbPortForPrinter(ports, { printerName: 'HP LaserJet' })).toBeUndefined()
+    expect(pickUsbPortForPrinter(ports, {})).toBeUndefined()
+    expect(pickUsbPortForPrinter(['USB001 (Same)', 'USB002 (Same)'], { printerName: 'Same' })).toBeUndefined()
   })
 })

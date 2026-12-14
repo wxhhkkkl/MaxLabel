@@ -138,7 +138,7 @@ export const zhCN: MessageCatalog = {
   'print.dialog.count': '打印数量',
   'print.dialog.copies': '单签拷贝',
   'print.dialog.recordTotal': '共有 {count} 条记录',
-  'print.dialog.startRecord': '启始记录',
+  'print.dialog.startRecord': '起始记录',
   'print.dialog.currentOnly': '只打印数据表中当前记录行的数据',
   'print.dialog.settings': '设置',
   'print.dialog.updateVars': '打印后更新变量数据',
@@ -288,6 +288,7 @@ export const zhCN: MessageCatalog = {
   'export.previewDecode': '条码预览无法解码',
 
   'property.dialog.title': '对象属性 - {type}',
+  'property.dialog.barcodeTitle': '条码属性',
   'property.object.text': '文字',
   'property.object.barcode': '条码',
   'property.object.rect': '矩形',

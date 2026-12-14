@@ -118,7 +118,10 @@ describe('EPL2 command output', () => {
       } as typeof base
       return resolvePrintScene(doc, dataCtx())
     }
-    expect(buildEPL(barcodeScene('ean13', '123456789012', '2'), printer, [])).toMatch(/,E32,/)
+    const ean = buildEPL(barcodeScene('ean13', '123456789012', '2'), printer, [])
+    expect(ean).toMatch(/,E32,/)
+    // 原生指令数据是「主码数据 + 附加码」，不带主码校验位。
+    expect(ean).toContain('"00012345678912"')
     expect(buildEPL(barcodeScene('upca', '123456789012'), printer, [])).toMatch(/,UA0,/)
     expect(buildEPL(barcodeScene('upce', '123456', '5'), printer, [])).toMatch(/,UE5,/)
   })

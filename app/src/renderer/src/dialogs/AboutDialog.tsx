@@ -75,7 +75,7 @@ export default function AboutDialog({ onClose }: Props) {
         </div>
 
         <div />
-        <div style={{ fontSize: 13, color: '#1A1B1C' }}><LText text="MaxLabel 项目组"/></div>
+        <div style={{ fontSize: 13, color: '#1A1B1C' }}><LText text="北京御旺宸发科技有限公司"/></div>
         <div />
         <div />
         <a data-testid="about-homepage" href={repoUrl} target="_blank" rel="noreferrer" style={{ fontSize: 13, color: '#2E6E93' }}>{repoUrl}</a>

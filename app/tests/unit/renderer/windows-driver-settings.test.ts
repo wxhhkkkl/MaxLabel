@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { printerSettingsEntry, windowsDriverPrinterName } from '@/features/printers/windowsDriverSettings'
+import { describe, expect, it, vi } from 'vitest'
+import { openPrinterSettingsEntry, printerSettingsEntry, windowsDriverPrinterName } from '@/features/printers/windowsDriverSettings'
 
 describe('Windows 驱动打印设置入口', () => {
   it('只有驱动端口才返回打印机名', () => {
@@ -49,5 +49,38 @@ describe('打印面板「设置」按钮的目标', () => {
 
   it('没有枚举到队列时不打开 Windows 设置', () => {
     expect(printerSettingsEntry({ port: { type: 'driver' } }, [])).toEqual({ kind: 'app' })
+  })
+})
+
+describe('打印对话框「打印机属性」按钮', () => {
+  const queue = [{ name: 'Zenpert 4T530', isDefault: true }]
+
+  function handlers() {
+    return {
+      openAppSettings: vi.fn(),
+      openDriverSettings: vi.fn(async (): Promise<{ ok: boolean; message?: string }> => ({ ok: true })),
+      onError: vi.fn()
+    }
+  }
+
+  it('Windows 驱动打印机 → 弹出驱动自己的打印首选项', async () => {
+    const io = handlers()
+    await openPrinterSettingsEntry({ printerName: 'Zenpert 4T530', port: { type: 'driver' } }, queue, io)
+    expect(io.openDriverSettings).toHaveBeenCalledWith({ printerName: 'Zenpert 4T530', mode: 'preferences' })
+    expect(io.openAppSettings).not.toHaveBeenCalled()
+  })
+
+  it('直连 / 内置打印机 → 应用内打印机设置页', async () => {
+    const io = handlers()
+    await openPrinterSettingsEntry({ printerName: 'Gprinter GPL-N (203 dpi)', port: { type: 'usb' } }, queue, io)
+    expect(io.openAppSettings).toHaveBeenCalledOnce()
+    expect(io.openDriverSettings).not.toHaveBeenCalled()
+  })
+
+  it('驱动设置打开失败 → 上报错误，不静默', async () => {
+    const io = handlers()
+    io.openDriverSettings.mockResolvedValueOnce({ ok: false, message: 'printui failed' })
+    await openPrinterSettingsEntry({ printerName: 'Zenpert 4T530', port: { type: 'driver' } }, queue, io)
+    expect(io.onError).toHaveBeenCalledWith('printui failed')
   })
 })

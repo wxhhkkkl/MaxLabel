@@ -46,7 +46,7 @@ export default function PrintAdvancedDialog({ advanced, datasetFields, onSave, o
   const commit = () => { onSave(draft); onClose() }
 
   return (
-    <div role="dialog" aria-modal="true" data-testid="print-advanced-dialog" style={{ position: 'fixed', inset: 0, zIndex: 700, background: 'rgba(0,0,0,0.42)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, boxSizing: 'border-box' }} onClick={onClose}>
+    <div role="dialog" aria-modal="true" data-testid="print-advanced-dialog" style={{ position: 'fixed', inset: 0, zIndex: 700, background: 'rgba(0,0,0,0.42)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, boxSizing: 'border-box' }}>
       <div ref={drag.panelRef} style={{ width: 'min(720px, 96vw)', maxHeight: '92vh', overflow: 'hidden', display: 'flex', flexDirection: 'column', background: '#fff', borderRadius: 10, boxShadow: '0 10px 40px rgba(0,0,0,0.3)', color: '#1A1B1C', ...drag.panelStyle }} onClick={(event) => event.stopPropagation()}>
         <div
           data-testid="print-advanced-titlebar"

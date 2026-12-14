@@ -173,3 +173,42 @@ test('EAN-13 使用标准 HRI 布局（首位在左静区、分组、保护条�
     await launched.close()
   }
 })
+
+test('EAN-13 人读文字与柱体之间留有可见间隙', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'maxlabel-ean-gap-'))
+  const path = join(dir, 'ean.msdx')
+  await writeFile(path, template(), 'utf8')
+  const launched = await launchApp({ MAXLABEL_OPEN_PATH: path })
+  const w = launched.window
+  try {
+    await openFixture(w)
+    await w.waitForTimeout(800)
+    const gap = await w.evaluate(() => {
+      const canvas = document.querySelectorAll('canvas')[0] as HTMLCanvasElement
+      const context = canvas.getContext('2d')!
+      const data = context.getImageData(0, 0, canvas.width, canvas.height).data
+      const counts: number[] = []
+      for (let y = 0; y < canvas.height; y++) {
+        let count = 0
+        for (let x = 0; x < canvas.width; x++) {
+          const i = (y * canvas.width + x) * 4
+          if (data[i + 3] > 128 && data[i] < 128) count++
+        }
+        counts.push(count)
+      }
+      const max = Math.max(...counts)
+      let barBottom = -1
+      for (let y = 0; y < counts.length; y++) if (counts[y] >= max * 0.9) barBottom = y
+      let textTop = -1
+      for (let y = barBottom + 1; y < counts.length; y++) {
+        if (counts[y] > max * 0.2) { textTop = y; break }
+      }
+      return { barBottom, textTop, gap: textTop - barBottom - 1 }
+    })
+    expect(gap.textTop).toBeGreaterThan(gap.barBottom)
+    // 数据柱体与数字墨迹之间至少留 3 个画布像素（约 0.2mm 以上；默认目标 1mm）。
+    expect(gap.gap).toBeGreaterThanOrEqual(3)
+  } finally {
+    await launched.close()
+  }
+})

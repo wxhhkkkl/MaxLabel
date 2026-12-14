@@ -1,10 +1,11 @@
 import type { BarcodeOptions } from '../../types'
 import { loadBwip, loadedBwipModule, resolveBarcode, toBwipOptions } from '../../editor/barcode'
+import { isSquareMatrixCode } from '../../editor/barcodeTypes'
 
 type BwipModule = Awaited<ReturnType<typeof loadBwip>>
 
 function qrModules(bwip: BwipModule, symbology: string, text: string, bo?: BarcodeOptions): number | null {
-  if (symbology !== 'qrcode' || !text.trim()) return null
+  if (!isSquareMatrixCode(symbology, bo) || !text.trim()) return null
   try {
     const rb = resolveBarcode(symbology, text, bo)
     const raw = bwip.raw({
@@ -20,7 +21,7 @@ function qrModules(bwip: BwipModule, symbology: string, text: string, bo?: Barco
 }
 
 function computeSide(bwip: BwipModule, symbology: string, text: string, bo: BarcodeOptions | undefined, dpi: number): number | null {
-  if (symbology !== 'qrcode' || !text.trim()) return null
+  if (!isSquareMatrixCode(symbology, bo) || !text.trim()) return null
   if (bo?.xSizeFixed) return null
   const moduleMm = bo?.xSizeMm && bo.xSizeMm > 0
     ? bo.xSizeMm
@@ -61,7 +62,7 @@ export interface QrXSize {
 
 /** 由二维码对象框尺寸反算 X 尺寸：取最接近框宽的整数打印点模组。 */
 function computeXForFrame(bwip: BwipModule, symbology: string, text: string, bo: BarcodeOptions | undefined, frameMm: number, dpi: number): QrXSize | null {
-  if (symbology !== 'qrcode' || !text.trim() || !(frameMm > 0)) return null
+  if (!isSquareMatrixCode(symbology, bo) || !text.trim() || !(frameMm > 0)) return null
   const modules = qrModules(bwip, symbology, text, bo)
   if (!modules) return null
   const dpm = dpi / 25.4

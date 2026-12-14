@@ -28,9 +28,13 @@ test('文字属性里可以勾选竖排，重新打开后仍保留', async () =>
     await expect(vertical).toBeVisible({ timeout: 10_000 })
     await expect(vertical).not.toBeChecked()
     // 单行未竖排时没有「行距」（那是多行字段）
+    await expect(w.locator('[data-testid="text-line-spacing-mode"]')).toHaveCount(0)
     await expect(w.locator('[data-testid="text-line-spacing"]')).toHaveCount(0)
     await vertical.check()
-    // 竖排后字符间距 = 行距，必须可调
+    // 竖排后字符间距 = 行距，必须可调；只有「自定义」才出现毫米输入。
+    await expect(w.locator('[data-testid="text-line-spacing-mode"]')).toHaveCount(1)
+    await expect(w.locator('[data-testid="text-line-spacing"]')).toHaveCount(0)
+    await w.locator('[data-testid="text-line-spacing-mode"]').selectOption('custom')
     await expect(w.locator('[data-testid="text-line-spacing"]')).toHaveCount(1)
     await w.locator('[data-testid="text-line-spacing"]').fill('1')
     await w.locator('[data-testid="object-props-ok"]').click()
@@ -40,6 +44,8 @@ test('文字属性里可以勾选竖排，重新打开后仍保留', async () =>
     await expect(w.locator('[data-testid="object-props-dialog"]')).toBeVisible({ timeout: 10_000 })
     await w.locator('[data-testid="object-props-tab-text"]').click()
     await expect(w.locator('[data-testid="text-vertical"]')).toBeChecked()
+    await expect(w.locator('[data-testid="text-line-spacing-mode"]')).toHaveValue('custom')
+    await expect(w.locator('[data-testid="text-line-spacing"]')).toHaveValue('1')
   } finally {
     await launched.close()
   }

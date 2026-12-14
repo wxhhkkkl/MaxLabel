@@ -62,6 +62,7 @@ import { useDocumentCommands } from './features/editor/useDocumentCommands'
 import { useEditorTransformCommands } from './features/editor/useEditorTransformCommands'
 import { editorAvailability } from './features/editor/editorAvailability'
 import { advanceDocumentSerials, createPrintContext, serialProgressRebaser } from './features/printing/printJob'
+import { nextStartLabelAfterPrint } from './features/printing/startSlot'
 import { serialBumpFor } from './features/printing/entitlementPrint'
 import { useAppShortcuts } from './features/commands/useAppShortcuts'
 import { buildAppMenus, type EditorTool } from './features/commands/appMenus'
@@ -70,7 +71,6 @@ import type { SerialAdvanceCounts } from '../../shared/domain/datasource'
 import type { DbConnectionConfig } from '../../shared/domain/printer'
 import { findObjectById, updateObjectById } from '../../shared/domain/objects'
 import type { RectShape } from '../../shared/domain/shapes'
-import { propagateSharedSources } from '../../shared/domain/sharedSources'
 import { shouldProceedClose } from '../../shared/domain/closeGuard'
 import { usePrintWorkflow } from './features/printing/usePrintWorkflow'
 import PrintProgressOverlay, { type PrintProgressValue } from './features/printing/PrintProgressOverlay'
@@ -107,6 +107,19 @@ import type { PrintAdvancedOptions } from './dialogs/PrintDialog'
 import { loadPrintAdvanced, savePrintAdvanced } from './features/printing/printAdvancedPreferences'
 
 const serverUrlKey = 'maxlabel_server_url'
+
+/** 本地模板的存储名：文件名去掉模板后缀。'未命名标签' 之类的默认名不应盖过它。 */
+function templateNameFromPath(path: string): string {
+  const base = path.split(/[\\/]/).pop() ?? ''
+  return base.replace(/\.(?:msdx|lsdx|json)$/i, '') || base
+}
+
+/** 打开模板时的页签名：文档里还是默认「未命名标签」时，改用本地文件名 / 云端模板名。 */
+function storedTemplateName(docName: string | undefined, stored: string, untitledLabel: string): string {
+  const name = (docName ?? '').trim()
+  if (name && name !== '未命名标签' && name !== untitledLabel) return name
+  return templateNameFromPath(stored) || untitledLabel
+}
 
 function printerPositionOf(printer: PrinterConfig, language: Language = 'zh-CN'): string {
   const port = printer.port
@@ -1099,12 +1112,14 @@ export default function App() {
       }
       if (!d || typeof d.widthMm !== 'number' || !Array.isArray(d.objects)) throw new Error(tr('error.invalidTemplate'))
       const ready = await withAvailablePrinter(d)
+      // 文档里仍是默认「未命名标签」时，页签用本地文件的模板名。
+      const title = storedTemplateName(ready.name, filePath, tr('common.untitledLabel'))
       openDoc(
         ready,
-        ready.name,
+        title,
         isLsdx ? undefined : filePath
       )
-      if (isLsdx && filePath) addRecent(ready.name ?? tr('common.untitledLabel'), filePath)
+      if (isLsdx && filePath) addRecent(title, filePath)
       setStatus(tr('status.opened', { path: filePath }) + (warnings.length ? tr('status.openWarningsInline', { count: warnings.length }) : ''))
       if (warnings.length) {
         setImportWarnings(warnings)
@@ -1122,10 +1137,14 @@ export default function App() {
   const overwriteCloudTemplate = useCallback(async (tab: DocTab, origin: CloudOrigin): Promise<void> => {
     try {
       const { context } = origin
-      const content = toMsdx(tab.doc)
+      const cloudName = /\.lsdx$/i.test(origin.name)
+        ? `${origin.name.replace(/\.lsdx$/i, '')}.msdx`
+        : origin.name
+      // 云端模板名也写进文档，页签与后续打开都显示这个名字。
+      const content = toMsdx({ ...tab.doc, name: cloudName })
       let nextOrigin = origin
       if (/\.lsdx$/i.test(origin.name)) {
-        const name = `${origin.name.replace(/\.lsdx$/i, '')}.msdx`
+        const name = cloudName
         const created = await window.maxlabel.share.content.create(context, {
           scope: origin.scope,
           folderId: origin.folderId ?? undefined,
@@ -1144,7 +1163,7 @@ export default function App() {
         }
         nextOrigin = { ...origin, id, name, pendingLsdxDeleteId: origin.id }
         // 新模板已保存。把待删除的旧文件 ID 和新保存目标一起留给后续重试。
-        patchTab(tab.key, (latest) => ({ ...latest, cloudOrigin: nextOrigin, dirty: true }))
+        patchTab(tab.key, (latest) => ({ ...latest, title: name, doc: { ...latest.doc, name }, cloudOrigin: nextOrigin, dirty: true }))
       } else {
         const updated = await window.maxlabel.share.content.update(context, {
           id: origin.id,
@@ -1158,6 +1177,7 @@ export default function App() {
         if (!updated.ok) {
           throw new Error(updated.error || tr('templateLibrary.save.failed'))
         }
+        patchTab(tab.key, (latest) => ({ ...latest, title: cloudName, doc: { ...latest.doc, name: cloudName } }))
       }
       const oldId = nextOrigin.pendingLsdxDeleteId
       if (oldId !== undefined) {
@@ -1217,7 +1237,7 @@ export default function App() {
             if (await findShareTemplateByName(context, scope, folderId, name)) {
               throw new Error(tr('templateLibrary.save.nameExists'))
             }
-            pending = { content: toMsdx(current.doc), revision: current.revision }
+            pending = { content: toMsdx({ ...current.doc, name }), revision: current.revision }
             const created = await window.maxlabel.share.content.create(context, {
               scope,
               folderId: folderId ?? undefined,
@@ -1237,7 +1257,10 @@ export default function App() {
           const cloudOrigin = { id, name, context, scope, folderId }
           const savedRevision = pending.revision
           patchTab(current.key, (latest) => ({
-            ...latest, path: undefined, cloudImageLinks: undefined, cloudOrigin,
+            ...latest,
+            title: name,
+            doc: { ...latest.doc, name },
+            path: undefined, cloudImageLinks: undefined, cloudOrigin,
             dirty: latest.revision === savedRevision ? false : latest.dirty
           }))
           setStatus(tr('templateLibrary.save.savedToCloud', { name }))
@@ -1266,13 +1289,19 @@ export default function App() {
             }
           }
           if (!tabsRef.current.some((item) => item.key === current.key)) return false
-          const result = await window.maxlabel.saveTemplateTo(path, toMsdxForLocalSave(current.doc, { targetPath: path, cloudImageLinks }))
+          // 本地模板名 = 保存的文件名（去掉 .msdx/.lsdx）。存盘时把名字写进文档，
+          // 页签也同步显示，避免打开后仍叫「未命名标签」。
+          const savedName = templateNameFromPath(path)
+          const result = await window.maxlabel.saveTemplateTo(path, toMsdxForLocalSave({ ...current.doc, name: savedName }, { targetPath: path, cloudImageLinks }))
           if (result.messageKey === 'error.fileAccess' && sameLocation) return 'reauthorize'
           const fp = savedTemplatePath(result)
           if (!fp) return false
-          addRecent(current.doc.name, fp)
+          addRecent(savedName, fp)
           patchTab(current.key, (latest) => ({
-            ...latest, path: fp, cloudOrigin: undefined, cloudImageLinks,
+            ...latest,
+            title: savedName,
+            doc: { ...latest.doc, name: savedName },
+            path: fp, cloudOrigin: undefined, cloudImageLinks,
             dirty: latest.revision === current.revision ? false : latest.dirty
           }))
           setStatus(tr('status.saved', { path: fp }))
@@ -1358,12 +1387,13 @@ export default function App() {
       }
       if (!d || typeof d.widthMm !== 'number' || !Array.isArray(d.objects)) throw new Error(tr('error.invalidTemplate'))
       const ready = await withAvailablePrinter(d)
+      const title = storedTemplateName(ready.name, filePath || item.path || item.name, tr('common.untitledLabel'))
       openDoc(
         ready,
-        ready.name ?? item.name,
+        title,
         isLsdx ? undefined : filePath
       )
-      if (isLsdx && filePath) addRecent(ready.name ?? item.name, filePath)
+      if (isLsdx && filePath) addRecent(title, filePath)
       setStatus(tr('status.recentOpened', { path: filePath }) + (warnings.length ? tr('status.recentWarningsInline', { count: warnings.length }) : ''))
       if (warnings.length) {
         setImportWarnings(warnings)
@@ -1386,13 +1416,14 @@ export default function App() {
         const d = resolveDocumentImagePaths(fromDocJson(r.content), item.path)
         if (!d || typeof d.widthMm !== 'number' || !Array.isArray(d.objects)) throw new Error(tr('error.invalidTemplate'))
         const ready = await withAvailablePrinter(d)
+        const title = storedTemplateName(ready.name, item.path || item.name, tr('common.untitledLabel'))
         openDoc(
           ready,
-          ready.name ?? item.name,
+          title,
           item.path
         )
         setModal(null)
-        setStatus(tr('status.libraryOpened', { name: ready.name ?? item.name }))
+        setStatus(tr('status.libraryOpened', { name: title }))
       } catch (err) {
         setStatus(tr('status.libraryInvalid', { message: localizedError(err) }))
       }
@@ -1655,6 +1686,14 @@ export default function App() {
       // 只读状态允许打印，但不得推进序列号或触发自动保存。
       bumpSerial: serialBumpFor(entitlement, bumpSerial),
       advanceRecord,
+      onPrinted: (physicalCount) => {
+        // 「自动跟踪起始标签位置」只对平张 + Windows 驱动打印有效：
+        // 打印完 N 枚后，下一次从本张纸的下一个位置（打满则回第 1 个）继续。
+        if (!dbAdvRef.current.trackStartLabel) return
+        const next = nextStartLabelAfterPrint(printer.port.type, printTab.doc.layout, printTab.startLabel, physicalCount)
+        if (next === undefined) return
+        patchTab(printTab.key, (tab) => tab.startLabel === next ? tab : { ...tab, startLabel: next })
+      },
       logPrint,
       refreshRecovery: refreshPrintRecovery,
       setBusy,
@@ -2125,6 +2164,17 @@ export default function App() {
             // 多选时格式栏的修改要落到所有选中的文字对象，而不是只有第一个。
             // 条码的人读文字与文字对象共用字体/字号/粗斜体等字段，同样接受格式栏补丁。
             const live = selectedIds()
+            // 单选的「居左/居中/居右」是文字在对象框内对齐；多选时现场期望它对齐
+            // **选中对象的边缘**（否则只改文字对齐，对象框仍各在各位，看起来没对齐）。
+            const requestedAlign = (p as { align?: string }).align
+              ?? (p as { barcodeOptions?: { humanAlign?: string } }).barcodeOptions?.humanAlign
+            if (requestedAlign && live.length > 1) {
+              const mode = requestedAlign === 'left' ? 'left' : requestedAlign === 'right' ? 'right' : requestedAlign === 'center' ? 'midH' : null
+              if (mode) {
+                handleAlign(mode)
+                return
+              }
+            }
             const ids = (live.length ? live : selectedObj ? [selectedObj.id] : [])
               .filter((id) => {
                 const type = findObjectById(doc?.objects ?? [], id)?.type
@@ -2446,8 +2496,13 @@ export default function App() {
         onCloudLoad={loadCloudContent}
         onOpenLib={openLibItem}
         onOpenJson={async (json, name) => {
-          try { const d = await withAvailablePrinter(fromDocJson(json)); openDoc(d, d.name ?? name); setModal(null); setStatus(tr('status.sharedTemplateLoaded', { name: d.name ?? name })) }
-          catch { setStatus(tr('status.sharedTemplateInvalid')) }
+          try {
+            const d = await withAvailablePrinter(fromDocJson(json))
+            const title = storedTemplateName(d.name, name, tr('common.untitledLabel'))
+            openDoc(d, title)
+            setModal(null)
+            setStatus(tr('status.sharedTemplateLoaded', { name: title }))
+          } catch { setStatus(tr('status.sharedTemplateInvalid')) }
         }}
         onSaveCurrent={async () => {
           if (!entitlement.features.cloudTemplates) {
@@ -2472,10 +2527,6 @@ export default function App() {
           }
           updateObject(selectedObj.id, patch)
         }}
-        onObjectCommit={(object) => applyDocument((doc) => {
-          const objects = propagateSharedSources(doc.objects, object)
-          return objects === doc.objects ? doc : { ...doc, objects }
-        }, { coalesceKey: 'shared-variable-sync' })}
         onKeyOrderSave={(order) => applyDocument((doc) => ({ ...doc, keyboardOrder: order }), { coalesceKey: 'keyboard-order' })}
         onLocate={setRecord}
         onPreview={() => { if (!isStart && activeTab) void handlePreview(activeTab.count) }}
@@ -2491,7 +2542,6 @@ export default function App() {
         setPrintStartRecord={(value) => { if (activeTab) setRecord(value - 1) }}
         printStartLabel={activeTab?.startLabel ?? 1}
         setPrintStartLabel={(value) => { if (activeTab) patchTab(active, (tab) => ({ ...tab, startLabel: Math.max(1, value) })) }}
-        printPageLabelCount={Math.max(1, (activeDoc?.layout?.rows ?? 1) * (activeDoc?.layout?.cols ?? 1))}
         printAdvanced={dbAdv}
         setPrintAdvanced={setPrintAdvanced}
         onPrint={(count) => { setModal(null); handlePrintNow(false, count) }}

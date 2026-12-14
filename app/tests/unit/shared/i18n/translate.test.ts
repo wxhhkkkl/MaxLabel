@@ -30,6 +30,8 @@ describe('i18n translate', () => {
     expect(translate('en-US', 'common.ok')).toBe('OK')
     expect(translate('zh-CN', 'common.ok')).toBe('确定')
     expect(translate('en-US', 'common.pageOf', { page: 2, total: 5 })).toBe('Page 2 of 5')
+    // 打印对话框的数据库起始记录：用「起始」，不要写成「启始」。
+    expect(translate('zh-CN', 'print.dialog.startRecord')).toBe('起始记录')
   })
 
   it('records missing keys for the completeness report', () => {
