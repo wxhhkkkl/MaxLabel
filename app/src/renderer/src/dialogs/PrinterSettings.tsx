@@ -1,6 +1,8 @@
 import { loadPorts } from '../features/shell/portsCache'
+import { pickUsbPortForPrinter } from '../features/printing/usbPort'
 import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '../features/i18n/useI18n'
+import { localizeErrorText } from '../../../shared/i18n/errors.en-US'
 import { localizePropertyLabel } from '../../../shared/i18n/property.en-US'
 import { localizeIpcMessage } from '../../../shared/i18n/translate'
 import {
@@ -162,7 +164,9 @@ export default function PrinterSettings({ printer, onClose, onSave, onHelp }: Pr
       setP((prev) => {
         const nextPort = { ...prev.port }
         if (!nextPort.comPort && ports.length) nextPort.comPort = ports[0]
-        if (!nextPort.usbPort && usbPorts.length) nextPort.usbPort = usbPorts[0]
+        // 端口为空时按打印机名匹配对应设备；匹配不到就保持未设置，绝不盲选第一项
+        // （现场：XPrinter 模板默认端口被填成 Zenpert 4T530，打印机会发错设备）。
+        if (!nextPort.usbPort && usbPorts.length) nextPort.usbPort = pickUsbPortForPrinter(usbPorts, prev)
         return { ...prev, port: nextPort }
       })
     } catch {
@@ -229,6 +233,8 @@ export default function PrinterSettings({ printer, onClose, onSave, onHelp }: Pr
   })
 
   const portError = portConfigError(p.port)
+  /** portConfigError 的文案来自共享模型（中文源）；英文界面按错误目录翻译后显示。 */
+  const portErrorText = portError ? localizeErrorText(language, portError) : undefined
 
   useEffect(() => {
     // 切到 COM/蓝牙/USB 时重新枚举端口候选；真机属性对话框在「类型 = USB 打印机端口」时
@@ -329,7 +335,7 @@ export default function PrinterSettings({ printer, onClose, onSave, onHelp }: Pr
       width={660}
       footer={
         <>
-          <button type="button" data-testid="printer-settings-save" onClick={save} disabled={!!portError || usbQueueStatus.kind === 'creating'} title={portError ?? undefined} style={{ padding: '7px 16px', borderRadius: 8, border: '1px solid #2E6E93', background: portError || usbQueueStatus.kind === 'creating' ? '#A8B8C1' : '#2E6E93', color: '#fff', cursor: portError || usbQueueStatus.kind === 'creating' ? 'not-allowed' : 'pointer', fontSize: 13, fontWeight: 600 }}>
+          <button type="button" data-testid="printer-settings-save" onClick={save} disabled={!!portError || usbQueueStatus.kind === 'creating'} title={portErrorText} style={{ padding: '7px 16px', borderRadius: 8, border: '1px solid #2E6E93', background: portError || usbQueueStatus.kind === 'creating' ? '#A8B8C1' : '#2E6E93', color: '#fff', cursor: portError || usbQueueStatus.kind === 'creating' ? 'not-allowed' : 'pointer', fontSize: 13, fontWeight: 600 }}>
             {t('common.ok')}
           </button>
           <button type="button" data-testid="printer-settings-cancel" onClick={onClose} style={{ padding: '7px 16px', borderRadius: 8, border: '1px solid #D5D4CD', background: '#fff', cursor: 'pointer', fontSize: 13 }}>
@@ -668,6 +674,7 @@ export default function PrinterSettings({ printer, onClose, onSave, onHelp }: Pr
                   <select data-testid="printer-port-usb" value={p.port.usbPort ?? ''} onChange={(e) => selectUsbPort(e.target.value)} style={{ ...fullStyle, flex: 1 }} disabled={portsLoading}>
                     {portsLoading && <option value="">{L('正在检测…')}</option>}
                     {!portsLoading && usbPrinterPorts.length === 0 && <option value="">{L('未检测到 USB 打印机端口')}</option>}
+                    {!p.port.usbPort && usbPrinterPorts.length > 0 && <option value="">{L('请选择 USB 打印机端口')}</option>}
                     {p.port.usbPort && !usbPrinterPorts.includes(p.port.usbPort) && <option value={p.port.usbPort}>{L('当前配置：')}{p.port.usbPort}</option>}
                     {usbPrinterPorts.map((item) => <option key={item} value={item}>{item}</option>)}
                   </select>
@@ -732,7 +739,7 @@ export default function PrinterSettings({ printer, onClose, onSave, onHelp }: Pr
               <option value={600}>600 dpi</option>
             </select>
           </FormField>
-          {portError && <div data-testid="printer-port-error" role="alert" style={{ color: '#B42318', fontSize: 12, padding: '8px 10px', borderRadius: 6, background: '#FEF3F2' }}>{portError}</div>}
+          {portErrorText && <div data-testid="printer-port-error" role="alert" style={{ color: '#B42318', fontSize: 12, padding: '8px 10px', borderRadius: 6, background: '#FEF3F2' }}>{portErrorText}</div>}
         </div>
       </TabPanel>
 

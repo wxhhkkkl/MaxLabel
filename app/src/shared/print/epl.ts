@@ -17,6 +17,7 @@
 
 import type { PrinterConfig } from '../domain/printer'
 import type { MonoBitmap } from '../domain/units'
+import { nativeEanAddonValue } from '../domain/barcodeCharset'
 import { barcodeHumanTextBlockMm, type BarcodeObj, type TextObj } from '../domain/objects'
 import type { ResolvedPrintScene } from './scene'
 import { centeredObjectBounds } from './bounds'
@@ -133,7 +134,7 @@ function nativeTextCommand(text: TextObj, value: string, dpi: number): string {
 function nativeBarcodeCommand(bar: BarcodeObj, value: string, type: string, dpi: number, human: 'B' | 'N'): string {
   const data = bar.symbology === 'codabar'
     ? `${(bar.barcodeOptions?.codabarStart ?? 'a').toUpperCase()}${value}${(bar.barcodeOptions?.codabarStop ?? 'a').toUpperCase()}`
-    : value
+    : nativeEanAddonValue(bar.symbology, value, bar.barcodeOptions?.eanAddon)
   const deg = ((Math.round((bar.rotation ?? 0) / 90) % 4) + 4) % 4
   let x: number
   let y: number

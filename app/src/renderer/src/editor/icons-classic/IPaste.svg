@@ -1,0 +1,24 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img">
+  <title>粘贴</title>
+  <defs>
+    <linearGradient id="01-classic-IPaste-paint-0" x1="0" y1="0" x2=".25" y2="1">
+      <stop stop-color="#FFFFFF" />
+      <stop offset=".48" stop-color="#EDF3FA" />
+      <stop offset="1" stop-color="#B3C5DA" />
+    </linearGradient>
+    <linearGradient id="01-classic-IPaste-paint-1" x1="0" y1="0" x2=".25" y2="1">
+      <stop stop-color="#FFF5B1" />
+      <stop offset=".48" stop-color="#FFD364" />
+      <stop offset="1" stop-color="#D58D27" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="4" width="16" height="17" rx="2" fill="url(#01-classic-IPaste-paint-1)" stroke="#865E2A" />
+  <path d="M6 6V3h2a2 2 0 0 1 4 0h2v3z" fill="#E3C279" stroke="#865E2A" />
+  <path d="M4 8v10" stroke="#FFF1B4" />
+  <g transform="translate(9 7) scale(.7)">
+    <path d="M1 1h9l5 5v15H1z" fill="url(#01-classic-IPaste-paint-0)" stroke="#556D87" />
+    <path d="M10 1v5h5z" fill="#C2D1E2" stroke="#556D87" />
+    <path d="M2.5 2.5h6M2.5 3v16.5" stroke="#FFF" />
+    <path d="M4 9h8M4 12h8M4 15h8" stroke="#50769E" />
+  </g>
+</svg>

@@ -1,14 +1,15 @@
 // ---------- 渲染层位图预处理（浏览器 Canvas，指令打印嵌入图片/中文用） ----------
 // 将图片 dataURL 或文本渲染为打印机点阵单色位图（1=黑），供 TSPL PUTBMP / ZPL ^GFA 嵌入。
 import { PX_PER_MM, type DataCtx, type ImageObj, type LabelDoc, type LabelObject, type MonoBitmap, type PrinterConfig, type TextObj } from '../types'
-import { alignedSymbolLeftMm, makeObject, resolveImageSource } from '../rendering/fabricObjects'
+import { alignedSymbolLeftMm, makeObject, resolveImageSource, withPrinterDisplayFont } from '../rendering/fabricObjects'
+import { printerBrandOf } from '../features/shell/installedPrinters'
 import { TWO_DIMENSIONAL_SYMBOLOGIES, type BarcodeObj } from '../../../shared/domain/objects'
 import { oneDimHumanTextOrigin, renderBarcodeCanvasAtDpi } from '../editor/barcode'
 import { renderLabel } from './renderLabel'
 import { GDI_RENDER_FALLBACK, nativeTextPrintEnabled, nativeTextPrintRequested, rasterizeTextMonoForPrint } from './nativeText'
 import { isSmallPrintText, nativeTextAppliesSmall } from '../../../shared/print/nativeText'
 import { attachSceneBitmaps, attachSceneHumanTextBitmaps, attachScenePageBitmap, isPrimitiveFullyWithinLabel, labelCellContaining, materializeScenePrimitive, qrOutsideLabelWarning, type ResolvedPrintJob, type ResolvedPrintPrimitive, type ResolvedPrintScene, type SceneHumanTextBitmap } from '../../../shared/print/scene'
-import { primitiveIsolatable, primitiveNeedsRasterization, printerCapabilities, sceneHasRepeatedObjectInstances, sceneNeedsPageBitmap, textNeedsBitmap } from '../../../shared/print/capabilities'
+import { insidePrintableArea, primitiveIsolatable, primitiveNeedsRasterization, printerCapabilities, sceneHasRepeatedObjectInstances, sceneNeedsPageBitmap, textNeedsBitmap } from '../../../shared/print/capabilities'
 import { centeredObjectBounds, rotatedObjectBounds } from '../../../shared/print/bounds'
 import { paperPath } from '../../../shared/domain/paper'
 
@@ -171,11 +172,13 @@ export function clipMonoBitmap(
 }
 
 /** 对象在画布上的真实包围盒（弧/圆文字、溢出对象框的一维码都要实测，不能用 w/h 推）。 */
-async function measuredObjectBoundsMm(object: LabelObject, paddingMm: number, ctx?: DataCtx): Promise<{ x: number; y: number; w: number; h: number }> {
+async function measuredObjectBoundsMm(object: LabelObject, paddingMm: number, ctx?: DataCtx, printer?: PrinterConfig): Promise<{ x: number; y: number; w: number; h: number }> {
   try {
     // 与打印位图同一条渲染通路（矢量片段按画布绘制），否则量到的宽度和实际画出来的
     // 宽度可能差一两个像素。
-    const fabricObject = await makeObject(object, PX_PER_MM, { ctx, vectorBarcodes: 'canvas' } as never)
+    // 量的是**打印版式**：output=true 让文字/图片按输出规则建框（编辑器里单行文本的
+    // 画布框可能撑成对象框，但打印位图仍按内容宽度，二者不能混用）。
+    const fabricObject = await makeObject(object, PX_PER_MM, { ctx, printer, vectorBarcodes: 'canvas', output: true })
     if (fabricObject) {
       fabricObject.setCoords()
       const rect = fabricObject.getBoundingRect()
@@ -268,11 +271,12 @@ function hasOpaqueBackground(object: LabelObject): boolean {
 export async function objectBitmapBoundsMm(
   object: LabelObject,
   paddingMm: number,
-  ctx?: DataCtx
+  ctx?: DataCtx,
+  printer?: PrinterConfig
 ): Promise<{ x: number; y: number; w: number; h: number }> {
   const curved = object.type === 'text' && ((object as TextObj).arc === true || (object as TextObj).textType === 'circle')
   const box = rotatedObjectBounds(object, paddingMm)
-  if (curved) return measuredObjectBoundsMm(object, paddingMm, ctx)
+  if (curved) return measuredObjectBoundsMm(object, paddingMm, ctx, printer)
   if (object.type === 'image' || object.type === 'line') {
     const bounds = object.type === 'image' ? await measuredObjectBoundsMm(object, paddingMm, ctx) : box
     const x = Math.max(0, bounds.x)
@@ -283,7 +287,7 @@ export async function objectBitmapBoundsMm(
   const overflowsBox = object.type === 'text' ||
     (object.type === 'barcode' && !TWO_DIMENSIONAL_SYMBOLOGIES.has(object.symbology))
   if (!overflowsBox) return box
-  const measured = await measuredObjectBoundsMm(object, paddingMm, ctx)
+  const measured = await measuredObjectBoundsMm(object, paddingMm, ctx, printer)
   const unionLeft = Math.min(box.x, measured.x)
   const unionTop = Math.min(box.y, measured.y)
   const right = Math.max(box.x + box.w, measured.x + measured.w)
@@ -307,14 +311,14 @@ async function renderObjectBitmap(
   object: LabelObject,
   dpi: number,
   paddingMm: number,
-  options: { opaque?: boolean; scene?: ResolvedPrintScene; ctx?: DataCtx; onQualityWarning?: (message: string) => void; clipMm?: { x: number; y: number; w: number; h: number } } = {}
+  options: { opaque?: boolean; scene?: ResolvedPrintScene; ctx?: DataCtx; printer?: PrinterConfig; onQualityWarning?: (message: string) => void; clipMm?: { x: number; y: number; w: number; h: number } } = {}
 ): Promise<MonoBitmap> {
-  const bounds = await objectBitmapBoundsMm(object, paddingMm, options.ctx)
+  const bounds = await objectBitmapBoundsMm(object, paddingMm, options.ctx, options.printer)
   const local = { ...object, x: object.x - bounds.x, y: object.y - bounds.y }
   const canvas = await renderLabel({
     version: 1, name: 'bitmap', widthMm: bounds.w, heightMm: bounds.h, objects: [local],
     colorIndexTable: options.scene?.colorIndexTable ? [...options.scene.colorIndexTable] : undefined
-  }, { dpi, ctx: options.ctx, monochromeImages: object.type === 'image',
+  }, { dpi, ctx: options.ctx, printer: options.printer, monochromeImages: object.type === 'image',
     bitmapOriginDots: { x: Math.round(bounds.x * dpi / 25.4), y: Math.round(bounds.y * dpi / 25.4) },
     onQualityWarning: options.onQualityWarning })
   applyPrintableMask(canvas, bounds, dpi, options.scene)
@@ -350,21 +354,22 @@ export async function textToMonoBitmap(text: string, obj: TextObj, dpi: number):
 }
 
 /** 任意图元的对象位图（旋转/斜线/椭圆/不支持的码制等原生还原不了的情况）。 */
-export async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi: number, scene: ResolvedPrintScene, onQualityWarning?: (message: string) => void): Promise<MonoBitmap> {
+export async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi: number, scene: ResolvedPrintScene, onQualityWarning?: (message: string) => void, printer?: PrinterConfig): Promise<MonoBitmap> {
   const object = materializeScenePrimitive(primitive)
   const clip = primitive.clipCell
     ? { x: primitive.clipCell.x, y: primitive.clipCell.y, w: primitive.clipCell.widthMm, h: primitive.clipCell.heightMm }
     : { x: 0, y: 0, w: scene.widthMm, h: scene.heightMm }
   if (primitive.kind === 'text') {
     // 中文/小字号文本走 GDI 位图；不适用时自动回退下面的浏览器渲染。
-    const native = await rasterizeTextMonoForPrint(primitive.object, primitive.value, dpi, onQualityWarning)
+    const text = withPrinterDisplayFont(primitive.object, printer)
+    const native = await rasterizeTextMonoForPrint(text, primitive.value, dpi, onQualityWarning)
     if (native) return clipMonoBitmap(native, clip, dpi)
   }
   if (object.type === 'barcode' && TWO_DIMENSIONAL_SYMBOLOGIES.has(object.symbology) &&
     Math.abs(object.rotation) < 0.001 && object.flipX !== true && object.flipY !== true &&
     (!object.colorChange || object.colorChange.mode === 'fixed')) {
     // 二维码：按打印 DPI 直接生成（模组 = 整数点），码区对齐对象框，人读文字在框外。
-    const bar = object
+    const bar = withPrinterDisplayFont(object, printer)
     const rendered = await renderBarcodeCanvasAtDpi(bar, 'value' in primitive ? primitive.value : '', dpi, onQualityWarning)
     const dpm = dpi / 25.4
     const symbolWidthMm = rendered.symbolWidthPx / dpm
@@ -428,6 +433,7 @@ export async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi:
     }, clip, dpi)
   }
   return renderObjectBitmap(object, dpi, Math.max(BITMAP_PADDING_MM, strokeWidthOf(object)), {
+    printer,
     onQualityWarning,
     opaque: hasOpaqueBackground(object),
     scene,
@@ -444,10 +450,11 @@ export async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi:
  */
 async function humanTextBitmapFor(
   primitive: Extract<ResolvedPrintPrimitive, { kind: 'barcode' }>,
-  dpi: number
+  dpi: number,
+  printer: PrinterConfig
 ): Promise<SceneHumanTextBitmap | null> {
-  const bar = materializeScenePrimitive(primitive) as BarcodeObj
   if (!primitive.value) return null
+  const bar = withPrinterDisplayFont(materializeScenePrimitive(primitive) as BarcodeObj, printer)
   const rendered = await renderBarcodeCanvasAtDpi(bar, primitive.value, dpi)
   const human = rendered.humanTextPx
   if (!human) return null
@@ -522,7 +529,7 @@ async function sceneToMonoBitmap(scene: ResolvedPrintScene, printer: PrinterConf
       .map((primitive) => materializeScenePrimitive(primitive))
   }
   const dpi = printer.driver === 'cpcl' ? 200 : printer.dpi
-  const canvas = await renderLabel(doc, { dpi, scene, nativeText: true, monochromeImages: true, onQualityWarning })
+  const canvas = await renderLabel(doc, { dpi, printer, scene, nativeText: true, monochromeImages: true, onQualityWarning })
   const context = canvas.getContext('2d')
   if (!context) throw new Error('无法创建打印位图上下文')
   return monoFromImageData(context.getImageData(0, 0, canvas.width, canvas.height))
@@ -646,7 +653,7 @@ export async function markOverlayBarcodes(scene: ResolvedPrintScene, printer: Pr
     let bitmap: MonoBitmap | undefined
     if ('bitmap' in primitive && primitive.bitmap) bitmap = primitive.bitmap
     else {
-      try { bitmap = await objectToMonoBitmap(primitive, dpi, scene) } catch { bitmap = undefined }
+      try { bitmap = await objectToMonoBitmap(primitive, dpi, scene, undefined, printer) } catch { bitmap = undefined }
     }
     inkCache.set(primitive, bitmap)
     return bitmap
@@ -685,6 +692,7 @@ export async function markOverlayBarcodes(scene: ResolvedPrintScene, printer: Pr
 /** Resolve bitmaps from an already materialized scene; never re-evaluates a data source. */
 export async function prepareBitmapsForScene(scene: ResolvedPrintScene, printer: PrinterConfig, onQualityWarning?: (message: string) => void): Promise<ResolvedPrintScene> {
   const coordinateDpi = printerCapabilities(printer).coordinateDpi
+  const brand = printerBrandOf(printer)
   const gdiRequested = nativeTextPrintRequested()
   const gdiMode = nativeTextPrintEnabled() ? 'gdi' : gdiRequested ? 'unavailable' : 'off'
   const gdiText = (primitive: ResolvedPrintPrimitive) =>
@@ -693,10 +701,11 @@ export async function prepareBitmapsForScene(scene: ResolvedPrintScene, printer:
   const gdiPage = scene.primitives.some((primitive) => {
     if (!gdiText(primitive) || primitive.kind !== 'text' || !nativeTextAppliesSmall(primitive.object, primitive.value)) return false
     // ESC/POS streams standalone bitmaps in sequence. Compose the page to keep label positions.
-    // Rotated text near the printable edge also needs the page's exact clipping.
+    // 圆角/异形纸型只有文字真的压到不可打印区时才需要整页；框在可打印区内的
+    // 小字仍走对象位图，否则改一个字距就会把整张标签拖成位图。
     const object = primitive.object
     return gdiMode === 'gdi' && (object.rotation % 360 !== 0 ||
-      !/^#(?:000|000000)$/i.test(object.color) || scene.labelShape !== 'rect' && scene.labelShape !== undefined)
+      !/^#(?:000|000000)$/i.test(object.color) || !insidePrintableArea(scene, object))
   })
   const mask = [scene.paperGeometry, scene.widthMm, scene.heightMm, scene.labelCells]
   /**
@@ -723,7 +732,7 @@ export async function prepareBitmapsForScene(scene: ResolvedPrintScene, printer:
       if (bar.showText !== true || bar.barcodeOptions?.humanPosition === 'none') continue
       if (Math.abs(bar.rotation % 360) >= 0.001) continue
       if (!primitive.value || !/^[\x00-\x7F]*$/.test(primitive.value)) continue
-      const entry = await humanTextBitmapFor(primitive, coordinateDpi)
+      const entry = await humanTextBitmapFor(primitive, coordinateDpi, printer)
       if (entry) humanText.set(key, entry)
     }
     return attachSceneHumanTextBitmaps(target, humanText)
@@ -737,7 +746,7 @@ export async function prepareBitmapsForScene(scene: ResolvedPrintScene, printer:
       ? ({ ...overlayScene, primitives: overlayScene.primitives.filter((primitive) => !primitive.overlayNative) } as ResolvedPrintScene)
       : overlayScene
     const fingerprint = sceneFingerprint(pageScene)
-    const key = `page|${printer.driver}|${coordinateDpi}|${gdiMode}|${scene.widthMm}|${scene.heightMm}|${fingerprint}|overlay:${overlayIds.join(',')}`
+    const key = `page|${printer.driver}|${brand}|${coordinateDpi}|${gdiMode}|${scene.widthMm}|${scene.heightMm}|${fingerprint}|overlay:${overlayIds.join(',')}`
     const bitmap = await getPrintBitmap(key, (report) => sceneToMonoBitmap(pageScene, printer, report), onQualityWarning)
     return attachHumanTextOverlays(attachScenePageBitmap(overlayScene, bitmap), true)
   }
@@ -775,8 +784,8 @@ export async function prepareBitmapsForScene(scene: ResolvedPrintScene, printer:
     const needsClipBitmap = !bitmaps.has(`${primitive.labelIndex}:${primitive.object.id}`) &&
       (Boolean(primitive.clipCell) || !isPrimitiveFullyWithinLabel(scene, primitive))
     if ((!needsBitmap && !needsClipBitmap) || !primitiveIsolatable(primitive, printer)) continue
-    const cacheKey = `obj|${printer.driver}|${coordinateDpi}|${gdiMode}|${primitiveFingerprint(primitive)}|${hashValues(mask)}`
-    bitmaps.set(key, await getPrintBitmap(cacheKey, (report) => objectToMonoBitmap(primitive, coordinateDpi, scene, report), onQualityWarning))
+    const cacheKey = `obj|${printer.driver}|${brand}|${coordinateDpi}|${gdiMode}|${primitiveFingerprint(primitive)}|${hashValues(mask)}`
+    bitmaps.set(key, await getPrintBitmap(cacheKey, (report) => objectToMonoBitmap(primitive, coordinateDpi, scene, report, printer), onQualityWarning))
   }
   // 原生 BARCODE 的固件人读文字宽度因机型而异；整条已位图化的条码跳过（文字已经在对象位图里）。
   const prepared = await attachHumanTextOverlays(attachSceneBitmaps(scene, bitmaps), false, bitmaps)

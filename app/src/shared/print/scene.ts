@@ -6,7 +6,7 @@ import type { MonoBitmap } from '../domain/units'
 import { flattenObjects, verticalText } from '../domain/objects'
 import { orderedVisibleObjects } from '../domain/layers'
 import { resolveObjectText, runGlobalScriptHook } from '../domain/datasource'
-import { normalizeBarcodeValue } from '../domain/barcodeCharset'
+import { eanCheckDigit, normalizeBarcodeValue, splitEanAddon, upceCheckDigit } from '../domain/barcodeCharset'
 import { cellContext, LABEL_EDGE_TOLERANCE_MM, normalizePageOrientation, orientedLabelSize, pageCells, pageSizeMm, type PageLayout } from './layout'
 import type { PrintPlanPage } from './plan'
 import type { PrintPlan } from './plan'
@@ -265,7 +265,29 @@ function resolveCompiledPrimitives(objects: readonly PrintableObject[], ctx: Dat
       const textValue = resolveObjectText(object, ctx)
       primitives.push({ kind: 'text', object, value: object.vertical ? verticalText(textValue) : textValue, bitmap: ctx.images?.[object.id], labelIndex: ctx.labelIndex, context: ctx })
     } else if (object.type === 'barcode') {
-      primitives.push({ kind: 'barcode', object, value: normalizeBarcodeValue(object.symbology, resolveObjectText(object, ctx), object.barcodeOptions), bitmap: ctx.images?.[object.id], labelIndex: ctx.labelIndex, context: ctx })
+      // EAN/UPC 附加码：按 LabelShop 定长口径拆出主码数据与附加码。场景值写「主码(含校验位)+附加码」，
+      // 位图/矢量路径会按选项再拆一次（结果不变）；原生指令用 nativeEanAddonValue 去掉主码校验位。
+      const split = splitEanAddon(object.symbology, resolveObjectText(object, ctx), object.barcodeOptions?.eanAddon)
+      const main = normalizeBarcodeValue(object.symbology, split.main, object.barcodeOptions)
+      let value = main
+      if (split.addon && /^\d+$/.test(main)) {
+        const dataChars = object.symbology === 'ean13' ? 12
+          : object.symbology === 'ean8' ? 7
+            : object.symbology === 'upca' ? 11
+              : object.symbology === 'upce' ? 7
+                : undefined
+        let fullMain = main
+        if (object.symbology === 'upce') {
+          const data6 = main.length >= 7 ? main.slice(-6) : main.padStart(6, '0')
+          fullMain = `0${data6}${upceCheckDigit('0', data6)}`
+        } else if (dataChars !== undefined && main.length >= dataChars) {
+          // 空格分隔时主码可能已经带了校验位；统一取前 dataChars 位重算。
+          const data = main.slice(0, dataChars)
+          fullMain = data + eanCheckDigit(data)
+        }
+        value = `${fullMain}${split.addon}`
+      }
+      primitives.push({ kind: 'barcode', object, value, bitmap: ctx.images?.[object.id], labelIndex: ctx.labelIndex, context: ctx })
     } else if (object.type === 'rfid') {
       primitives.push({ kind: 'rfid', object, value: resolveObjectText(object, ctx), labelIndex: ctx.labelIndex, context: ctx })
     } else if (object.type === 'image') {

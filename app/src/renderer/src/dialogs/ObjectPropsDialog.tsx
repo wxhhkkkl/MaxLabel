@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ColorChangeConfig } from '../types'
-import { COLOR_CHANGE_MODES, COLOR_GRANULARITY_LABELS, DEFAULT_COLOR_INDEX_TABLE, colorGranularityOptions } from '../types'
+import { COLOR_CHANGE_MODES, COLOR_GRANULARITY_LABELS, DEFAULT_COLOR_INDEX_TABLE, colorGranularityOptions, round2 } from '../types'
 import type { LabelObject, TextObj, BarcodeObj, RfidObj, RectObj, EllipseObj, LineObj, TableObj, ImageObj, BarcodeOptions } from '../types'
 import Modal, { FormField, selStyle } from './Modal'
 import { displayMfcCaption } from '../../../shared/mfcCaption'
@@ -107,18 +107,21 @@ const EAN_UPC_SYMBOLOGIES = ['ean13', 'ean8', 'upca', 'upce']
 import { BARCODE_TYPES, DM_VERSION_OPTIONS, W2N_SYMBOLOGIES, isCommonBarcode, isSquareMatrixCode, isTwoDimensional } from '../editor/barcodeTypes'
 import { useEntitlements } from '../features/entitlement/useEntitlements'
 import { openMembershipPurchase } from '../features/entitlement/entitlementActions'
-import { BARCODE_CHARSETS, barcodeCharsetName, barcodeSpecRows, usesTwentyFiveOptions } from '../../../shared/domain/barcodeCharset'
+import { usesTwentyFiveOptions } from '../../../shared/domain/barcodeCharset'
 import {
   BARCODE_AUTO_LABEL,
   PDF417_COLUMN_OPTIONS,
   PDF417_ROW_OPTIONS,
-  X_SIZE_MIL_OPTION_LABELS,
+  X_SIZE_FIXED_LABEL,
+  barcodeReductionLadder,
+  snapXSizeMil,
   xSizeMilFromOptionLabel,
-  xSizeMilOptionLabel
+  xSizeMilOptionLabel,
+  xSizeMilOptionLabels
 } from './barcodeSizeFields'
-import { textPrinterFontFallbackReason, VARIABLE_COLOR_JUDGE_NOTE, VARIABLE_COLOR_UNSUPPORTED_NOTE } from '../../../shared/print/capabilities'
+import { barcodeTypeReset } from '../features/object-properties/barcodeTypeReset'
 import { propertyTabsFor, type PropertyTabKey } from '../features/object-properties/propertyTabs'
-import { initialFontCategory, printerFontDisplayFamily, printerFontLabel, printerFontNotice, printerFontOptions, printerFontSupportsChinese, supportsPrinterFont, type FontCategory } from '../features/object-properties/fontCategories'
+import { initialFontCategory, printerFontDisplayFamily, printerFontLabel, printerFontNotice, printerFontOptions, supportsPrinterFont, type FontCategory } from '../features/object-properties/fontCategories'
 import { printerFontPreviewStyle, printerFontSpec } from '../features/object-properties/printerFontPreview'
 import type { CommandSet, PortType } from '../../../shared/domain/printer'
 import { useI18n } from '../features/i18n/useI18n'
@@ -130,7 +133,7 @@ import { localizePropertyLabel } from '../../../shared/i18n/property.en-US'
 import { useObjectGeometryDraft } from '../features/object-properties/useObjectGeometryDraft'
 import { qrCodeSideMm, qrCodeSideMmSync, qrXSizeForFrame, qrXSizeForFrameSync } from '../features/object-properties/qrFrame'
 import BarcodeSourcePage from '../features/object-properties/BarcodeSourcePage'
-import { detectMonochrome, validateImageDataUrl } from '../print/imageValidation'
+import { inspectImage, validateImageDataUrl } from '../print/imageValidation'
 import { IMAGE_FILE_FILTERS } from '../types'
 
 interface Props {
@@ -139,8 +142,6 @@ interface Props {
   connections?: Record<string, import('../types').DbConnectionConfig>
   allowMultipleDatabaseConnections?: boolean
   onPatch: (patch: Partial<LabelObject>) => void
-  /** 点「确定」提交后回调（用于把同名共享变量的最新设置同步到其它对象）。 */
-  onCommit?: (obj: LabelObject) => void
   onClose: () => void
   /** 初始页签（数据工具点击对象时定位到"数据源"） */
   initialTab?: string
@@ -159,8 +160,10 @@ interface Props {
   printerBrand?: string
   /** 当前打印机 DPI：二维码框按实际打印点取整（默认 203）。 */
   printerDpi?: number
-  /** 当前文档绑定的打印机端口：驱动端口不读打印机内建字体，需要单独提示 */
+  /** 当前打印机端口：驱动端口不读打印机内建字体，需要提示并自动回退为屏幕字体。 */
   printerPortType?: PortType
+  /** 介质：0 卷筒 / 1 平张 / 2 条幅。缩减量只在平张打印时出现。 */
+  mediaType?: 0 | 1 | 2
   /** 文档里已用过的共享变量名（真机「变量共享名称」是可编辑组合框，可从已有名里选） */
   docSharedNames?: string[]
   /** 文档里已有的键盘输入项名称（新建键盘输入时给唯一默认名，避免多个元素合并成一个输入框） */
@@ -202,14 +205,13 @@ const UNIT_TEXT_STYLE: React.CSSProperties = { fontSize: 12, color: '#4B5563' }
 /** 「常规·其它」组里的复选框行（真机是 Button 型复选框，如 `位置锁定(&L)` / `不打印输出(&N)`）。 */
 const CHECK_ROW_STYLE: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: '#1A1B1C' }
 
-function BarcodeFontFields({ obj, onPatch, printerDriver, printerBrand, printerPortType }: { obj: BarcodeObj; onPatch: (patch: Partial<BarcodeObj>) => void; printerDriver?: CommandSet; printerBrand?: string; printerPortType?: PortType }) {
+function BarcodeFontFields({ obj, onPatch, printerDriver, printerBrand }: { obj: BarcodeObj; onPatch: (patch: Partial<BarcodeObj>) => void; printerDriver?: CommandSet; printerBrand?: string }) {
   const fonts = useSystemFonts()
   const { language } = useI18n()
   // 二维条码整码走位图，打印机内建字体不参与输出，类别只保留系统 / TrueType。
   const matrixCode = !supportsPrinterFont(obj.symbology)
   const [fontCategory, setFontCategory] = useState<FontCategory>(() => initialFontCategory(matrixCode ? undefined : obj.printerFont))
   const printerFonts = printerFontOptions(printerDriver, printerBrand)
-  const fontNotice = printerFontNotice(printerPortType, printerDriver)
   const fontNameOptions = fontCategory === 'printer'
     ? (obj.printerFont && !printerFonts.includes(obj.printerFont) ? [obj.printerFont, ...printerFonts] : printerFonts)
     : fonts
@@ -234,8 +236,8 @@ function BarcodeFontFields({ obj, onPatch, printerDriver, printerBrand, printerP
   return (
     <>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 12 }}>
-        <FormField label="字体类别(&L):" hint="仅指令打印时生效；打印机字库不支持粗体、下划线、字距等样式">
-          <select data-testid="barcode-font-category" accessKey="l" data-access-suffix="(L)" value={fontCategory} onChange={(e) => changeFontCategory(e.target.value as FontCategory)} style={selStyle}>
+        <FormField label="字体类别(&L):">
+          <select data-testid="barcode-font-category" accessKey="l" data-access-suffix="(L)" value={fontCategory} onChange={(e) => changeFontCategory(e.target.value as FontCategory)} style={{ ...selStyle, width: '100%', minWidth: 0 }}>
             <option value="system"><LText text="系统字体"/></option>
             <option value="truetype"><LText text="TrueType 字体"/></option>
             <option value="printer" disabled={matrixCode}><LText text="打印机自建"/></option>
@@ -258,7 +260,7 @@ function BarcodeFontFields({ obj, onPatch, printerDriver, printerBrand, printerP
               onPatch({ printerFont: value || undefined, ...(display ? { fontFamily: display } : {}) } as never)
             }}
             disabled={fontCategory === 'printer' && fontNameOptions.length === 0}
-            style={selStyle}
+            style={{ ...selStyle, width: '100%', minWidth: 0 }}
           >
             {fontCategory === 'printer' && <option value=""><LText text="自动"/></option>}
             {fontNameOptions.map((font) => {
@@ -280,7 +282,7 @@ function BarcodeFontFields({ obj, onPatch, printerDriver, printerBrand, printerP
             data-access-suffix="(Y)"
             value={style}
             onChange={(e) => onPatch({ bold: e.target.value === 'bold' || e.target.value === 'boldItalic', italic: e.target.value === 'italic' || e.target.value === 'boldItalic' })}
-            style={selStyle}
+            style={{ ...selStyle, width: '100%', minWidth: 0 }}
           >
             <option value="normal"><LText text="正常体"/></option>
             <option value="bold"><LText text="粗体"/></option>
@@ -296,30 +298,10 @@ function BarcodeFontFields({ obj, onPatch, printerDriver, printerBrand, printerP
             testId="barcode-font-size"
             accessKey="p"
             accessSuffix="(P)"
-            style={selStyle}
+            style={{ ...selStyle, width: '100%', minWidth: 0 }}
           />
         </FormField>
       </div>
-      {matrixCode && (
-        <div data-testid="barcode-font-matrix-note" style={{ fontSize: 11.5, color: '#B26A00', marginTop: -2, lineHeight: 1.5 }}>
-          <LText text="二维条码整码按位图输出，不支持打印机内建字体；请使用系统 / TrueType 字体。"/>
-        </div>
-      )}
-      {!matrixCode && fontCategory === 'printer' && (
-        <div data-testid="barcode-font-printer-note" style={{ fontSize: 11.5, color: '#6B7280', marginTop: -2, lineHeight: 1.5 }}>
-          {fontNotice === 'driver-port' ? (
-            <div style={{ color: '#B26A00' }}><LText text="当前是 Windows 驱动端口，打印按屏幕所见输出，不会使用打印机内建字体；改用 TCP / COM 等指令直连端口才会生效。"/></div>
-          ) : fontNotice === 'no-builtin-fonts' ? (
-            <LText text="当前打印驱动（ESC-POS）没有内建字库；请改用系统 / TrueType 字体，或把打印机驱动改为 TSPL / ZPL / CPCL。"/>
-          ) : (
-            <>
-              <LText text="这是打印机字体，显示与打印略有不同，且不能输出汉字！"/>
-              <div style={{ marginTop: 2 }}><LText text="条码旋转 90°/180°/270°，或设置粗体、下划线、字宽缩放、字距时，会退回打印机默认字库。"/></div>
-              <div style={{ color: '#2E7D32' }}><LText text="使用打印机字体可走指令直连：最清晰，不弹对话框。"/></div>
-            </>
-          )}
-        </div>
-      )}
       <fieldset data-testid="barcode-font-group-effects" style={BARCODE_GROUP_STYLE}>
         <legend style={BARCODE_LEGEND_STYLE}><MCaption text="特殊效果"/></legend>
         <div style={{ display: 'grid', gridTemplateColumns: '190px 1fr', gap: 14 }}>
@@ -356,10 +338,12 @@ function BarcodeFontFields({ obj, onPatch, printerDriver, printerBrand, printerP
       </fieldset>
       <fieldset data-testid="barcode-font-group-sample" style={BARCODE_GROUP_STYLE}>
         <legend style={BARCODE_LEGEND_STYLE}><MCaption text="示例"/></legend>
-        <div data-testid="barcode-font-preview" style={{ border: '1px solid #D8D6CF', borderRadius: 6, padding: '10px 12px', background: '#FCFCFA' }}>
+        <div data-testid="barcode-font-preview" style={{ border: '1px solid #D8D6CF', borderRadius: 6, padding: '10px 12px', background: '#FCFCFA', maxWidth: '100%', boxSizing: 'border-box', overflow: 'hidden' }}>
           <div data-testid="barcode-font-sample-label" style={{ fontSize: 12, color: '#6B7280', marginBottom: 6 }}><MCaption text="显示示例"/></div>
-          <div data-testid="barcode-font-sample" data-printer-font-preview={barcodePrinterPreview ? 'true' : undefined} style={{ fontFamily: barcodePrinterPreview?.fontFamily ?? fontFamily, fontSize: barcodePrinterPreview?.fontSizePx ?? barcodePreviewFontPx, fontWeight: obj.bold ? 700 : 400, fontStyle: obj.italic ? 'italic' : 'normal', textDecoration: [obj.underline ? 'underline' : '', obj.strikeout ? 'line-through' : ''].filter(Boolean).join(' ') || 'none', letterSpacing: `${charSpacing * 96 / 25.4}px`, transform: `scaleX(${fontWidthScale * (barcodePrinterPreview?.scaleX ?? 1)})`, transformOrigin: 'left center', color: obj.reverse ? '#ffffff' : (obj.color ?? '#000000'), background: obj.reverse ? '#000000' : 'transparent', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
-            {sample || '12345678'}
+          <div data-testid="barcode-font-sample" data-printer-font-preview={barcodePrinterPreview ? 'true' : undefined} style={{ fontFamily: barcodePrinterPreview?.fontFamily ?? fontFamily, fontSize: barcodePrinterPreview?.fontSizePx ?? barcodePreviewFontPx, fontWeight: obj.bold ? 700 : 400, fontStyle: obj.italic ? 'italic' : 'normal', textDecoration: [obj.underline ? 'underline' : '', obj.strikeout ? 'line-through' : ''].filter(Boolean).join(' ') || 'none', letterSpacing: `${charSpacing * 96 / 25.4}px`, maxWidth: '100%', boxSizing: 'border-box', color: obj.reverse ? '#ffffff' : (obj.color ?? '#000000'), background: obj.reverse ? '#000000' : 'transparent', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
+            <span style={{ display: 'inline-block', transform: `scaleX(${fontWidthScale * (barcodePrinterPreview?.scaleX ?? 1)})`, transformOrigin: 'left center' }}>
+              {sample || '12345678'}
+            </span>
           </div>
         </div>
       </fieldset>
@@ -378,6 +362,14 @@ const TEXT_KIND_OPTIONS = [
   { value: 'multi' as const, caption: '多行(&M)', accel: 'm' as const },
   { value: 'circle' as const, caption: '圆形(&C)', accel: 'c' as const }
 ]
+
+/** 字体样式列表（原版三个简单组合框之一：正常体/粗体/斜体/粗斜体）。 */
+const TEXT_STYLE_OPTIONS = [
+  { value: 'normal', label: '正常体' },
+  { value: 'bold', label: '粗体' },
+  { value: 'italic', label: '斜体' },
+  { value: 'boldItalic', label: '粗斜体' }
+] as const
 
 function randomHex8(): string {
   const bytes = new Uint8Array(4)
@@ -476,7 +468,6 @@ function ColorIndexTableEditor({ values, onChange, testIdPrefix }: { values: str
       </div>
       {/* 帮助 color_main.html：颜色索引表包括十个预先定义的颜色，分别对应索引 0 到 9 */}
       <div data-testid={`${testIdPrefix}-predefined`} style={{ padding: '7px 8px', borderTop: '1px solid #ECEBE6' }}>
-        <div style={{ fontSize: 12, color: '#6B7280', marginBottom: 5 }}><LText text="预定义颜色（索引 0–9，未添加自定义颜色时按此表取色）"/></div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px' }}>
           {DEFAULT_COLOR_INDEX_TABLE.map((color, index) => (
             <span key={color} data-testid={`${testIdPrefix}-predefined-row-${index}`} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11.5, color: '#4B5563' }}>
@@ -507,7 +498,7 @@ function resizeTableCols(table: TableObj, cols: number): Partial<TableObj> {
 }
 
 /** 对象属性对话框（双击对象 / 右键"属性" / Alt+Enter）：按对象类型细分页签 */
-export default function ObjectPropsDialog({ obj: initialObj, datasets, connections, allowMultipleDatabaseConnections, onPatch: applyPatch, onCommit, onClose, initialTab, colorIndexTable, onPatchDoc: applyDocPatch, labelWidthMm, labelHeightMm, printerSupportsColor = true, printerDriver, printerBrand, printerDpi = 203, printerPortType, docSharedNames = [], docKeyboardLabels = [], layers = [], onHelp }: Props) {
+export default function ObjectPropsDialog({ obj: initialObj, datasets, connections, allowMultipleDatabaseConnections, onPatch: applyPatch, onClose, initialTab, colorIndexTable, onPatchDoc: applyDocPatch, labelWidthMm, labelHeightMm, printerSupportsColor = true, printerDriver, printerBrand, printerDpi = 203, printerPortType, mediaType, docSharedNames = [], docKeyboardLabels = [], layers = [], onHelp }: Props) {
   const { t, language } = useI18n()
   const fontNames = useSystemFonts()
   const { state: entitlement } = useEntitlements()
@@ -539,13 +530,13 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
   const [tab, setTab] = useState<PropertyTabKey>(startKey)
   const { x, setX, y, setY, w, setW, h, setH, rotation: rot, setRotation: setRot, commit: commitGeom } = useObjectGeometryDraft(obj, onPatch)
   /**
-   * 二维码：切换码制 / 改 X 尺寸时把对象框收成「模组数 × X」。
+   * 方形矩阵码：切换码制 / 改 X 尺寸时把对象框收成「模组数 × X」。
    * bwip 已加载时同步算完（编辑器渲染过条码就是这种情况）；首次未加载则异步补一次。
    * 只处理常量文本：动态数据要等实际记录才能知道模组数。
    */
   const qrFrameSyncSeq = useRef(0)
   const syncQrFrameToX = (symbology: string, text: string, barcodeOptions: BarcodeOptions | undefined) => {
-    if (symbology !== 'qrcode' || !text.trim()) return
+    if (!isSquareMatrixCode(symbology, barcodeOptions) || !text.trim()) return
     const apply = (side: number | null) => {
       if (!side) return
       setW(String(side))
@@ -563,33 +554,33 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
     })
   }
   /**
-   * 二维码：改对象宽/高时反向更新 X 尺寸，让码区跟着框走（与拖动手柄同一语义）。
+   * 方形矩阵码：改对象宽/高时反向更新 X 尺寸，让码区跟着框走（与拖动手柄同一语义）。
    * 只处理常量文本；固定宽度由框决定，不需要反算。
    */
   const qrXSyncSeq = useRef(0)
   const syncQrXToFrame = (frameMm: number) => {
     if (!(frameMm > 0)) return
     const current = draftRef.current as BarcodeObj
-    if (current.symbology !== 'qrcode' || !barcodeConstantText.trim()) return
+    if (!isSquareMatrixCode(current.symbology, current.barcodeOptions) || !barcodeConstantText.trim()) return
     const apply = (x: { xSizeMm: number; xSizeMil: number } | null) => {
       if (!x) return
       const latest = draftRef.current as BarcodeObj
       const nextOptions = { ...(latest.barcodeOptions ?? {}), xSizeFixed: false, xSizeMm: x.xSizeMm, xSizeMil: x.xSizeMil }
       onPatch({ barcodeOptions: nextOptions } as never)
-      const side = qrCodeSideMmSync('qrcode', barcodeConstantText, nextOptions, printerDpi)
+      const side = qrCodeSideMmSync(latest.symbology, barcodeConstantText, nextOptions, printerDpi)
       if (side) {
         setW(String(side))
         setH(String(side))
         onPatch({ w: side, h: side } as never)
       }
     }
-    const immediate = qrXSizeForFrameSync('qrcode', barcodeConstantText, current.barcodeOptions, frameMm, printerDpi)
+    const immediate = qrXSizeForFrameSync(current.symbology, barcodeConstantText, current.barcodeOptions, frameMm, printerDpi)
     if (immediate) {
       apply(immediate)
       return
     }
     const seq = ++qrXSyncSeq.current
-    void qrXSizeForFrame('qrcode', barcodeConstantText, current.barcodeOptions, frameMm, printerDpi).then((x) => {
+    void qrXSizeForFrame(current.symbology, barcodeConstantText, current.barcodeOptions, frameMm, printerDpi).then((x) => {
       if (seq === qrXSyncSeq.current) apply(x)
     })
   }
@@ -604,13 +595,15 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
   /** 浏览图片对话框的「预览图片」勾选（帮助 label_object_create_drag.html），默认勾选 */
   const [imagePreview, setImagePreview] = useState(true)
   // 帮助 color_main.html：图片只有单色的黑白图片支持可变颜色——对嵌入/链接图片做真实像素判定。
+  // 同一次解码顺带取原图尺寸（毫米），供「保持长宽比」把属性页的毫米换算成绘制百分比。
   const [imageMono, setImageMono] = useState<'mono' | 'color' | 'unknown' | null>(null)
+  const [imageNaturalMm, setImageNaturalMm] = useState<{ width: number; height: number } | null>(null)
   useEffect(() => {
-    if (obj.type !== 'image') { setImageMono(null); return }
+    if (obj.type !== 'image') { setImageMono(null); setImageNaturalMm(null); return }
     const img = obj as ImageObj
     const kind = img.imgType ?? 'embed'
     // 数据源图片的内容在打印时才确定，按 原版 的单色位图语义放行（见 imageColorAllowed）。
-    if (kind === 'datasource') { setImageMono(null); return }
+    if (kind === 'datasource') { setImageMono(null); setImageNaturalMm(null); return }
     let cancelled = false
     const run = async () => {
       let src = img.src ?? ''
@@ -620,8 +613,8 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
           if (r.ok && r.dataUrl) src = r.dataUrl
         } catch { /* 读不到就按 unknown 处理 */ }
       }
-      const result = src ? await detectMonochrome(src) : 'unknown'
-      if (!cancelled) setImageMono(result)
+      const info = await inspectImage(src)
+      if (!cancelled) { setImageMono(info.mono); setImageNaturalMm(info.naturalMm) }
     }
     void run()
     return () => { cancelled = true }
@@ -641,7 +634,6 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
     if (applyDocPatch && JSON.stringify(colorIndexDraft) !== JSON.stringify(colorIndexTable ?? [])) {
       applyDocPatch({ colorIndexTable: colorIndexDraft })
     }
-    onCommit?.(committed)
     onClose()
   }
 
@@ -661,22 +653,49 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
   const textObjPreviewContent = textObj?.source?.kind === 'constant' ? String(textObj.source.value ?? '').slice(0, 40) : ''
   /** 示例区字号（pt → 屏幕 px）与打印机内建字体的近似预览 */
   const textPreviewFontPx = textObj ? Math.max(10, Math.min(34, (textObj.fontSize / PT_TO_MM) * 1.333)) : 12
-  /** 含中文时内建字库打不出来：打印会按屏幕字体出位图，示例也照实显示屏幕字体。 */
-  // 中文点阵字库（TSS/TST）本身有中文字形，不套用「内建字库不能输出汉字」的提示。
-  const textPrinterFallback = textObj && fontCategory === 'printer' && textObj.source?.kind === 'constant'
-    ? (printerFontSupportsChinese(textObj.printerFont, printerDriver, printerBrand)
-      ? null
-      : textPrinterFontFallbackReason(textObj.printerFont, textObjPreviewContent))
-    : null
-  // 示例区始终按所选打印机字库的近似样式显示（含中文时也换字号/字宽），
-  // 「不能输出汉字」的提示单独给出，不能因为提示就把示例退回屏幕 TrueType 字体。
+  // 示例区始终按所选打印机字库的近似样式显示（含中文时也换字号/字宽）。
   const textPrinterPreview = textObj && fontCategory === 'printer' && textObj.printerFont
     ? printerFontPreviewStyle(textObj.printerFont, printerDriver, textPreviewFontPx, printerBrand)
     : null
   /** 真机「文本」页 `类型` 组当前选中的单选（默认单行 —— 与真机 dump 的现场态一致） */
   const textKind = (textObj as { textType?: 'single' | 'multi' | 'circle' } | null)?.textType ?? 'single'
   const textVertical = (textObj as { vertical?: boolean } | null)?.vertical === true
+  /** 单行「撑满」的边框就是对象框宽度，行宽度可调（帮助 label_object_page_text.html）；
+   *  其它单行状态按真机 dump 保持禁用；多行行宽度是折行宽度。 */
+  const lineWidthEditable = textKind !== 'single' || (textObj?.align === 'justify' && !textVertical)
+  const textStyle = textObj
+    ? (textObj.bold && textObj.italic ? 'boldItalic' : textObj.bold ? 'bold' : textObj.italic ? 'italic' : 'normal')
+    : 'normal'
+  const textStyleLabel = TEXT_STYLE_OPTIONS.find((option) => option.value === textStyle)?.label ?? '正常体'
+  /** 行距模式：自定义毫米优先；否则按 1.5 / 2 倍判断，默认单倍。 */
+  const lineSpacingMode: 'single' | 'oneHalf' | 'double' | 'custom' = textObj
+    ? textObj.lineSpacingMm !== undefined ? 'custom'
+      : textObj.lineSpacing === 2 ? 'double'
+        : textObj.lineSpacing === 1.5 ? 'oneHalf'
+          : 'single'
+    : 'single'
   const barcodeObj = type === 'barcode' ? (obj as BarcodeObj) : null
+  const barcodeReductionMm = barcodeObj?.reductionMm ?? 0
+  // 缩减量上限：最细条 = 当前 X 尺寸（吸附到当前打印机支持的点阵档）；至少留 5mil。
+  const barcodeNarrowBarMil = snapXSizeMil(
+    barcodeObj?.barcodeOptions?.xSizeMil
+      ?? (barcodeObj?.barcodeOptions?.xSizeMm ? barcodeObj.barcodeOptions.xSizeMm / 0.0254 : undefined),
+    printerDpi
+  )
+  // 阶梯分布：0、5、10…，最大档不超过「吸附后的最细条 − 5mil」。
+  const barcodeReductionLadderValues = barcodeReductionLadder(barcodeNarrowBarMil, printerDpi)
+  const barcodeMaxReductionMil = barcodeReductionLadderValues[barcodeReductionLadderValues.length - 1] ?? 0
+  const barcodeReductionMil = barcodeReductionMm > 0 ? barcodeReductionMm / 0.0254 : 0
+  const barcodeReductionOption = String(
+    barcodeReductionLadderValues.reduce(
+      (best, value) => Math.abs(value - barcodeReductionMil) < Math.abs(best - barcodeReductionMil) ? value : best,
+      0
+    )
+  )
+  const patchBarcodeReduction = (value: string) => {
+    const mil = Math.max(0, Math.min(barcodeMaxReductionMil, parseFloat(value) || 0))
+    onPatch({ reductionMm: mil > 0 ? round2(mil * 0.0254) : 0 } as never)
+  }
   const barcodeHasConstantText = barcodeObj?.source.kind === 'constant'
   const barcodeConstantText = barcodeObj?.source.kind === 'constant' ? String(barcodeObj.source.value ?? '') : ''
   // 定长数字码制会先按标准位数补 0 / 截前部；校验和画布都看规范化后的内容。
@@ -702,12 +721,83 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
     onPatch({ colorChange: { mode: 'fixed', tableSource: 'private', privateTable: [], changeMode: 'solid', blockRows: 1, blockCols: 1, variableName: '', inputValue: '', ...cc, ...p } } as never)
   }
   const imageObj = type === 'image' ? (obj as ImageObj) : null
+  /** 进入宽/高输入框时的长宽比。联动不能用实时值：连续输入「24」时，第一位刚把
+   *  高度改成 1.33，第二位若按 24/1.33 再算就会把高度锁死。 */
+  const imageSizeRatioRef = useRef<number | null>(null)
+  const beginImageSizeEdit = () => {
+    const width = parseFloat(w)
+    const height = parseFloat(h)
+    imageSizeRatioRef.current = width > 0 && height > 0 ? width / height : null
+  }
+  /** 保持长宽比时改一维、另一维按比例跟随；「比例缩放」的绘制尺寸只认百分比，
+   *  还要把毫米换算回原图百分比，否则确定后画布上的图片大小不会变。 */
+  const patchImageSize = (axis: 'w' | 'h', raw: string) => {
+    const next = parseFloat(raw)
+    const ratio = imageSizeRatioRef.current
+    if (!imageObj || imageObj.keepAspect === false || !(next > 0) || !ratio) {
+      if (axis === 'w') setW(raw)
+      else setH(raw)
+      return
+    }
+    const width = axis === 'w' ? next : next * ratio
+    const height = axis === 'w' ? next / ratio : next
+    setW(String(round2(width)))
+    setH(String(round2(height)))
+    if ((imageObj.imageFit ?? 'fit') !== 'scale' || !imageNaturalMm) return
+    const clampPercent = (value: number) => Math.max(1, Math.min(1000, round2(value)))
+    onPatch({
+      widthPercent: clampPercent(width / imageNaturalMm.width * 100),
+      heightPercent: clampPercent(height / imageNaturalMm.height * 100)
+    } as never)
+  }
+  /** 反过来：改百分比时把毫米草稿同步成实际绘制尺寸，提交后模型宽高与画布一致。 */
+  const patchImagePercent = (axis: 'w' | 'h', value: number) => {
+    if (!imageObj) return
+    if (imageObj.keepAspect === false) {
+      onPatch(axis === 'w' ? { widthPercent: value } as never : { heightPercent: value } as never)
+      return
+    }
+    onPatch({ widthPercent: value, heightPercent: value } as never)
+    if ((imageObj.imageFit ?? 'fit') !== 'scale' || !imageNaturalMm) return
+    setW(String(round2(imageNaturalMm.width * value / 100)))
+    setH(String(round2(imageNaturalMm.height * value / 100)))
+  }
+  /** 图片来源组的「浏览…」：按当前类型选择文件（嵌入/链接）或目录（数据源图片）。 */
+  const browseImage = async () => {
+    const kind = imageObj?.imgType ?? 'embed'
+    try {
+      if (kind === 'datasource') {
+        const r = await window.maxlabel.pickDir()
+        if (r.ok && r.path) onPatch({ linkPath: r.path } as never)
+        return
+      }
+      if (kind === 'link') {
+        const r = await window.maxlabel.pickFile()
+        if (r.ok && r.path) onPatch({ linkPath: r.path } as never)
+        return
+      }
+      const r = await window.maxlabel.pickFile({ filters: IMAGE_FILE_FILTERS })
+      if (!r.ok || !r.path) return
+      const read = await window.maxlabel.readImage(r.path)
+      if (!read.ok || !read.dataUrl) {
+        setImageMsg(read.message ?? '图片内容无法解码')
+        return
+      }
+      await validateImageDataUrl(read.dataUrl).catch((error) => {
+        setImageMsg(error instanceof Error ? error.message : String(error))
+        throw error
+      })
+      setImageMsg('')
+      onPatch({ src: read.dataUrl } as never)
+    } catch (error) {
+      setImageMsg(error instanceof Error ? error.message : String(error))
+    }
+  }
   // 帮助 color_main.html：直线/矩形/图片仅整体变色；文字整体或逐字符；条码整体/区块/渐变
   const colorGranularities = colorGranularityOptions(type)
   // 帮助 getstart_color.html：内置驱动 会根据打印机自动判断是否支持可变颜色打印，
   // 普通条码标签打印机（指令集直接驱动）无法选择彩色打印，此时不提供「变色设置」。
   const colorChangeEnabled = colorGranularities.length > 0 && printerSupportsColor
-  const colorPrinterBlocked = colorGranularities.length > 0 && !printerSupportsColor
   // 帮助 label_object_page_general.html：位置锁定后「使用常规属性页时位置选项被禁止无法更改其数值」。
   const positionLocked = obj.locked === true
   /** 真机 round-57：条码属性「水平(W)/垂直(T)」有 3 项（左齐/居中/右齐、顶部/居中/底部），
@@ -725,11 +815,12 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
 
   return (
     <Modal
-      title={t('property.dialog.title', { type: t(OBJ_LABEL[type] ? `property.object.${type}` : 'property.object.text') })}
+      title={type === 'barcode'
+        ? t('property.dialog.barcodeTitle')
+        : t('property.dialog.title', { type: t(OBJ_LABEL[type] ? `property.object.${type}` : 'property.object.text') })}
       onClose={onClose}
       width={560}
       stableContentHeight={660}
-      closeOnBackdrop={false}
       testId="object-props-dialog"
       footer={
         <>
@@ -798,31 +889,25 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
 
       {(tab === 'font' || tab === 'text' || tab === 'shape' || tab === 'barcode' || tab === 'image') && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          {tab === 'font' && barcodeObj && <BarcodeFontFields obj={barcodeObj} onPatch={(patch) => onPatch(patch as Partial<LabelObject>)} printerDriver={printerDriver} printerBrand={printerBrand} printerPortType={printerPortType} />}
+          {tab === 'font' && barcodeObj && <BarcodeFontFields obj={barcodeObj} onPatch={(patch) => onPatch(patch as Partial<LabelObject>)} printerDriver={printerDriver} printerBrand={printerBrand} />}
           {textObj && (
             <>
               {tab === 'font' && <>
-              {/* 真机「文字属性 → 字体」页（`parity/reference/labelshop/probe-r201-textprops-font-tree.txt`）：
-                  首行三个字段 `字体名称(&T):` / `字体样式(&Y):` / `大小(&P):`（三者都是 ComboBox，不是数字框）；
-                  复刻版在最前面补一列 `字体类别(&L):`（系统 / TrueType 共用系统字体清单，打印机自建按驱动列字库）；
-                  其下两个组框 Button：
-                    `特殊效果`（696×144）＝ 左列三个**复选框** `删除线(&S)`/`下划线(&U)`/`黑底白字(&W)`，
-                      右列 `字体宽度方向缩放倍数(&H):`＋Edit＋Spin、`颜色(&C)...` 按钮、`字间距(&J):`＋Edit＋`毫米`；
-                    `示例`（696×156）＝ `显示示例` 预览区 + `这是TRUETYPE字体，显示与打印完全相同!`。
+              {/* 真机「文字属性 → 字体」页：字体名称/样式/大小三列，每列是「ComboBox + 常驻列表」
+                  （CBS_SIMPLE，列表直接铺在下方）；字体名称列的首行兼作字体类别（系统/TrueType/打印机字体）。
+                  下方两个组框：`特殊效果`（左列复选框；右列字宽缩放、字间距＋颜色）与 `示例`。
                   文案一律经 `displayMfcCaption` 渲染（DIFF-83：屏幕不显示 `&`）。 */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 12 }}>
-                <FormField label="字体类别(&L):" hint="TSPL: Font0=8×12 点阵，Font1-8=点阵；ZPL: A-Z / 0。仅指令打印时生效，缺省 = 8×12 点阵按字号缩放">
-                  <select data-testid="text-font-category" accessKey="l" data-access-suffix="(L)" value={fontCategory} onChange={(e) => changeFontCategory(e.target.value as FontCategory)} style={selStyle}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.78fr)', gap: 12 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+                  <label style={{ fontSize: 12, color: '#4B5563' }}><MCaption text="字体名称(&T):"/></label>
+                  <select data-testid="text-font-category" accessKey="t" data-access-suffix="(T)" value={fontCategory} onChange={(e) => changeFontCategory(e.target.value as FontCategory)} style={{ ...selStyle, width: '100%', minWidth: 0, boxSizing: 'border-box' }}>
                     <option value="system"><LText text="系统字体"/></option>
                     <option value="truetype"><LText text="TrueType 字体"/></option>
-                    <option value="printer"><LText text="打印机自建"/></option>
+                    <option value="printer"><LText text="打印机字体"/></option>
                   </select>
-                </FormField>
-                <FormField label="字体名称(&T):">
                   <select
                     data-testid="object-props-font-family"
-                    accessKey="t"
-                    data-access-suffix="(T)"
+                    size={7}
                     value={fontCategory === 'printer' ? (textObj.printerFont ?? '') : textObj.fontFamily}
                     onChange={(e) => {
                       if (fontCategory !== 'printer') {
@@ -835,7 +920,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                       onPatch({ printerFont: value || undefined, ...(display ? { fontFamily: display } : {}) } as never)
                     }}
                     disabled={fontCategory === 'printer' && printerFonts.length === 0}
-                    style={selStyle}
+                    style={{ ...selStyle, width: '100%', minWidth: 0, maxWidth: '100%', height: 168, padding: '2px 4px', boxSizing: 'border-box' }}
                   >
                     {fontCategory === 'printer' && (
                       <>
@@ -861,23 +946,28 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                       </option>
                     ))}
                   </select>
-                </FormField>
-                <FormField label="字体样式(&Y):">
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+                  <label style={{ fontSize: 12, color: '#4B5563' }}><MCaption text="字体样式(&Y):"/></label>
+                  <div style={{ ...selStyle, width: '100%', minWidth: 0, boxSizing: 'border-box', minHeight: 31, display: 'flex', alignItems: 'center', overflow: 'hidden', background: '#FAFAF8' }}>
+                    <LText text={textStyleLabel}/>
+                  </div>
                   <select
                     data-testid="text-font-style"
                     accessKey="y"
                     data-access-suffix="(Y)"
-                    value={textObj.bold && textObj.italic ? 'boldItalic' : textObj.bold ? 'bold' : textObj.italic ? 'italic' : 'normal'}
+                    size={7}
+                    value={textStyle}
                     onChange={(e) => onPatch({ bold: e.target.value === 'bold' || e.target.value === 'boldItalic', italic: e.target.value === 'italic' || e.target.value === 'boldItalic' })}
-                    style={selStyle}
+                    style={{ ...selStyle, width: '100%', minWidth: 0, maxWidth: '100%', height: 168, padding: '2px 4px', boxSizing: 'border-box' }}
                   >
-                    <option value="normal"><LText text="正常体"/></option>
-                    <option value="bold"><LText text="粗体"/></option>
-                    <option value="italic"><LText text="斜体"/></option>
-                    <option value="boldItalic"><LText text="粗斜体"/></option>
+                    {TEXT_STYLE_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}><LText text={option.label}/></option>
+                    ))}
                   </select>
-                </FormField>
-                <FormField label="大小(&P):" hint="候选同真机的 31 项（含中文字号名），也可直接输入磅值">
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+                  <label style={{ fontSize: 12, color: '#4B5563' }}><MCaption text="大小(&P):"/></label>
                   <FontSizeInput
                     pt={textObj.fontSize / PT_TO_MM}
                     presets={fontSizePresets(language)}
@@ -885,29 +975,24 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                     testId="object-props-font-size"
                     accessKey="p"
                     accessSuffix="(P)"
-                    style={selStyle}
+                    style={{ ...selStyle, width: '100%', minWidth: 0 }}
                   />
-                </FormField>
+                  <select
+                    data-testid="object-props-font-size-list"
+                    size={7}
+                    value={String(Number((textObj.fontSize / PT_TO_MM).toFixed(2)))}
+                    onChange={(e) => {
+                      const pt = Number(e.target.value)
+                      if (Number.isFinite(pt) && pt > 0) onPatch({ fontSize: pt * PT_TO_MM })
+                    }}
+                    style={{ ...selStyle, width: '100%', minWidth: 0, maxWidth: '100%', height: 168, padding: '2px 4px', boxSizing: 'border-box' }}
+                  >
+                    {fontSizePresets(language).map((preset) => (
+                      <option key={preset.label} value={preset.value}><LText text={preset.label}/></option>
+                    ))}
+                  </select>
+                </div>
               </div>
-              {fontCategory === 'printer' && (
-                <div data-testid="text-font-printer-note" style={{ fontSize: 11.5, color: '#6B7280', marginTop: -2, lineHeight: 1.5 }}>
-                  {fontNotice === 'driver-port' ? (
-                    <div style={{ color: '#B26A00' }}><LText text="当前是 Windows 驱动端口，打印按屏幕所见输出，不会使用打印机内建字体；改用 TCP / COM 等指令直连端口才会生效。"/></div>
-                  ) : fontNotice === 'no-builtin-fonts' ? (
-                    <LText text="当前打印驱动（ESC-POS）没有内建字库；请改用系统 / TrueType 字体，或把打印机驱动改为 TSPL / ZPL / CPCL。"/>
-                  ) : (
-                    <>
-                      <LText text="打印机内置点阵字体，PC 上没有对应字形，预览按近似点阵显示，实际以打印结果为准。"/>
-                      <div style={{ color: '#2E7D32' }}><LText text="使用打印机字体可走指令直连：最清晰，不弹对话框。"/></div>
-                    </>
-                  )}
-                </div>
-              )}
-              {textPrinterFallback && (
-                <div data-testid="text-font-printer-fallback" style={{ fontSize: 11.5, color: '#B26A00', marginTop: -2, lineHeight: 1.5 }}>
-                  <LText text={textPrinterFallback}/>
-                </div>
-              )}
               <fieldset data-testid="font-group-effects" style={BARCODE_GROUP_STYLE}>
                 <legend style={BARCODE_LEGEND_STYLE}><MCaption text="特殊效果"/></legend>
                 <div style={{ display: 'grid', gridTemplateColumns: '190px 1fr', gap: 14 }}>
@@ -925,36 +1010,40 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                       <MCaption text="黑底白字(&W)"/>
                     </label>
                   </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    <FormField label="字体宽度方向缩放倍数(&H):" hint="默认 1.00">
-                      <input data-testid="text-font-width-scale" accessKey="h" data-access-suffix="(H)" type="number" min={0.1} max={10} step={0.01} value={textObj.fontWidthScale ?? 1} onChange={(e) => onPatch({ fontWidthScale: Math.max(0.1, Math.min(10, parseFloat(e.target.value) || 1)) })} style={numStyle} />
+                  <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 118px', gap: '8px 12px', alignItems: 'start' }}>
+                    <FormField label="字体宽度方向缩放倍数(&H):">
+                      <input data-testid="text-font-width-scale" accessKey="h" data-access-suffix="(H)" type="number" min={0.1} max={10} step={0.01} value={textObj.fontWidthScale ?? 1} onChange={(e) => onPatch({ fontWidthScale: Math.max(0.1, Math.min(10, parseFloat(e.target.value) || 1)) })} style={{ ...numStyle, width: '100%' }} />
                     </FormField>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <FormField label="字体颜色(&C):">
                       <button
                         type="button"
                         data-testid="text-font-color"
                         accessKey="c"
                         data-access-suffix="(C)"
+                        title="字体颜色(&C)"
                         onClick={() => fontColorRef.current?.click()}
-                        style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 14px', borderRadius: 6, border: '1px solid #D5D4CD', background: '#fff', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13 }}
+                        style={{ width: '100%', height: 31, padding: '0 6px', borderRadius: 6, border: '1px solid #D5D4CD', background: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontFamily: 'inherit' }}
                       >
-                        <MCaption text="颜色(&C)..."/>
                         <span data-testid="text-font-color-swatch" style={{ width: 20, height: 20, border: '1px solid #8A8880', background: textObj.color }} />
+                        <span aria-hidden="true" style={{ fontSize: 9, color: '#4B5563' }}>▼</span>
                       </button>
                       <input ref={fontColorRef} data-testid="text-font-color-input" type="color" value={textObj.color} onChange={(e) => onPatch({ color: e.target.value })} style={{ width: 0, height: 0, padding: 0, border: 'none', opacity: 0, position: 'absolute' }} />
-                    </div>
+                    </FormField>
                     <FormField label="字间距(&J):">
                       <div style={UNIT_ROW_STYLE}>
-                        <input data-testid="text-font-char-spacing" accessKey="j" data-access-suffix="(J)" type="number" min={0} max={100} step={0.1} value={textObj.charSpacing ?? 0} onChange={(e) => onPatch({ charSpacing: Math.max(0, Math.min(100, parseFloat(e.target.value) || 0)) })} style={numStyle} />
+                        <input data-testid="text-font-char-spacing" accessKey="j" data-access-suffix="(J)" type="number" min={0} max={100} step={0.1} value={textObj.charSpacing ?? 0} onChange={(e) => onPatch({ charSpacing: Math.max(0, Math.min(100, parseFloat(e.target.value) || 0)) })} style={{ ...numStyle, flex: 1, minWidth: 0 }} />
                         <span style={UNIT_TEXT_STYLE}><LText text="毫米"/></span>
                       </div>
+                    </FormField>
+                    <FormField label="背景颜色">
+                      <input data-testid="text-font-background" type="color" value={(textObj as { backgroundColor?: string }).backgroundColor ?? '#ffffff'} onChange={(e) => onPatch({ backgroundColor: e.target.value, backgroundTransparent: false } as never)} style={{ width: '100%', height: 31, border: '1px solid #D5D4CD', borderRadius: 6, padding: 0, background: 'none', boxSizing: 'border-box' }} />
                     </FormField>
                   </div>
                 </div>
               </fieldset>
               <fieldset data-testid="font-group-sample" style={BARCODE_GROUP_STYLE}>
                 <legend style={BARCODE_LEGEND_STYLE}><MCaption text="示例"/></legend>
-                <div data-testid="text-font-preview" style={{ border: '1px solid #D8D6CF', borderRadius: 6, padding: '10px 12px', background: '#FCFCFA' }}>
+                <div data-testid="text-font-preview" style={{ border: '1px solid #D8D6CF', borderRadius: 6, padding: '10px 12px', background: '#FCFCFA', maxWidth: '100%', boxSizing: 'border-box', overflow: 'hidden' }}>
                   <div data-testid="text-font-sample-label" style={{ fontSize: 12, color: '#6B7280', marginBottom: 6 }}><MCaption text="显示示例"/></div>
                   <div
                     data-testid="text-font-sample"
@@ -967,27 +1056,34 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                       textDecoration: [textObj.underline ? 'underline' : '', textObj.strikeout ? 'line-through' : ''].filter(Boolean).join(' ') || 'none',
                       color: textObj.reverse ? '#ffffff' : textObj.color,
                       background: textObj.reverse ? '#000000' : ((textObj as { backgroundColor?: string }).backgroundColor ?? 'transparent'),
-                      // 示例要跟着「字体宽度方向缩放倍数」一起压扁，否则导入的 0.85 在示例里看不出来；
-                      // 打印机内建字体再乘上字库格宽/格高比的近似拉伸。
-                      transform: `scaleX(${(textObj.fontWidthScale ?? 1) * (textPrinterPreview?.scaleX ?? 1)})`,
-                      transformOrigin: 'left center',
+                      maxWidth: '100%', boxSizing: 'border-box',
                       overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis'
                     }}
                   >
-                    {textObjPreviewContent || '1234567890 Abc 标签'}
+                    {/* 缩放放在内层，外层负责裁剪：示例不会被 scaleX 拉到示例框外。
+                        示例要跟着「字体宽度方向缩放倍数」一起压扁，否则导入的 0.85 在示例里看不出来；
+                        打印机内建字体再乘上字库格宽/格高比的近似拉伸。 */}
+                    <span style={{ display: 'inline-block', transform: `scaleX(${(textObj.fontWidthScale ?? 1) * (textPrinterPreview?.scaleX ?? 1)})`, transformOrigin: 'left center' }}>
+                      {textObjPreviewContent || '1234567890 Abc 标签'}
+                    </span>
                   </div>
                 </div>
-                <div data-testid="text-font-truetype-note" style={{ fontSize: 11.5, color: '#6B7280', marginTop: 8 }}>
-                  {textPrinterPreview
-                    ? (textPrinterPreview.chinese
-                      ? <LText text="这是打印机中文点阵字体：预览用近似字体显示，实际以打印机为准。"/>
-                      : <LText text="这是打印机字体，显示与打印略有不同，且不能输出汉字！"/>)
-                    : <LText text="这是TRUETYPE字体，显示与打印完全相同!"/>}
-                </div>
               </fieldset>
-              <FormField label="背景" hint="对象底色，供反白/贴底打印使用">
-                <input data-testid="text-font-background" type="color" value={(textObj as { backgroundColor?: string }).backgroundColor ?? '#ffffff'} onChange={(e) => onPatch({ backgroundColor: e.target.value, backgroundTransparent: false } as never)} style={{ width: 44, height: 28, border: '1px solid #C8C6BF', padding: 0, background: 'none' }} />
-              </FormField>
+              {fontCategory === 'printer' && (
+                fontNotice === 'driver-port' ? (
+                  <div data-testid="text-font-printer-unavailable" style={{ fontSize: 12, color: '#1A1B1C', lineHeight: 1.6 }}>
+                    <LText text="当前是 Windows 驱动端口，打印按屏幕所见输出，不会使用打印机内建字体；改用 TCP / COM 等指令直连端口才会生效。"/>
+                  </div>
+                ) : fontNotice === 'no-builtin-fonts' ? (
+                  <div data-testid="text-font-printer-unavailable" style={{ fontSize: 12, color: '#1A1B1C', lineHeight: 1.6 }}>
+                    <LText text="当前打印驱动（ESC-POS）没有内建字库；请改用系统 / TrueType 字体，或把打印机驱动改为 TSPL / ZPL / CPCL。"/>
+                  </div>
+                ) : (
+                  <div data-testid="text-font-printer-note" style={{ fontSize: 12, color: '#1A1B1C', lineHeight: 1.5 }}>
+                    <LText text="这是打印机字体，显示与打印略有不同，且不能输出汉字！"/>
+                  </div>
+                )
+              )}
               </>}
               {tab === 'text' && <>
               {/* 真机「文字属性 → 文本」页（`parity/reference/labelshop/probe-r201-textprops-text-tree.txt`）
@@ -995,7 +1091,8 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                   与 `属性`（704×378，内含 `水平对齐(&A):` 下拉 + `行宽度(&W):` ＋ `毫米` + `字符模板(&T):` 复选＋输入框）。
                   dump 的单行态里：`行宽度(&W):` 的 Static/Edit/`毫米` 与 `字符模板` 的 Edit 都是 **DISABLED**；
                   `文字停靠(&P)` / `角度(&E)` / `行距(&L)` / `弧度(&R)` / `字符剪裁(&C)` 行首是 `[ ]`＝该状态下**不显示**
-                  （**按模式出现**，不是删掉）。 */}
+                  （**按模式出现**，不是删掉）。帮助 `label_object_page_text.html` 又明确单行「撑满」也有
+                  文字停靠（两端/左/右/居中），所以单行+撑满时仍显示该下拉。 */}
               <fieldset data-testid="text-group-type" style={BARCODE_GROUP_STYLE}>
                 <legend style={BARCODE_LEGEND_STYLE}><LText text="类型"/></legend>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 24 }}>
@@ -1008,7 +1105,9 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                         accessKey={o.accel}
                         data-access-suffix={`(${o.accel.toUpperCase()})`}
                         checked={textKind === o.value}
-                        onChange={() => onPatch({ textType: o.value, arc: o.value === 'circle' } as never)}
+                        // 单行没有折行宽度：切回单行时清掉多行遗留的 lineWidth，
+                        // 否则渲染仍会按 Textbox 走，撑满的单行规则不生效。
+                        onChange={() => onPatch({ textType: o.value, arc: o.value === 'circle', ...(o.value === 'single' ? { lineWidth: undefined } : {}) } as never)}
                       />
                       <MCaption text={o.caption}/>
                     </label>
@@ -1018,7 +1117,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
               <fieldset data-testid="text-group-props" style={BARCODE_GROUP_STYLE}>
                 <legend style={BARCODE_LEGEND_STYLE}><LText text="属性"/></legend>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, alignItems: 'start' }}>
-                  <FormField label="水平对齐(&A):" hint="文本行的水平对齐方式（真机是 ComboBox）">
+                  <FormField label="水平对齐(&A):">
                     <select data-testid="text-align" accessKey="a" data-access-suffix="(A)" value={(textObj as { align?: string }).align ?? 'left'} onChange={(e) => onPatch({ align: e.target.value } as never)} style={selStyle}>
                       <option value="left"><LText text="左对齐"/></option>
                       <option value="center"><LText text="居中"/></option>
@@ -1026,7 +1125,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                       <option value="justify"><LText text="撑满"/></option>
                     </select>
                   </FormField>
-                  <FormField label="行宽度(&W):" hint="文本行的宽度值；多行文字以此值换行">
+                  <FormField label="行宽度(&W):">
                     <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <input
                         data-testid="text-line-width"
@@ -1035,12 +1134,21 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                         type="number"
                         min={0.1}
                         step={0.1}
-                        disabled={textKind === 'single'}
-                        value={(textObj as { lineWidth?: number }).lineWidth ?? textObj.w}
-                        onChange={(e) => onPatch({ lineWidth: Math.max(0.1, parseFloat(e.target.value) || textObj.w) } as never)}
-                        style={textKind === 'single' ? { ...numStyle, background: '#F0EFEA', color: '#B0AFA9' } : numStyle}
+                        disabled={!lineWidthEditable}
+                        // 「行宽度」与对象框宽度合并为同一个值（w）；旧模板的 lineWidth 仅在
+                        // 不编辑宽度时作为内部折行宽度保留。
+                        value={w}
+                        onChange={(e) => {
+                          // 编辑宽度即迁移到 w：清掉旧的 lineWidth，避免重绘仍按旧值折行。
+                          // 输入中途的空值保留原样，别把正在清空的输入框立刻填回旧值。
+                          setW(e.target.value)
+                          if ((textObj as { lineWidth?: number }).lineWidth !== undefined) {
+                            onPatch({ lineWidth: undefined } as never)
+                          }
+                        }}
+                        style={lineWidthEditable ? numStyle : { ...numStyle, background: '#F0EFEA', color: '#B0AFA9' }}
                       />
-                      <span style={{ fontSize: 12, color: textKind === 'single' ? '#B0AFA9' : '#4B5563' }}><LText text="毫米"/></span>
+                      <span style={{ fontSize: 12, color: lineWidthEditable ? '#4B5563' : '#B0AFA9' }}><LText text="毫米"/></span>
                     </span>
                   </FormField>
 
@@ -1080,32 +1188,62 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                   </div>
 
                   {textKind === 'multi' && (
-                    <>
-                      <FormField label="垂直对齐">
-                        <select value={(textObj as { verticalAlign?: string }).verticalAlign ?? 'top'} onChange={(e) => onPatch({ verticalAlign: e.target.value } as never)} style={selStyle}>
-                          <option value="top"><LText text="顶部"/></option>
-                          <option value="middle"><LText text="中间"/></option>
-                          <option value="bottom"><LText text="底部"/></option>
-                        </select>
-                      </FormField>
-                      <FormField label="文字停靠(&P)" hint="撑满时控制首尾未填充区域">
-                        <select accessKey="p" data-access-suffix="(P)" value={textObj.textDock ?? 'both'} onChange={(e) => onPatch({ textDock: e.target.value as TextObj['textDock'] })} style={selStyle}>
-                          <option value="both"><LText text="两端"/></option>
-                          <option value="left"><LText text="左侧"/></option>
-                          <option value="right"><LText text="右侧"/></option>
-                          <option value="center"><LText text="居中"/></option>
-                        </select>
-                      </FormField>
-                    </>
-                  )}
-                  {/* 竖排也是“一行一个字”，所以字符间距就是行距 —— 单行竖排同样要能调 */}
-                  {(textKind === 'multi' || textVertical) && (
-                    <FormField label="行距(&L):" hint={textVertical ? '竖排时的字符间距' : '文字的行间距'}>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <input data-testid="text-line-spacing" accessKey="l" data-access-suffix="(L)" type="number" min={0} step={0.1} value={(textObj as { lineSpacingMm?: number }).lineSpacingMm ?? (textVertical ? 0 : textObj.fontSize * 0.2)} onChange={(e) => onPatch({ lineSpacingMm: Math.max(0, parseFloat(e.target.value) || 0) } as never)} style={numStyle} />
-                        <span style={{ fontSize: 12, color: '#4B5563' }}><LText text="毫米"/></span>
-                      </span>
+                    <FormField label="垂直对齐">
+                      <select value={(textObj as { verticalAlign?: string }).verticalAlign ?? 'top'} onChange={(e) => onPatch({ verticalAlign: e.target.value } as never)} style={selStyle}>
+                        <option value="top"><LText text="顶部"/></option>
+                        <option value="middle"><LText text="中间"/></option>
+                        <option value="bottom"><LText text="底部"/></option>
+                      </select>
                     </FormField>
+                  )}
+                  {/* 帮助 label_object_page_text.html：`文字停靠` 是「撑满」的细化选项，
+                      单行撑满同样可以选两端/左侧/右侧/居中（短文本按停靠摆放，两端补字间距）。 */}
+                  {(textKind === 'multi' || textObj.align === 'justify') && (
+                    <FormField label="文字停靠(&P)">
+                      <select data-testid="text-dock" accessKey="p" data-access-suffix="(P)" value={textObj.textDock ?? 'both'} onChange={(e) => onPatch({ textDock: e.target.value as TextObj['textDock'] })} style={selStyle}>
+                        <option value="both"><LText text="两端"/></option>
+                        <option value="left"><LText text="左侧"/></option>
+                        <option value="center"><LText text="中间"/></option>
+                        <option value="right"><LText text="右侧"/></option>
+                      </select>
+                    </FormField>
+                  )}
+                  {/* 竖排也是“一行一个字”，所以字符间距就是行距 —— 单行竖排同样要能调。
+                      行距模式对齐真机：单倍/一倍半/两倍/自定义；只有「自定义」才出现毫米输入。 */}
+                  {(textKind === 'multi' || textVertical) && (
+                    <>
+                      <FormField label="行距(&L):">
+                        <select
+                          data-testid="text-line-spacing-mode"
+                          accessKey="l"
+                          data-access-suffix="(L)"
+                          value={lineSpacingMode}
+                          onChange={(e) => {
+                            const mode = e.target.value as typeof lineSpacingMode
+                            const customMm = (textObj as { lineSpacingMm?: number }).lineSpacingMm
+                              ?? (textVertical ? 0 : Math.round(textObj.fontSize * 0.2 * 100) / 100)
+                            if (mode === 'single') onPatch({ lineSpacing: undefined, lineSpacingMm: undefined } as never)
+                            else if (mode === 'oneHalf') onPatch({ lineSpacing: 1.5, lineSpacingMm: undefined } as never)
+                            else if (mode === 'double') onPatch({ lineSpacing: 2, lineSpacingMm: undefined } as never)
+                            else onPatch({ lineSpacingMm: customMm } as never)
+                          }}
+                          style={selStyle}
+                        >
+                          <option value="single"><LText text="单倍行距"/></option>
+                          <option value="oneHalf"><LText text="一倍半行距"/></option>
+                          <option value="double"><LText text="两倍行距"/></option>
+                          <option value="custom"><LText text="自定义"/></option>
+                        </select>
+                      </FormField>
+                      {lineSpacingMode === 'custom' && (
+                        <FormField label="自定义行距">
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <input data-testid="text-line-spacing" type="number" min={0} step={0.1} value={(textObj as { lineSpacingMm?: number }).lineSpacingMm ?? 0} onChange={(e) => onPatch({ lineSpacingMm: Math.max(0, parseFloat(e.target.value) || 0) } as never)} style={numStyle} />
+                            <span style={{ fontSize: 12, color: '#4B5563' }}><LText text="毫米"/></span>
+                          </span>
+                        </FormField>
+                      )}
+                    </>
                   )}
                   {textKind === 'circle' && (
                     <>
@@ -1115,7 +1253,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                       <FormField label="角度(&E):">
                         <input data-testid="text-arc-angle" accessKey="e" data-access-suffix="(E)" type="number" min={0} max={360} value={(textObj as { arcAngle?: number }).arcAngle ?? 0} onChange={(e) => onPatch({ arcAngle: Math.max(0, Math.min(360, parseInt(e.target.value || '0', 10))) } as never)} style={numStyle} />
                       </FormField>
-                      <FormField label="半径（毫米）" hint="0=自动">
+                      <FormField label="半径（毫米）">
                         <input data-testid="text-arc-radius" type="number" min={0} value={(textObj as { arcRadius?: number }).arcRadius ?? 0} onChange={(e) => onPatch({ arcRadius: Math.max(0, parseFloat(e.target.value) || 0) } as never)} style={numStyle} />
                       </FormField>
                       <FormField label="回绕方向">
@@ -1208,28 +1346,30 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
             <>
               {/* 字段原文与加速键照抄真机「条码属性 → 条码」页（probe-45-barcode-props-p3.txt 第一段）：
                   `条码符号类型(码制)(&B):` / `X 尺寸(&X):` / `码  高(&H):`（「码」与「高」之间两个空格） */}
-              {<FormField label="条码符号类型(码制)(&B):">
+              {<FormField inline label="条码符号类型(码制)(&B):">
                 <select
                   data-testid="barcode-symbology"
                   value={barcodeObj.symbology}
                   onChange={(e) => {
                     const next = e.target.value
-                    // LabelShop 的二维码/矩阵码不输出供人识读文字；从一维码切到 2D 时默认关闭，
-                    // 需要时由用户手动勾选。导入路径同样对 2D 关闭 HRI。
-                    const hideHri = TWO_DIMENSIONAL_SYMBOLOGIES.has(next)
-                    if (isSquareMatrixCode(next, (obj as BarcodeObj).barcodeOptions)) {
-                      // 方形二维码：切到该码制时把对象框收成正方形（取当前绘制尺寸，即较短边）。
+                    // 切换码制 = 换一套码制专属设置：上一个码制的选项全部丢弃，恢复新码制的默认值。
+                    // 只保留默认 X（10mil）和默认供人识读文字位置；GS1、字符集、校验字符、附加码、
+                    // 纠错级别、符号版本、PDF417 行列/压缩、RSS 类型、ITF14 保护框等都不跨码制继承，
+                    // 否则例如 PDF417 的条宽比 9X / Code128 的 GS1 会悄悄影响新码制。
+                    const resetPatch = barcodeTypeReset(next)
+                    const defaultBarcodeOptions = resetPatch.barcodeOptions
+                    if (isSquareMatrixCode(next)) {
+                      // 方形矩阵码：先把框收成正方形，再按默认 X × 新模组数收框。
                       const side = Math.min(parseFloat(w) || obj.w, parseFloat(h) || obj.h)
-                      onPatch({ symbology: next, w: side, h: side, barcodeStretch: false, ...(hideHri ? { showText: false } : {}) } as never)
+                      onPatch({ ...resetPatch, w: side, h: side } as never)
                       setW(String(side))
                       setH(String(side))
-                      // QR 的框 = X 尺寸 × 模组数；常量数据可以立刻算出来。
-                      if (next === 'qrcode') syncQrFrameToX(next, barcodeConstantText, (obj as BarcodeObj).barcodeOptions)
+                      syncQrFrameToX(next, barcodeConstantText, defaultBarcodeOptions)
                     } else {
-                      onPatch({ symbology: next, barcodeStretch: false, ...(hideHri ? { showText: false } : {}) })
+                      onPatch(resetPatch as never)
                     }
                   }}
-                  style={selStyle}
+                  style={{ ...selStyle, width: '100%', minWidth: 0 }}
                 >
                   {BARCODE_TYPES.map((b) => (
                     <option
@@ -1242,26 +1382,6 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                   ))}
                 </select>
               </FormField>}
-              {/* 码制特性：紧跟在码制下拉下方，随所选码制切换。 */}
-              {(() => {
-                const spec = BARCODE_CHARSETS[barcodeObj.symbology]
-                if (!spec) return null
-                return (
-                  <div style={{ fontSize: 12, lineHeight: 1.7 }} data-testid="barcode-charset">
-                    <div style={{ color: '#1A1B1C' }}>
-                      <span style={{ color: '#6B7280' }}><LText text="码制特性（"/></span>
-                      <span data-testid="barcode-charset-name">{barcodeCharsetName(barcodeObj.symbology)}</span>
-                      <span style={{ color: '#6B7280' }}><LText text="）"/></span>
-                    </div>
-                    {barcodeSpecRows(barcodeObj.symbology).map((row) => (
-                      <div key={row.key} style={{ display: 'flex', gap: 4 }} data-testid={`barcode-spec-${row.key}`}>
-                        <span style={{ color: '#6B7280', flex: '0 0 auto' }}><LText text={row.label}/><LText text="："/></span>
-                        <span data-testid={`barcode-spec-${row.key}-value`}><LText text={row.value}/></span>
-                      </div>
-                    ))}
-                  </div>
-                )
-              })()}
               {barcodeHasConstantText && barcodeContentCheck && (!barcodeConstantText || !barcodeContentCheck.ok) && (
                 <div data-testid="barcode-content-warning" role="status" style={{ padding: '8px 10px', border: '1px solid #F2C078', borderRadius: 5, color: '#8A4B08', background: '#FFF7E8', fontSize: 12, lineHeight: 1.5 }}>
                   {barcodeConstantText ? barcodeContentCheck.message : '条码数据不能为空。'} 请到“数据源”页调整条码内容；数据有效后画布会显示条码。
@@ -1276,34 +1396,75 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                   <>
                   <fieldset data-testid="barcode-group-size" style={BARCODE_GROUP_STYLE}>
                     <legend style={BARCODE_LEGEND_STYLE}><LText text="尺寸"/></legend>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                    <div style={{
+                      display: 'grid',
+                      gridTemplateColumns: mediaType === 1
+                        ? '1.15fr 1.1fr 1.15fr'
+                        : W2N_SYMBOLOGIES.has(barcodeObj.symbology) ? '1fr 1fr 1fr' : '1.15fr 1.15fr',
+                      gap: 12,
+                      alignItems: 'center'
+                    }}>
                     {/* 真机该控件是**下拉**：61 项 = 60 个 mil 档（步长 1/600 英寸，`1.67 mil`…`100.00 mil`）
                         + 末尾 `固定宽度`，默认第 6 项 `10.00 mil`（`probe-sym-pdf417-values.txt` /
                         `probe-sym-pdf417-combos.txt` combo[2]）。复刻版原先是自由数字框 → 按真机改成下拉。 */}
-                    <FormField label="X 尺寸(&X):" hint="真机 61 项下拉：1.67 mil 起、步长 1/600 英寸，末项「固定宽度」">
+                    <FormField inline label="X 尺寸(&X):">
                       <select
                         data-testid="barcode-x-size"
-                        value={xSizeMilOptionLabel(bo.xSizeMil ?? (bo.xSizeMm ? bo.xSizeMm / 0.0254 : undefined), bo.xSizeFixed === true)}
+                        value={xSizeMilOptionLabel(bo.xSizeMil ?? (bo.xSizeMm ? bo.xSizeMm / 0.0254 : undefined), bo.xSizeFixed === true, printerDpi)}
                         onChange={(e) => {
                           const mil = xSizeMilFromOptionLabel(e.target.value)
                           const nextOptions: Partial<BarcodeOptions> = mil === undefined
                             // `固定宽度`：清掉 mil/mm，改为「不指定窄条宽度」（由对象宽度决定）
                             ? { xSizeFixed: true, xSizeMil: undefined, xSizeMm: undefined }
                             : { xSizeFixed: false, xSizeMil: mil, xSizeMm: mil * 0.0254 }
-                          patchBo(nextOptions)
-                          // QR 的框 = X 尺寸 × 模组数：改 X 时同步收框（固定宽度由框决定，不动框）。
-                          if (barcodeObj.symbology === 'qrcode' && mil !== undefined) {
-                            syncQrFrameToX('qrcode', barcodeConstantText, { ...bo, ...nextOptions })
+                          if (mil === undefined) {
+                            patchBo(nextOptions)
+                          } else {
+                            // 选具体 X 尺寸时解除横向拉伸，否则显示宽度仍被对象框锁死，X 改了也看不出来。
+                            onPatch({ barcodeStretch: false, barcodeOptions: { ...bo, ...nextOptions } } as never)
+                          }
+                          // 缩减量上限随最细条（X 尺寸）变化：已开启缩减时同步到新上限。
+                          if (mediaType === 1 && mil !== undefined && barcodeReductionMm > 0) {
+                            const ladder = barcodeReductionLadder(mil, printerDpi)
+                            const maxMil = ladder[ladder.length - 1] ?? 0
+                            if (barcodeReductionMm / 0.0254 > maxMil) {
+                              onPatch({ reductionMm: maxMil > 0 ? round2(maxMil * 0.0254) : 0 } as never)
+                            }
+                          }
+                          // 方形矩阵码的框 = X 尺寸 × 模组数：改 X 时同步收框（固定宽度由框决定，不动框）。
+                          if (isSquareMatrixCode(barcodeObj.symbology, bo) && mil !== undefined) {
+                            syncQrFrameToX(barcodeObj.symbology, barcodeConstantText, { ...bo, ...nextOptions })
                           }
                         }}
-                        style={selStyle}
+                        style={{ ...selStyle, width: '100%', minWidth: 0 }}
                       >
-                        {X_SIZE_MIL_OPTION_LABELS.map((label) => <option key={label} value={label}><LText text={label}/></option>)}
+                        {xSizeMilOptionLabels(printerDpi).map((label) => <option key={label} value={label}><LText text={label}/></option>)}
+                        <option value={X_SIZE_FIXED_LABEL}><LText text={X_SIZE_FIXED_LABEL}/></option>
                       </select>
                     </FormField>
                     {W2N_SYMBOLOGIES.has(barcodeObj.symbology) && (
-                      <FormField label="条宽比(&W):">
-                        <select value={bo.w2n ?? (barcodeObj.symbology === 'pdf417' ? 3 : 2)} onChange={(e) => patchBo({ w2n: parseFloat(e.target.value) })} style={selStyle}>
+                      <FormField inline label="条宽比(&W):">
+                        <select
+                          data-testid="barcode-w2n"
+                          value={bo.w2n ?? (barcodeObj.symbology === 'pdf417' ? 3 : 2)}
+                          onChange={(e) => {
+                            const next = parseFloat(e.target.value)
+                            if (barcodeObj.symbology === 'pdf417' && Number.isFinite(next) && next > 0) {
+                              const prev = bo.w2n ?? 3
+                              if (prev > 0 && Math.abs(next - prev) > 1e-9) {
+                                // PDF417 条宽比同时放大横向条宽和纵向层高：对象框按比例跟随。
+                                const factor = next / prev
+                                const nextW = round2((parseFloat(w) || obj.w) * factor)
+                                const nextH = round2((parseFloat(h) || obj.h) * factor)
+                                setW(String(nextW))
+                                setH(String(nextH))
+                                onPatch({ w: nextW, h: nextH } as never)
+                              }
+                            }
+                            patchBo({ w2n: next })
+                          }}
+                          style={{ ...selStyle, width: '100%', minWidth: 0 }}
+                        >
                           {barcodeObj.symbology === 'pdf417'
                             // 真机 PDF 417 的「条宽比(&W)」是 9 档 1 X…9 X（默认 3 X）
                             ? [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => <option key={n} value={n}>{n} X</option>)
@@ -1312,8 +1473,22 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                         </select>
                       </FormField>
                     )}
+                    {barcodeObj.symbology === 'pdf417' && (
+                      <FormField inline label="字符编码:">
+                        <select
+                          data-testid="pdf417-encoding"
+                          value={bo.encoding ?? 'ansi'}
+                          onChange={(e) => patchBo({ encoding: e.target.value as BarcodeOptions['encoding'] })}
+                          style={{ ...selStyle, width: '100%', minWidth: 0 }}
+                        >
+                          <option value="utf8">UTF-8</option>
+                          <option value="ansi">ANSI</option>
+                        </select>
+                      </FormField>
+                    )}
                     {/* 真机该控件的标签原文是「码  高(&H):」（两个空格），单位「毫米」是框后的独立静态文字 */}
-                    <FormField label={'码  高(&H):'} hint="条码符号高度">
+                    {barcodeObj.symbology !== 'pdf417' && (
+                    <FormField inline label={'码  高(&H):'}>
                       <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         {/* 码高与「常规」页的「高度（毫米）」是**同一个值**（真机两页都能改条码高度），
                             故这里走同一个几何草稿（`useObjectGeometryDraft` 的 h/setH）：
@@ -1326,31 +1501,31 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                           value={h}
                           onChange={(e) => {
                             setH(e.target.value)
-                            if (barcodeObj.symbology === 'qrcode') {
+                            if (isSquareMatrixCode(barcodeObj.symbology, barcodeObj.barcodeOptions)) {
                               setW(e.target.value)
                               syncQrXToFrame(parseFloat(e.target.value) || 0)
                             }
                           }}
-                          style={numStyle}
+                          style={{ ...numStyle, width: 56 }}
                         />
-                        <span><LText text="毫米"/></span>
+                        <span style={{ ...UNIT_TEXT_STYLE, fontSize: 11, whiteSpace: 'nowrap' }}><LText text="毫米"/></span>
                       </span>
                     </FormField>
-                    {/* 真机 EAN/UPC 码制下的「缩减量」（.lsdx 的 reduction 属性）：压低条码高度。
-                        真机原文 `缩减量(&M):`（`probe-60-barcode-props-tree.txt` (1316,611)）。
-                        注意：行首的注释 **不**自带收尾大括号——这个花括号是**跨行的表达式起点**，
-                        条件与注释同属一个表达式，收尾在下面缩进处的 `)}`。 */
-                    EAN_UPC_SYMBOLOGIES.includes(barcodeObj.symbology) && (
-                      <FormField label="缩减量(&M):" hint="真机 EAN/UPC 条码页的「缩减量」：把条码高度压低指定毫米数">
-                        <input
+                    )}
+                    {/* 真机条码页的「缩减量」：所有码制都有，下拉只有 0mil / 5mil 两档（.lsdx 的 reduction 属性）。
+                        真机原文 `缩减量(&M):`（`probe-60-barcode-props-tree.txt` (1316,611) 是 ComboBox）。 */}
+                    {mediaType === 1 && (
+                      <FormField inline label="缩减量(&M):">
+                        <select
                           data-testid="barcode-reduction"
-                          type="number"
-                          min={0}
-                          step={0.1}
-                          value={(barcodeObj as { reductionMm?: number }).reductionMm ?? 0}
-                          onChange={(e) => onPatch({ reductionMm: Math.max(0, Math.min(100, Math.round((parseFloat(e.target.value) || 0) * 100) / 100)) } as never)}
-                          style={numStyle}
-                        />
+                          value={barcodeReductionOption}
+                          onChange={(e) => patchBarcodeReduction(e.target.value)}
+                          style={{ ...selStyle, width: '100%', minWidth: 0 }}
+                        >
+                          {barcodeReductionLadderValues.map((mil) => (
+                            <option key={mil} value={String(mil)}>{mil.toFixed(2)} mil</option>
+                          ))}
+                        </select>
                       </FormField>
                     )}
                     </div>
@@ -1363,28 +1538,52 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
               {(() => {
                 const bo = (barcodeObj as { barcodeOptions?: BarcodeOptions }).barcodeOptions ?? {}
                 const patchBo = (p: Partial<BarcodeOptions>) => onPatch({ barcodeOptions: { ...bo, ...p } } as never)
+                /**
+                 * 版本 / 纠错级别 / 字符编码 / GS1 都会改变模组数。方形矩阵码
+                 * （QR / 微型 QR / 汉信码 / Data Matrix 方形版本）必须同步把对象框
+                 * 收成「新模组数 × X」，否则选了版本后码区变了、选择框还是旧大小。
+                 */
+                const patchMatrixOption = (p: Partial<BarcodeOptions>) => {
+                  const nextOptions = { ...bo, ...p }
+                  patchBo(p)
+                  if (isSquareMatrixCode(barcodeObj.symbology, nextOptions)) {
+                    syncQrFrameToX(barcodeObj.symbology, barcodeConstantText, nextOptions)
+                  }
+                }
                 const rows: React.ReactNode[] = []
-                if (barcodeObj.symbology === 'code128' || barcodeObj.symbology === 'qrcode' || barcodeObj.symbology === 'datamatrix') {
+                if (barcodeObj.symbology === 'code128') {
+                  // 真机 Code 128 页把 GS1 复选框和字符集下拉放在同一行（一左一右）。
+                  rows.push(
+                    <div key="gs1charset" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, alignItems: 'center' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: '#1A1B1C' }}>
+                        <input type="checkbox" checked={!!bo.gs1} onChange={(e) => patchBo({ gs1: e.target.checked })} style={{ width: 14, height: 14 }} />
+                        {/* 真机原文 `GS1/EAN 128(&U)`（`probe-60-barcode-props-tree.txt` (961,704)，是复选框）；
+                            屏幕显示按 MFC 语义去掉加速键标记 `&`（DIFF-83）。 */}
+                        <MCaption text="GS1/EAN 128(&U)"/>
+                      </label>
+                      <FormField inline label="字符集(&C):">
+                        <select value={bo.charset ?? 'auto'} onChange={(e) => patchBo({ charset: e.target.value as BarcodeOptions['charset'] })} style={{ ...selStyle, width: '100%', minWidth: 0 }}>
+                          <option value="auto"><LText text="自动"/></option>
+                          <option value="a"><LText text="字符集 A"/></option>
+                          <option value="b"><LText text="字符集 B"/></option>
+                          <option value="c"><LText text="字符集 C（双密度数字）"/></option>
+                          <option value="manual"><LText text="手动（^A ^B ^C ^1 控制符）"/></option>
+                        </select>
+                      </FormField>
+                    </div>
+                  )
+                } else if (barcodeObj.symbology === 'qrcode' || barcodeObj.symbology === 'datamatrix') {
                   rows.push(
                     <label key="gs1" style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: '#1A1B1C' }}>
-                      <input type="checkbox" checked={!!bo.gs1} onChange={(e) => patchBo({ gs1: e.target.checked })} style={{ width: 14, height: 14 }} />
-                      {/* 真机原文 `GS1/EAN 128(&U)`（`probe-60-barcode-props-tree.txt` (961,704)，是复选框）；
-                          屏幕显示按 MFC 语义去掉加速键标记 `&`（DIFF-83）。 */}
-                      <MCaption text={barcodeObj.symbology === 'code128' ? 'GS1/EAN 128(&U)' : 'GS1 模式(&U)'}/>
+                      <input
+                        type="checkbox"
+                        data-testid="barcode-gs1"
+                        checked={!!bo.gs1}
+                        onChange={(e) => patchMatrixOption({ gs1: e.target.checked })}
+                        style={{ width: 14, height: 14 }}
+                      />
+                      <MCaption text="GS1 模式(&U)"/>
                     </label>
-                  )
-                }
-                if (barcodeObj.symbology === 'code128') {
-                  rows.push(
-                    <FormField key="charset" label="字符集(&C):">
-                      <select value={bo.charset ?? 'auto'} onChange={(e) => patchBo({ charset: e.target.value as BarcodeOptions['charset'] })} style={selStyle}>
-                        <option value="auto"><LText text="自动"/></option>
-                        <option value="a"><LText text="字符集 A"/></option>
-                        <option value="b"><LText text="字符集 B"/></option>
-                        <option value="c"><LText text="字符集 C（双密度数字）"/></option>
-                        <option value="manual"><LText text="手动（^A ^B ^C ^1 控制符）"/></option>
-                      </select>
-                    </FormField>
                   )
                 }
                 if (barcodeObj.symbology === 'qrcode') {
@@ -1395,7 +1594,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                           `probe-sym-qrcode-combos.txt` combo[3] 逐项 `L / M / Q / H`）。
                           复刻版原先写作 `纠错级别`（缺加速键）且选项带自造的「（约7%）」后缀 → 按真机原文改。 */}
                       <FormField label="纠错级别(&E):">
-                        <select data-testid="qr-eclevel" value={bo.eclevel ?? 'M'} onChange={(e) => patchBo({ eclevel: e.target.value })} style={selStyle}>
+                        <select data-testid="qr-eclevel" value={bo.eclevel ?? 'M'} onChange={(e) => patchMatrixOption({ eclevel: e.target.value })} style={selStyle}>
                           <option value="L">L</option>
                           <option value="M">M</option>
                           <option value="Q">Q</option>
@@ -1406,7 +1605,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                           （`probe-sym-qrcode-combos.txt` combo[4]：`count=2 sel=1 cur='ANSI'`，逐项 UTF-8 / ANSI）。
                           复刻版原先写作 `字符编码`（缺冒号）且项序为 ANSI / UTF-8 → 按真机改。 */}
                       <FormField label="字符编码:">
-                        <select data-testid="qr-encoding" value={bo.encoding ?? 'ansi'} onChange={(e) => patchBo({ encoding: e.target.value as BarcodeOptions['encoding'] })} style={selStyle}>
+                        <select data-testid="qr-encoding" value={bo.encoding ?? 'ansi'} onChange={(e) => patchMatrixOption({ encoding: e.target.value as BarcodeOptions['encoding'] })} style={selStyle}>
                           <option value="utf8">UTF-8</option>
                           <option value="ansi">ANSI</option>
                         </select>
@@ -1417,7 +1616,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                   // combo[5]（xy=(1440,752)，`count=31 sel=0 cur='无'`）。复刻版原先是一个**复选框**
                   // （`图标区域（中央留白，供插入 Logo 图标）`）→ 形态与真机不符，按真机改成下拉。
                   rows.push(
-                    <FormField key="qrIcon" label="图标区域：" hint="中央留空供插入 Logo 图标的模块数，「无」表示不留白">
+                    <FormField key="qrIcon" label="图标区域：">
                       <select
                         data-testid="qr-icon-area"
                         value={String(bo.qrIconAreaSize ?? 0)}
@@ -1433,14 +1632,14 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                   )
                   // 中心图标：上传后二值化成单色黑、白底透明，随模板内嵌（大小按码宽百分比）。
                   rows.push(
-                    <FormField key="qrIconFile" label="图标：" hint="上传的图片会二值化成单色黑、白底透明并内嵌到模板；大小按码宽百分比">
+                    <FormField key="qrIconFile" label="图标：">
                       <QrIconFields bo={bo} patchBo={patchBo} prefix="qr" />
                     </FormField>
                   )
                   // 真机 QR Code 页有「符号版本:」下拉 41 项（自动 + 1 (21x21) … 40 (177x177)）
                   rows.push(
-                    <FormField key="qrVer" label="符号版本:" hint="真机 QR Code 页的「符号版本」：自动或 1–40">
-                      <select data-testid="qr-version" value={bo.qrVersion ?? 'auto'} onChange={(e) => patchBo({ qrVersion: e.target.value })} style={selStyle}>
+                    <FormField key="qrVer" label="符号版本:">
+                      <select data-testid="qr-version" value={bo.qrVersion ?? 'auto'} onChange={(e) => patchMatrixOption({ qrVersion: e.target.value })} style={selStyle}>
                         <option value="auto"><LText text="自动"/></option>
                         {Array.from({ length: 40 }, (_, index) => index + 1).map((v) => (
                           <option key={v} value={String(v)}>{`${v} (${21 + (v - 1) * 4}x${21 + (v - 1) * 4})`}</option>
@@ -1452,7 +1651,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                 if (barcodeObj.symbology === 'pdf417') {
                   rows.push(
                     <label key="trunc" style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: '#1A1B1C' }}>
-                      <input type="checkbox" checked={!!bo.truncated} onChange={(e) => patchBo({ truncated: e.target.checked })} style={{ width: 14, height: 14 }} />
+                      <input data-testid="pdf417-truncated" type="checkbox" checked={!!bo.truncated} onChange={(e) => patchBo({ truncated: e.target.checked })} style={{ width: 14, height: 14 }} />
                       截短型 PDF417（节省空间）
                     </label>
                   )
@@ -1462,7 +1661,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                           （`自动` + 1…30），两者默认都是 `自动`（`probe-sym-pdf417-combos.txt` combo[5]/[6]）。
                           复刻版此前是数字框、且 `层数` 绑的是自造的「层高 = X 尺寸倍数」语义 → 按真机改正，
                           并把值接上 bwip-js 的 `rows` / `columns`（`自动` = 不指定）。 */}
-                      <FormField label="层数(&R):" hint="PDF417 的行数；「自动」= 由编码器按数据量决定">
+                      <FormField label="层数(&R):">
                         <select
                           data-testid="pdf417-rows"
                           value={bo.pdf417Rows !== undefined ? String(bo.pdf417Rows) : BARCODE_AUTO_LABEL}
@@ -1472,7 +1671,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                           {PDF417_ROW_OPTIONS.map((label) => <option key={label} value={label}><LText text={label}/></option>)}
                         </select>
                       </FormField>
-                      <FormField label="列数(&C):" hint="PDF417 的列数；「自动」= 由编码器按数据量决定">
+                      <FormField label="列数(&C):">
                         <select
                           data-testid="pdf417-columns"
                           value={bo.pdf417Columns !== undefined ? String(bo.pdf417Columns) : BARCODE_AUTO_LABEL}
@@ -1498,13 +1697,29 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                       </select>
                     </FormField>
                   )
+                  // 复刻版调试项：强制 PDF417 数据压缩模式，便于和 LabelShop 的输出逐位对比。
+                  rows.push(
+                    <FormField key="pdfCompaction" label="压缩模式（调试）:">
+                      <select
+                        data-testid="pdf417-compaction"
+                        value={bo.pdf417Compaction ?? 'auto'}
+                        onChange={(e) => patchBo({ pdf417Compaction: e.target.value as BarcodeOptions['pdf417Compaction'] })}
+                        style={selStyle}
+                      >
+                        <option value="auto"><LText text="自动（编码器选择）"/></option>
+                        <option value="text"><LText text="文本 Text"/></option>
+                        <option value="byte"><LText text="字节 Byte"/></option>
+                        <option value="numeric"><LText text="数字 Numeric"/></option>
+                      </select>
+                    </FormField>
+                  )
                 }
                 if (barcodeObj.symbology === 'datamatrix') {
                   // 真机 Data Matrix 页原文 `字符编码:`，2 项**顺序 `UTF-8` / `ANSI`**、默认 `ANSI`
                   // （`probe-sym-datamatrix-combos.txt` combo[4]：`count=2 sel=1 cur='ANSI'`）。
                   rows.push(
                     <FormField key="dmEnc" label="字符编码:">
-                      <select data-testid="dm-encoding" value={bo.encoding ?? 'ansi'} onChange={(e) => patchBo({ encoding: e.target.value as BarcodeOptions['encoding'] })} style={selStyle}>
+                      <select data-testid="dm-encoding" value={bo.encoding ?? 'ansi'} onChange={(e) => patchMatrixOption({ encoding: e.target.value as BarcodeOptions['encoding'] })} style={selStyle}>
                         <option value="utf8">UTF-8</option>
                         <option value="ansi">ANSI</option>
                       </select>
@@ -1519,14 +1734,14 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                     </label>
                   )
                   rows.push(
-                    <FormField key="dmEcc" label="纠错级别" hint="Data Matrix 只有 ECC200 一个纠错级别；纠错容量由符号版本决定">
+                    <FormField key="dmEcc" label="纠错级别">
                       <select data-testid="datamatrix-eclevel" value="ECC200" style={selStyle}><option value="ECC200">ECC 200</option></select>
                     </FormField>
                   )
                   // 真机 Data Matrix 页「符号版本」下拉 31 项：自动 + 1 (10x10) … 30 (16x48)，顺序照抄 probe。
                   rows.push(
-                    <FormField key="dmVer" label="符号版本:" hint="真机 Data Matrix 页的「符号版本」：自动或 1–30">
-                      <select data-testid="dm-version" value={bo.dmVersion ?? 'auto'} onChange={(e) => patchBo({ dmVersion: e.target.value })} style={selStyle}>
+                    <FormField key="dmVer" label="符号版本:">
+                      <select data-testid="dm-version" value={bo.dmVersion ?? 'auto'} onChange={(e) => patchMatrixOption({ dmVersion: e.target.value })} style={selStyle}>
                         <option value="auto"><LText text="自动"/></option>
                         {DM_VERSION_OPTIONS.map((option) => (
                           <option key={option.value} value={option.value}>{option.label}</option>
@@ -1542,7 +1757,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                       {/* 真机 Micro QR 页原文 `纠错级别(&E):`，3 项 `L`/`M`/`Q`、默认 `M`
                           （`probe-sym-microqr-combos.txt` combo[3]：`count=3 sel=1 cur='M'`）。 */}
                       <FormField label="纠错级别(&E):">
-                        <select data-testid="microqr-eclevel" value={bo.eclevel ?? 'M'} onChange={(e) => patchBo({ eclevel: e.target.value })} style={selStyle}>
+                        <select data-testid="microqr-eclevel" value={bo.eclevel ?? 'M'} onChange={(e) => patchMatrixOption({ eclevel: e.target.value })} style={selStyle}>
                           <option value="L">L</option>
                           <option value="M">M</option>
                           <option value="Q">Q</option>
@@ -1551,13 +1766,13 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                       {/* 真机原文 `字符编码:`，2 项顺序 `UTF-8` / `ANSI`、默认 `ANSI`
                           （`probe-sym-microqr-combos.txt` combo[4]：`count=2 sel=1 cur='ANSI'`）。 */}
                       <FormField label="字符编码:">
-                        <select data-testid="microqr-encoding" value={bo.encoding ?? 'ansi'} onChange={(e) => patchBo({ encoding: e.target.value as BarcodeOptions['encoding'] })} style={selStyle}>
+                        <select data-testid="microqr-encoding" value={bo.encoding ?? 'ansi'} onChange={(e) => patchMatrixOption({ encoding: e.target.value as BarcodeOptions['encoding'] })} style={selStyle}>
                           <option value="utf8">UTF-8</option>
                           <option value="ansi">ANSI</option>
                         </select>
                       </FormField>
-                      <FormField label="符号版本:" hint="真机 Micro QR 页的「符号版本」：自动或 M1–M4">
-                        <select data-testid="microqr-version" value={bo.microQrVersion ?? 'auto'} onChange={(e) => patchBo({ microQrVersion: e.target.value })} style={selStyle}>
+                      <FormField label="符号版本:">
+                        <select data-testid="microqr-version" value={bo.microQrVersion ?? 'auto'} onChange={(e) => patchMatrixOption({ microQrVersion: e.target.value })} style={selStyle}>
                           <option value="auto"><LText text="自动"/></option>
                           <option value="M1">M1 (11x11)</option>
                           <option value="M2">M2 (13x13)</option>
@@ -1569,7 +1784,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                   )
                   // 微型二维码同样支持中心图标（没有「图标区域」下拉，白块按图标大小自动留）。
                   rows.push(
-                    <FormField key="microqrIcon" label="图标：" hint="上传的图片会二值化成单色黑、白底透明并内嵌到模板；大小按码宽百分比">
+                    <FormField key="microqrIcon" label="图标：">
                       <QrIconFields bo={bo} patchBo={patchBo} prefix="microqr" />
                     </FormField>
                   )
@@ -1583,7 +1798,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                           `probe-sym-hanxin-combos.txt` combo[2] 逐项 `1 / 2 / 3 / 4`）。
                           复刻版原先是自造的 `L1…L4`（默认 L2），且 `L1` 这类值送进 bwip-js 不合规 → 一并修正。 */}
                       <FormField label="纠错级别(&E):">
-                        <select data-testid="hanxin-eclevel" value={bo.eclevel ?? '1'} onChange={(e) => patchBo({ eclevel: e.target.value })} style={selStyle}>
+                        <select data-testid="hanxin-eclevel" value={bo.eclevel ?? '1'} onChange={(e) => patchMatrixOption({ eclevel: e.target.value })} style={selStyle}>
                           <option value="1">1</option>
                           <option value="2">2</option>
                           <option value="3">3</option>
@@ -1592,7 +1807,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                       </FormField>
                       {/* 真机原文 `字符编码:`，2 项顺序 `UTF-8` / `ANSI`、默认 `ANSI`。 */}
                       <FormField label="字符编码:">
-                        <select data-testid="hanxin-encoding" value={bo.encoding ?? 'ansi'} onChange={(e) => patchBo({ encoding: e.target.value as BarcodeOptions['encoding'] })} style={selStyle}>
+                        <select data-testid="hanxin-encoding" value={bo.encoding ?? 'ansi'} onChange={(e) => patchMatrixOption({ encoding: e.target.value as BarcodeOptions['encoding'] })} style={selStyle}>
                           <option value="utf8">UTF-8</option>
                           <option value="ansi">ANSI</option>
                         </select>
@@ -1600,8 +1815,8 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                       {/* 真机原文 `版本(&V):`，85 项 `自动` + `1`…`84`，**项文本就是纯数字**
                           （`probe-sym-hanxin-combos.txt` combo[3]：`count=85 sel=0 cur='自动'`，逐项 自动 / 1 / 2 …）。
                           复刻版原先写作 `版本 1`… → 按真机改成纯数字。 */}
-                      <FormField label="版本(&V):" hint="真机汉信码页的「版本(&V)」是 85 项（自动 + 1…84）">
-                        <select data-testid="hanxin-version" value={bo.hanxinVersion ?? 'auto'} onChange={(e) => patchBo({ hanxinVersion: e.target.value })} style={selStyle}>
+                      <FormField label="版本(&V):">
+                        <select data-testid="hanxin-version" value={bo.hanxinVersion ?? 'auto'} onChange={(e) => patchMatrixOption({ hanxinVersion: e.target.value })} style={selStyle}>
                           <option value="auto"><LText text="自动"/></option>
                           {Array.from({ length: 84 }, (_, index) => index + 1).map((v) => (
                             <option key={v} value={`v${v}`}>{v}</option>
@@ -1641,15 +1856,10 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                   // 帮助 label_object_page_barcode.html：25 码的特殊选项（提示：包括 Code25、
                   // ITF25、Matrix25 和中国邮政码）——四个码制共用同一组校验字符设置。
                   rows.push(
-                    <div key="itf25" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: '#1A1B1C' }}>
-                        <input data-testid="barcode-25-check" type="checkbox" checked={!!bo.itf25Check} onChange={(e) => patchBo({ itf25Check: e.target.checked })} style={{ width: 14, height: 14 }} />
-                        校验字符（模10）
-                      </label>
-                      <div style={{ fontSize: 11.5, color: '#6B7280', lineHeight: 1.6 }} data-testid="barcode-25-note">
-                        本组选项包括 Code25、ITF25、Matrix25 和中国邮政码；25 码使用模10校验字符，校验字符正确性需用户程序自行检验，更多校验要求可通过脚本功能实现。
-                      </div>
-                    </div>
+                    <label key="itf25" style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: '#1A1B1C' }}>
+                      <input data-testid="barcode-25-check" type="checkbox" checked={!!bo.itf25Check} onChange={(e) => patchBo({ itf25Check: e.target.checked })} style={{ width: 14, height: 14 }} />
+                      校验字符（模10）
+                    </label>
                   )
                 }
                 if (barcodeObj.symbology === 'codabar') {
@@ -1690,27 +1900,43 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                   )
                 }
                 if (barcodeObj.symbology === 'databaromni') {
+                  const rssType = bo.rssType ?? 'omni'
+                  // 分隔符只对层排类有意义；其它类型不显示/不设置。
+                  const rssStacked = rssType === 'stacked' || rssType === 'stackedomni' || rssType === 'expandedstacked'
                   rows.push(
                     <label key="rss1" style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: '#1A1B1C' }}>
-                      <input type="checkbox" checked={bo.rssGs1 !== false} onChange={(e) => patchBo({ rssGs1: e.target.checked })} style={{ width: 14, height: 14 }} />
-                      保持 GS1 规格（尺寸比例按标准）
+                      <input type="checkbox" accessKey="d" data-access-suffix="(D)" checked={bo.rssGs1 !== false} onChange={(e) => patchBo({ rssGs1: e.target.checked })} style={{ width: 14, height: 14 }} />
+                      <MCaption text="保持GS1规格(&D):"/>
                     </label>
                   )
                   rows.push(
-                    <FormField key="rsst" label="类型">
-                      <select value={bo.rssType ?? 'omni'} onChange={(e) => patchBo({ rssType: e.target.value as BarcodeOptions['rssType'] })} style={selStyle}>
-                        <option value="omni"><LText text="全向式"/></option>
-                        <option value="truncated"><LText text="截断式"/></option>
-                        <option value="stacked"><LText text="层排式"/></option>
-                        <option value="stackedomni"><LText text="全向层排式"/></option>
-                        <option value="limited"><LText text="限定式"/></option>
-                      </select>
-                    </FormField>
-                  )
-                  rows.push(
-                    <FormField key="rsss" label="分隔符尺寸（与 X 尺寸比值）">
-                      <input type="number" step={0.1} value={bo.rssSep ?? 10} onChange={(e) => patchBo({ rssSep: parseFloat(e.target.value) || 10 })} style={numStyle} />
-                    </FormField>
+                    <div key="rsstype" style={{ display: 'grid', gridTemplateColumns: rssStacked ? '1fr 1fr' : '1fr', gap: 12 }}>
+                      <FormField label="类型(&E):">
+                        <select data-testid="rss-type" value={rssType} onChange={(e) => patchBo({ rssType: e.target.value as BarcodeOptions['rssType'] })} style={selStyle}>
+                          <option value="omni"><LText text="全向式"/></option>
+                          <option value="truncated"><LText text="截短式"/></option>
+                          <option value="stacked"><LText text="层排式"/></option>
+                          <option value="stackedomni"><LText text="全向层排式"/></option>
+                          <option value="limited"><LText text="限定式"/></option>
+                          <option value="expanded"><LText text="扩展式"/></option>
+                          <option value="expandedstacked"><LText text="层排扩展式"/></option>
+                        </select>
+                      </FormField>
+                      {rssStacked && (
+                        <FormField label="分隔符(&S):">
+                          <select
+                            data-testid="rss-separator"
+                            value={bo.rssSep ?? 10}
+                            onChange={(e) => patchBo({ rssSep: parseInt(e.target.value, 10) })}
+                            style={selStyle}
+                          >
+                            {Array.from({ length: 10 }, (_, index) => index + 1).map((n) => (
+                              <option key={n} value={n}>{n}X</option>
+                            ))}
+                          </select>
+                        </FormField>
+                      )}
+                    </div>
                   )
                 }
                 if (['ean13', 'ean8', 'upca', 'upce'].includes(barcodeObj.symbology)) {
@@ -1781,15 +2007,6 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                     </label>
                   )
                 }
-                if (rows.length === 0) {
-                  // 帮助 label_object_barcode.html：「Code 93条码的特殊选项（93码没有相关的特殊选项）」
-                  const specNote = BARCODE_CHARSETS[barcodeObj.symbology]?.note
-                  rows.push(
-                    <div key="none" style={{ fontSize: 12, color: '#6B7280', lineHeight: 1.6 }} data-testid="barcode-special-none">
-                      {specNote ?? '该码制无特殊选项。'}
-                    </div>
-                  )
-                }
                 return (
                   <fieldset
                     data-testid="barcodeSpecial"
@@ -1813,12 +2030,12 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                   <fieldset data-testid="barcode-group-human" style={BARCODE_GROUP_STYLE}>
                     <legend style={BARCODE_LEGEND_STYLE}><LText text="供人识读字符"/></legend>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                    <FormField label="位置(&P):" hint="真机「供人识读字符」组的位置下拉（EAN/UPC 只有 3 项，其余码制 4 项）">
+                    <FormField inline label="位置(&P):">
                       <select
                         data-testid="barcode-human-position"
                         value={bo.humanPosition ?? 'default'}
                         onChange={(e) => patchBo({ humanPosition: e.target.value as BarcodeOptions['humanPosition'] })}
-                        style={selStyle}
+                        style={{ ...selStyle, width: '100%', minWidth: 0 }}
                       >
                         <option value="default"><LText text="默认"/></option>
                         <option value="none"><LText text="无"/></option>
@@ -1826,22 +2043,25 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                         <option value="below"><LText text="条码下方"/></option>
                       </select>
                     </FormField>
-                    <FormField label="垂直偏移(&O):" hint="供人识读字符相对条码的垂直偏移（毫米）">
-                      <input
-                        data-testid="barcode-human-offset"
-                        type="number"
-                        step={0.01}
-                        value={bo.humanOffsetMm ?? 0}
-                        onChange={(e) => patchBo({ humanOffsetMm: Math.max(0, Math.min(100, parseFloat(e.target.value) || 0)) })}
-                        style={numStyle}
-                      />
+                    <FormField inline label="垂直偏移(&O):">
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <input
+                          data-testid="barcode-human-offset"
+                          type="number"
+                          step={0.01}
+                          value={Number(bo.humanOffsetMm ?? 0).toFixed(2)}
+                          onChange={(e) => patchBo({ humanOffsetMm: Math.max(0, Math.min(100, parseFloat(e.target.value) || 0)) })}
+                          style={numStyle}
+                        />
+                        <span style={{ fontSize: 11, color: '#4B5563', whiteSpace: 'nowrap' }}><LText text="毫米"/></span>
+                      </span>
                     </FormField>
-                    <FormField label="对齐方式(&A):" hint="供人识读字符的对齐方式：左齐/右齐/居中/撑满">
+                    <FormField inline label="对齐方式(&A):">
                       <select
                         data-testid="barcode-human-align"
                         value={bo.humanAlign ?? 'center'}
                         onChange={(e) => patchBo({ humanAlign: e.target.value as BarcodeOptions['humanAlign'] })}
-                        style={selStyle}
+                        style={{ ...selStyle, width: '100%', minWidth: 0 }}
                       >
                         <option value="left"><LText text="左齐"/></option>
                         <option value="right"><LText text="右齐"/></option>
@@ -1853,204 +2073,140 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                         （`probe-60-barcode-props-tree.txt` (961,959) Button enabled / (1137,956) Edit DISABLED）。
                         复刻版该值本来就是正式模型字段（`charTemplate`，`lsdxImport` 也解析它），此处只是把入口
                         从「数据源」页迁回真机所在的「条码」页。 */}
-                    <FormField label="字符模板(&T)" hint="一个 '?' 表示原有数据的一个字符，其它字符插入数据序列。如数据 0123456789，模板 (01)??… 输出 (01)0123456789">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, gridColumn: '1 / -1' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: '#1A1B1C', whiteSpace: 'nowrap' }}>
+                        <input
+                          data-testid="barcode-char-template-enabled"
+                          type="checkbox"
+                          accessKey="t"
+                          data-access-suffix="(T)"
+                          checked={(barcodeObj as { charTemplate?: string }).charTemplate !== undefined}
+                          onChange={(e) => onPatch({ charTemplate: e.target.checked ? ((barcodeObj as { charTemplate?: string }).charTemplate ?? '') : undefined } as never)}
+                          style={{ width: 14, height: 14 }}
+                        />
+                        <MCaption text="字符模板(&T)"/>
+                      </label>
                       <input
                         data-testid="barcode-char-template"
-                        style={fullStyle}
+                        disabled={(barcodeObj as { charTemplate?: string }).charTemplate === undefined}
+                        style={{ ...fullStyle, flex: 1, minWidth: 0 }}
                         value={(barcodeObj as { charTemplate?: string }).charTemplate ?? ''}
                         onChange={(e) => onPatch({ charTemplate: e.target.value } as never)}
                         placeholder="(01)??????????"
                       />
-                    </FormField>
+                    </div>
                     </div>
                   </fieldset>
                     )
                   })()}
-                  {/* 真机「条码」页没有「对齐」控件；这个字段驱动可变数据打印时的条码摆位（rendering/fabricObjects.ts）。 */}
-                  <FormField label="对齐" hint="可变数据打印时条码数据长度可能不一致，用对齐控制条码的位置；居中时长度变化后仍保持中间对齐">
-                    <select
-                      data-testid="barcode-align"
-                      value={(barcodeObj as BarcodeObj).barcodeAlign ?? 'center'}
-                      onChange={(e) => onPatch({ barcodeAlign: e.target.value as BarcodeObj['barcodeAlign'] } as never)}
-                      style={selStyle}
-                    >
-                      <option value="left"><LText text="左对齐"/></option>
-                      <option value="center"><LText text="居中对齐"/></option>
-                      <option value="right"><LText text="右对齐"/></option>
-                    </select>
-                  </FormField>
               {/* 真机「条码」页**页尾**（`verifier-20c-barcode-page.png` 实拍）：`颜色:` + 黑色色块 + 下拉箭头，
                   位于「供人识读字符」组之后、底排按钮之前。round-113 曾据控件树文本 dump 判定"本页无颜色"
                   并把色块迁去「常规」页 —— round-79 实拍更正后**放回本页页尾**（DIFF-72）。
                   真机该行的下拉选项集尚未取证，故只还原有实拍证据的色块，不造第二份下拉。 */}
-              <FormField label="颜色:" hint="条码的绘制颜色（真机「条码」页页尾的颜色色块）">
+              <FormField inline label="颜色:">
                 <input data-testid="barcode-color" type="color" value={barcodeObj.color ?? '#000000'} onChange={(e) => onPatch({ color: e.target.value } as never)} style={{ width: 44, height: 30, border: 'none', padding: 0, background: 'none' }} />
               </FormField>
-              <label data-testid="barcode-show-text-row" style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: '#1A1B1C' }}>
-                <input data-testid="barcode-show-text" type="checkbox" checked={barcodeObj.showText === true} onChange={(e) => onPatch({ showText: e.target.checked } as never)} />
-                <LText text="显示人读文本"/>
-              </label>
             </>
           )}
           {imageObj && (
             <>
-              <FormField label="类型" hint="嵌入=图片随模板保存；链接=引用外部图片文件；数据源图片=文件名来自数据源（用于证卡等可变图片）">
-                <select value={imageObj.imgType ?? 'embed'} onChange={(e) => onPatch({ imgType: e.target.value } as never)} style={selStyle}>
-                  <option value="embed"><LText text="嵌入"/></option>
-                  <option value="link"><LText text="链接"/></option>
-                  <option value="datasource"><LText text="数据源图片"/></option>
-                </select>
-              </FormField>
-              {/* 帮助 label_object_page_picture.html：「还决定如果在打印时未找到图片该如何进行处理」 */}
-              <FormField label="无效图片" hint="打印时未找到图片该如何处理：中止输出（默认）/ 忽略该对象 / 画占位框（虚线框）">
-                <select
-                  data-testid="image-missing-behavior"
-                  value={imageObj.missingImage ?? 'error'}
-                  onChange={(e) => onPatch({ missingImage: e.target.value } as never)}
-                  style={selStyle}
-                >
-                  <option value="error"><LText text="中止输出"/></option>
-                  <option value="skip"><LText text="忽略该对象"/></option>
-                  <option value="placeholder"><LText text="画占位框"/></option>
-                </select>
-              </FormField>
-              {imageObj.imgType === 'embed' && (
-                <>
-                  <FormField label="更换图片" hint="浏览图片对话框的文件类型默认为「所有支持的图象文件」">
-                    <button
-                      type="button"
-                      data-testid="image-browse"
-                      onClick={() => {
-                        void window.maxlabel.pickFile({ filters: IMAGE_FILE_FILTERS }).then(async (r) => {
-                          if (!r.ok || !r.path) return
-                          const read = await window.maxlabel.readImage(r.path)
-                          if (!read.ok || !read.dataUrl) {
-                            setImageMsg(read.message ?? '图片内容无法解码')
-                            return
-                          }
-                          await validateImageDataUrl(read.dataUrl).catch((error) => {
-                            setImageMsg(error instanceof Error ? error.message : String(error))
-                            throw error
-                          })
-                          setImageMsg('')
-                          onPatch({ src: read.dataUrl } as never)
-                        }).catch((error) => setImageMsg(error instanceof Error ? error.message : String(error)))
-                      }}
-                      style={{ padding: '6px 14px', borderRadius: 6, border: '1px solid #2E6E93', background: '#2E6E93', color: '#fff', cursor: 'pointer', fontSize: 13 }}
-                    >
-                      浏览图片…
-                    </button>
-                  </FormField>
-                  <FormField label="文件类型" hint="浏览图片对话框的下拉项，默认选中第一项">
-                    <select data-testid="image-file-type" defaultValue={IMAGE_FILE_FILTERS[0].name} style={selStyle}>
-                      {IMAGE_FILE_FILTERS.map((f) => (
-                        <option key={f.name} value={f.name}>{f.name}</option>
-                      ))}
-                    </select>
-                  </FormField>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: '#1A1B1C' }}>
-                    <input
-                      data-testid="image-preview-toggle"
-                      type="checkbox"
-                      checked={imagePreview}
-                      onChange={(e) => setImagePreview(e.target.checked)}
-                    />
-                    预览图片
-                  </label>
-                  {imagePreview && imageObj.src && (
-                    <div data-testid="image-preview" style={{ border: '1px solid #E5E4DE', borderRadius: 6, padding: 6, background: '#FAFAF8', display: 'flex', justifyContent: 'center' }}>
-                      <img src={imageObj.src} alt="预览图片" style={{ maxWidth: '100%', maxHeight: 140, objectFit: 'contain' }} />
-                    </div>
-                  )}
-                  {imageMsg && <div style={{ marginTop: 6, fontSize: 11, color: '#C0392B' }}>{imageMsg}</div>}
-                </>
-              )}
-              {imageObj.imgType === 'link' && (
-                <FormField label="图片文件" hint="点击按钮选择本地图片文件（按路径引用，图片变化后打印自动更新）">
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <input style={fullStyle} value={imageObj.linkPath ?? ''} onChange={(e) => onPatch({ linkPath: e.target.value } as never)} placeholder="C:\images\logo.png" />
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          const r = await window.maxlabel.pickFile()
-                          if (r.ok && r.path) onPatch({ linkPath: r.path } as never)
-                        } catch (error) {
-                          setImageMsg('选择图片文件失败：' + (error instanceof Error ? error.message : String(error)))
-                        }
-                      }}
-                      style={{ padding: '6px 12px', borderRadius: 6, border: '1px solid #D5D4CD', background: '#fff', cursor: 'pointer', fontSize: 13, whiteSpace: 'nowrap' }}
-                    >
-                      选择…
-                    </button>
-                  </div>
-                </FormField>
-              )}
-              {imageObj.imgType === 'datasource' && (
-                <FormField label="图片目录" hint="图片文件所在目录；文件名由「数据源」页签的数据源解析（与标签文件同目录时可留空）">
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <input style={fullStyle} value={imageObj.linkPath ?? ''} onChange={(e) => onPatch({ linkPath: e.target.value } as never)} placeholder="C:\images" />
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          const r = await window.maxlabel.pickDir()
-                          if (r.ok && r.path) onPatch({ linkPath: r.path } as never)
-                        } catch (error) {
-                          setImageMsg('选择图片目录失败：' + (error instanceof Error ? error.message : String(error)))
-                        }
-                      }}
-                      style={{ padding: '6px 12px', borderRadius: 6, border: '1px solid #D5D4CD', background: '#fff', cursor: 'pointer', fontSize: 13, whiteSpace: 'nowrap' }}
-                    >
-                      选择目录…
-                    </button>
-                  </div>
-                </FormField>
-              )}
-              <FormField label="缩放方式" hint="原始尺寸锁定原图大小；比例缩放使用百分比；适合边框按当前图片适配；保持边框尺寸输出时适配但编辑边框可任意设置">
-                <select data-testid="image-fit" value={imageObj.imageFit ?? 'fit'} onChange={(e) => onPatch({ imageFit: e.target.value as ImageObj['imageFit'] } as never)} style={selStyle}>
-                  <option value="original"><LText text="原始尺寸"/></option>
-                  <option value="scale"><LText text="比例缩放"/></option>
-                  <option value="fit"><LText text="适合边框"/></option>
-                  <option value="fitBox"><LText text="保持边框尺寸"/></option>
-                </select>
-              </FormField>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: '#1A1B1C' }}>
-                <input data-testid="image-keep-aspect" type="checkbox" checked={imageObj.keepAspect !== false} onChange={(e) => onPatch({ keepAspect: e.target.checked } as never)} />
-                保持长宽比
-              </label>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                <FormField label="宽度（%）">
-                  <input data-testid="image-width-percent" type="number" min={1} max={1000} step={1} disabled={(imageObj.imageFit ?? 'fit') !== 'scale'} value={imageObj.widthPercent ?? 100} onChange={(e) => { const value = Math.max(1, Math.min(1000, parseFloat(e.target.value) || 100)); onPatch(imageObj.keepAspect !== false ? { widthPercent: value, heightPercent: value } as never : { widthPercent: value } as never) }} style={numStyle} />
-                </FormField>
-                <FormField label="高度（%）">
-                  <input data-testid="image-height-percent" type="number" min={1} max={1000} step={1} disabled={(imageObj.imageFit ?? 'fit') !== 'scale'} value={imageObj.heightPercent ?? imageObj.widthPercent ?? 100} onChange={(e) => { const value = Math.max(1, Math.min(1000, parseFloat(e.target.value) || 100)); onPatch(imageObj.keepAspect !== false ? { widthPercent: value, heightPercent: value } as never : { heightPercent: value } as never) }} style={numStyle} />
-                </FormField>
-              </div>
-              <FormField label="对齐方式" hint="用于链接式图片或数据源图片尺寸变化时的摆位">
-                <select data-testid="image-align" value={imageObj.imageAlign ?? 'center'} onChange={(e) => onPatch({ imageAlign: e.target.value as ImageObj['imageAlign'] } as never)} style={selStyle}>
-                  <option value="center"><LText text="中心对齐"/></option>
-                  <option value="topLeft"><LText text="左上角对齐"/></option>
-                  <option value="topCenter"><LText text="上中对齐"/></option>
-                  <option value="topRight"><LText text="右上角对齐"/></option>
-                  <option value="middleRight"><LText text="右中对齐"/></option>
-                  <option value="bottomRight"><LText text="右下角对齐"/></option>
-                  <option value="bottomCenter"><LText text="下中对齐"/></option>
-                  <option value="bottomLeft"><LText text="左下角对齐"/></option>
-                  <option value="middleLeft"><LText text="左中对齐"/></option>
-                </select>
-              </FormField>
-              <FormField label="图片来源">
-                <div style={{ fontSize: 12, color: '#6B7280', wordBreak: 'break-all', lineHeight: 1.5 }}>
-                  {imageObj.imgType === 'link' ? `链接：${imageObj.linkPath ?? '（未设置）'}` :
-                   imageObj.imgType === 'datasource' ? `数据源图片（目录：${imageObj.linkPath || '同目录'}）` :
-                   imageObj.src && imageObj.src.startsWith('data:') ? '内嵌图片（dataURL）' : (imageObj.src || '（无）')}
+              <fieldset data-testid="image-group-source" style={BARCODE_GROUP_STYLE}>
+                <legend style={BARCODE_LEGEND_STYLE}><LText text="图片来源"/></legend>
+                <div style={{ display: 'grid', gridTemplateColumns: '72px minmax(0, 1fr) auto', gap: '8px 10px', alignItems: 'center' }}>
+                  <span style={{ fontSize: 12, color: '#4B5563' }}><MCaption text="类型(T):"/></span>
+                  <select data-testid="image-type" value={imageObj.imgType ?? 'embed'} onChange={(e) => onPatch({ imgType: e.target.value } as never)} style={{ ...selStyle, width: '100%', minWidth: 0 }}>
+                    <option value="embed"><LText text="嵌入图片"/></option>
+                    <option value="link"><LText text="链接式图片"/></option>
+                    <option value="datasource"><LText text="数据源图片"/></option>
+                  </select>
+                  <button type="button" data-testid="image-browse" onClick={() => void browseImage()} style={{ padding: '6px 12px', borderRadius: 6, border: '1px solid #D5D4CD', background: '#fff', cursor: 'pointer', fontSize: 13, whiteSpace: 'nowrap', fontFamily: 'inherit' }}>
+                    <LText text="浏览…"/>
+                  </button>
+                  <span style={{ fontSize: 12, color: '#4B5563' }}><MCaption text={imageObj.imgType === 'datasource' ? '图片目录:' : '文件名:'}/></span>
+                  <input
+                    data-testid="image-path"
+                    value={imageObj.imgType === 'embed' ? (imageObj.cloudImage || '（内嵌图片）') : (imageObj.linkPath ?? '')}
+                    readOnly={imageObj.imgType === 'embed'}
+                    onChange={(e) => { if (imageObj.imgType !== 'embed') onPatch({ linkPath: e.target.value } as never) }}
+                    placeholder={imageObj.imgType === 'datasource' ? 'C:\images' : 'C:\images\logo.png'}
+                    style={{ ...fullStyle, gridColumn: '2 / 4', ...(imageObj.imgType === 'embed' ? { background: '#F7F7F5', color: '#4B5563' } : {}) }}
+                  />
                 </div>
-              </FormField>
-              <div style={{ fontSize: 12, color: '#9AA0A6' }}>
-                {imageObj.imgType === 'datasource'
-                  ? '数据源图片：在「数据源」页签设置图片文件名（数据库/序列号等），打印时按每张标签解析文件名并从目录读取图片。'
-                  : '提示：图片的宽高（W×H，毫米）在「常规」页签调整。'}
+                {imageObj.imgType === 'embed' && (
+                  <>
+                    <label style={CHECK_ROW_STYLE}>
+                      <input data-testid="image-preview-toggle" type="checkbox" checked={imagePreview} onChange={(e) => setImagePreview(e.target.checked)} />
+                      <LText text="预览图片"/>
+                    </label>
+                    {imagePreview && imageObj.src && (
+                      <div data-testid="image-preview" style={{ border: '1px solid #E5E4DE', borderRadius: 6, padding: 6, background: '#FAFAF8', display: 'flex', justifyContent: 'center', maxWidth: '100%', boxSizing: 'border-box', overflow: 'hidden' }}>
+                        <img src={imageObj.src} alt="预览图片" style={{ maxWidth: '100%', maxHeight: 140, objectFit: 'contain' }} />
+                      </div>
+                    )}
+                  </>
+                )}
+                {imageMsg && <div style={{ fontSize: 11, color: '#C0392B' }}>{imageMsg}</div>}
+              </fieldset>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.12fr) minmax(0, 0.88fr)', gap: 12, alignItems: 'start' }}>
+                <fieldset data-testid="image-group-size" style={BARCODE_GROUP_STYLE}>
+                  <legend style={BARCODE_LEGEND_STYLE}><LText text="图片尺寸"/></legend>
+                  <div style={{ display: 'grid', gridTemplateColumns: '76px minmax(0, 1fr)', gap: '8px', alignItems: 'center' }}>
+                    <span style={{ fontSize: 12, color: '#4B5563' }}><MCaption text="缩放方式(S):"/></span>
+                    <select data-testid="image-fit" value={imageObj.imageFit ?? 'fit'} onChange={(e) => onPatch({ imageFit: e.target.value as ImageObj['imageFit'] } as never)} style={{ ...selStyle, width: '100%', minWidth: 0 }}>
+                      <option value="original"><LText text="原始尺寸"/></option>
+                      <option value="scale"><LText text="比例缩放"/></option>
+                      <option value="fit"><LText text="适合边框"/></option>
+                      <option value="fitBox"><LText text="保持边框尺寸"/></option>
+                    </select>
+                    <label style={{ ...CHECK_ROW_STYLE, gridColumn: '1 / -1' }}>
+                      <input data-testid="image-keep-aspect" type="checkbox" checked={imageObj.keepAspect !== false} onChange={(e) => onPatch({ keepAspect: e.target.checked } as never)} />
+                      <MCaption text="保持长宽比(P)"/>
+                    </label>
+                    <span style={{ fontSize: 12, color: '#4B5563' }}><MCaption text="高度(H):"/></span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                      <input data-testid="image-height-mm" type="number" step={0.1} value={h} onFocus={beginImageSizeEdit} onChange={(e) => patchImageSize('h', e.target.value)} style={{ ...numStyle, flex: 1, minWidth: 0 }} />
+                      <span style={UNIT_TEXT_STYLE}><LText text="毫米"/></span>
+                      <input data-testid="image-height-percent" type="number" min={1} max={1000} step={1} disabled={(imageObj.imageFit ?? 'fit') !== 'scale'} value={imageObj.heightPercent ?? imageObj.widthPercent ?? 100} onChange={(e) => patchImagePercent('h', Math.max(1, Math.min(1000, parseFloat(e.target.value) || 100)))} style={{ ...numStyle, width: 58 }} />
+                      <span style={UNIT_TEXT_STYLE}>%</span>
+                    </div>
+                    <span style={{ fontSize: 12, color: '#4B5563' }}><MCaption text="宽度(W):"/></span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                      <input data-testid="image-width-mm" type="number" step={0.1} value={w} onFocus={beginImageSizeEdit} onChange={(e) => patchImageSize('w', e.target.value)} style={{ ...numStyle, flex: 1, minWidth: 0 }} />
+                      <span style={UNIT_TEXT_STYLE}><LText text="毫米"/></span>
+                      <input data-testid="image-width-percent" type="number" min={1} max={1000} step={1} disabled={(imageObj.imageFit ?? 'fit') !== 'scale'} value={imageObj.widthPercent ?? 100} onChange={(e) => patchImagePercent('w', Math.max(1, Math.min(1000, parseFloat(e.target.value) || 100)))} style={{ ...numStyle, width: 58 }} />
+                      <span style={UNIT_TEXT_STYLE}>%</span>
+                    </div>
+                  </div>
+                </fieldset>
+
+                <fieldset data-testid="image-group-process" style={BARCODE_GROUP_STYLE}>
+                  <legend style={BARCODE_LEGEND_STYLE}><LText text="图片处理"/></legend>
+                  <div style={{ display: 'grid', gridTemplateColumns: '92px minmax(0, 1fr)', gap: '8px', alignItems: 'center' }}>
+                    <span style={{ fontSize: 12, color: '#4B5563' }}><MCaption text="对齐方式(A):"/></span>
+                    <select data-testid="image-align" value={imageObj.imageAlign ?? 'center'} onChange={(e) => onPatch({ imageAlign: e.target.value as ImageObj['imageAlign'] } as never)} style={{ ...selStyle, width: '100%', minWidth: 0 }}>
+                      <option value="center"><LText text="中心对齐"/></option>
+                      <option value="topLeft"><LText text="左上角对齐"/></option>
+                      <option value="topCenter"><LText text="上中对齐"/></option>
+                      <option value="topRight"><LText text="右上角对齐"/></option>
+                      <option value="middleRight"><LText text="右中对齐"/></option>
+                      <option value="bottomRight"><LText text="右下角对齐"/></option>
+                      <option value="bottomCenter"><LText text="下中对齐"/></option>
+                      <option value="bottomLeft"><LText text="左下角对齐"/></option>
+                      <option value="middleLeft"><LText text="左中对齐"/></option>
+                    </select>
+                    <span style={{ fontSize: 12, color: '#4B5563' }}><MCaption text="无效图片(I):"/></span>
+                    <select data-testid="image-missing-behavior" value={imageObj.missingImage ?? 'error'} onChange={(e) => onPatch({ missingImage: e.target.value } as never)} style={{ ...selStyle, width: '100%', minWidth: 0 }}>
+                      <option value="error"><LText text="中止输出"/></option>
+                      <option value="skip"><LText text="忽略该对象"/></option>
+                      <option value="placeholder"><LText text="画占位框"/></option>
+                    </select>
+                    <label style={{ ...CHECK_ROW_STYLE, gridColumn: '1 / -1' }}>
+                      <input data-testid="image-mono" type="checkbox" checked={imageObj.monoMode === 'threshold'} onChange={(e) => onPatch({ monoMode: e.target.checked ? 'threshold' : undefined } as never)} />
+                      <LText text="优化为单色黑白图片"/>
+                    </label>
+                  </div>
+                </fieldset>
               </div>
             </>
           )}
@@ -2059,7 +2215,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
 
       {tab === 'rfid' && rfidObj && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <FormField label="读写器类型" hint="选择 RFID 读写器协议">
+          <FormField label="读写器类型">
             <select data-testid="rfid-reader-type" value={rfidObj.readerType ?? 'auto'} onChange={(e) => onPatch({ readerType: e.target.value } as never)} style={selStyle}>
               <option value="auto"><LText text="自动 / 打印机默认"/></option>
               <option value="iso18000-6c">ISO18000-6C（UHF）</option>
@@ -2068,7 +2224,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
               <option value="gjb7377"><LText text="军标 GJB 7377.1"/></option>
             </select>
           </FormField>
-          <FormField label="数据段位置" hint="RFID 标签存储区：EPC（常用）/ USER / TID">
+          <FormField label="数据段位置">
             <select data-testid="rfid-bank" value={rfidObj.bank} onChange={(e) => onPatch({ bank: e.target.value as 'EPC' | 'USER' | 'TID' })} style={selStyle}>
               <option value="EPC"><LText text="EPC 区"/></option>
               <option value="USER"><LText text="USER 区"/></option>
@@ -2079,7 +2235,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
             <FormField label="起始块位置">
               <input data-testid="rfid-start-block" type="number" min={0} value={rfidObj.startBlock ?? 0} onChange={(e) => onPatch({ startBlock: parseInt(e.target.value, 10) || 0 } as never)} style={numStyle} />
             </FormField>
-            <FormField label="数据类型" hint="RFID 标记数据默认 16 进制类型">
+            <FormField label="数据类型">
               <select data-testid="rfid-data-type" value={rfidObj.dataType ?? 'hex'} onChange={(e) => onPatch({ dataType: e.target.value } as never)} style={selStyle}>
                 <option value="hex"><LText text="十六进制"/></option>
                 <option value="auto"><LText text="自动（纯 16 进制原样，否则按 ASCII 转码）"/></option>
@@ -2088,12 +2244,12 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
             </FormField>
           </div>
           {rfidObj.bank === 'EPC' && (
-            <FormField label="EPC 区 PC 协议控制字" hint="ISO1800-6C 协议 PC 值（十六进制，如 3000）">
+            <FormField label="EPC 区 PC 协议控制字">
               <input data-testid="rfid-pc-word" style={fullStyle} value={rfidObj.pcWord ?? ''} onChange={(e) => onPatch({ pcWord: e.target.value } as never)} placeholder="3000" />
             </FormField>
           )}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-            <FormField label="编码码头" hint="国标/军标协议编码码头">
+            <FormField label="编码码头">
               <input data-testid="rfid-code-head" style={fullStyle} value={rfidObj.codeHead ?? ''} onChange={(e) => onPatch({ codeHead: e.target.value } as never)} />
             </FormField>
             <FormField label="编码长度">
@@ -2129,9 +2285,6 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
               </div>
             </FormField>
           </div>
-          <div style={{ fontSize: 12, color: '#6B7280' }}>
-            RFID 标签编程：在打印时把数据源内容写入对应区域，需打印机带 RFID 打印头；标签上不打印可见内容。写入指令随固件而异，请真机验证。
-          </div>
         </div>
       )}
 
@@ -2150,7 +2303,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
             增删行列时保持表格尺寸（在表格外框内重排行高列宽）
           </label>
           {/* 行高/列宽（帮助 label_object_page_form.html）：表格属性中可设置行高和列宽 */}
-          <FormField label="行高（毫米）" hint="逐行设置行高；留空表示按表格高度均分">
+          <FormField label="行高（毫米）">
             <div data-testid="table-row-heights" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
               {Array.from({ length: tableObj.rows }, (_, r) => (
                 <input
@@ -2170,7 +2323,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
               ))}
             </div>
           </FormField>
-          <FormField label="列宽（毫米）" hint="逐列设置列宽；留空表示按表格宽度均分">
+          <FormField label="列宽（毫米）">
             <div data-testid="table-col-widths" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
               {Array.from({ length: tableObj.cols }, (_, c) => (
                 <input
@@ -2200,9 +2353,6 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
           </div>
           <div style={{ borderTop: '1px solid #ECEBE6', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ fontSize: 13, fontWeight: 600, color: '#1A1B1C' }}><LText text="合并单元格"/></div>
-            <div data-testid="table-embedded-object-note" style={{ padding: '7px 9px', borderRadius: 5, background: '#F4F5F6', color: '#5B6470', fontSize: 12 }}>
-              表格单元格内不能直接排入文字、条码等对象；请单独建立对象并移动到表格对应位置。
-            </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
               <FormField label="起始行"><input data-testid="table-merge-start-row" type="number" min={0} value={mergeR} onChange={(e) => setMergeR(Math.max(0, parseInt(e.target.value || '0', 10)))} style={numStyle} /></FormField>
               <FormField label="起始列"><input data-testid="table-merge-start-col" type="number" min={0} value={mergeC} onChange={(e) => setMergeC(Math.max(0, parseInt(e.target.value || '0', 10)))} style={numStyle} /></FormField>
@@ -2283,7 +2433,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
               {/* 真机 round-57 取证：条码对象这两个下拉有 3 项（左齐/居中/右齐、顶部/居中/底部），
                   文字对象则是**空且禁用**（CB_GETCOUNT=0）——按对象类型决定可用性。
                   dump（probe-44）里文字对象下两个 Static + ComboBox 都是 DISABLED，故此处保持"有控件但禁用"。 */}
-              <FormField label="水平(&W):" hint={alignOptionsAvailable ? '相对标签边对齐（保持当前尺寸）' : '当前对象类型不支持该选项（同真机）'}>
+              <FormField label="水平(&W):">
                 <select
                   data-testid="obj-align-h"
                   accessKey="w"
@@ -2312,7 +2462,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                   </>}
                 </select>
               </FormField>
-              <FormField label="垂直(&T):" hint={alignOptionsAvailable ? '相对标签边对齐（保持当前尺寸）' : '当前对象类型不支持该选项（同真机）'}>
+              <FormField label="垂直(&T):">
                 <select
                   data-testid="obj-align-v"
                   accessKey="t"
@@ -2348,20 +2498,20 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
               不是同一个控件 —— 见 DIFF-72 的 round-79 更正（`verifier-20c-barcode-page.png` 实拍）。
               模式取值沿用复刻版既有的 COLOR_CHANGE_MODES（第一项即真机显示的 `固定颜色`）。
               可用性判据与「变色设置」同源（`colorChangeEnabled`）：帮助 getstart_color.html 明确
-              「普通条码标签打印机无法选择彩色打印」，此时颜色模式**不提供**（只有 `colorPrinterBlocked`
-              那条提示）。此处曾按对象类型单条件（`colorGranularities.length > 0`）渲染，导致 USB 直连时
+              「普通条码标签打印机无法选择彩色打印」，此时颜色模式**不提供**。此处曾按对象类型单条件
+              （`colorGranularities.length > 0`）渲染，导致 USB 直连时
               仍能选颜色模式 —— 与 A-201 冲突，见 round-117 修复。 */}
           <fieldset data-testid="obj-group-color" style={BARCODE_GROUP_STYLE}>
             <legend style={BARCODE_LEGEND_STYLE}><LText text="颜色"/></legend>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-              {colorChangeEnabled && <FormField label="颜色(&C):" hint="对象的颜色模式；真机「常规」页本机值为「固定颜色」">
+              {colorChangeEnabled && <FormField label="颜色(&C):">
                 <select data-testid="color-change-mode" accessKey="c" data-access-suffix="(C)" disabled={!imageColorAllowed} value={ccMode} onChange={(e) => patchCc({ mode: e.target.value as ColorChangeConfig['mode'] })} style={selStyle}>
                   {COLOR_CHANGE_MODES.map((m) => (
                     <option key={m.value} value={m.value}><LText text={m.label}/></option>
                   ))}
                 </select>
               </FormField>}
-              <FormField label="设置颜色" hint="真机该按钮在此对象类型下为 DISABLED（probe-44）">
+              <FormField label="设置颜色">
                 <button type="button" data-testid="obj-set-color" disabled style={{ ...selStyle, width: '100%', cursor: 'default', background: '#F0EFEA', color: '#B0AFA9' }}><LText text="设置颜色"/></button>
               </FormField>
             </div>
@@ -2419,10 +2569,10 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                   <MCaption text="不打印输出(&N)"/>
                 </label>
               </div>
-              <FormField label="对象名称标识：" hint="真机用**全角冒号**；仅作为模板中的对象标识">
+              <FormField label="对象名称标识：">
                 <input data-testid="obj-name" value={(obj as { name?: string }).name ?? ''} onChange={(e) => onPatch({ name: e.target.value } as never)} style={fullStyle} maxLength={128} />
               </FormField>
-              <FormField label="图层：" hint="把对象移到其它图层；分组会整组移动（019）">
+              <FormField label="图层：">
                 <select
                   data-testid="obj-layer"
                   value={(obj as { layerId?: string }).layerId ?? DEFAULT_LAYER_ID}
@@ -2437,9 +2587,32 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
           </fieldset>
 
           {/* 真机 dump 里 `对象附加说明(&C)` 的分组框坐标在「其它」组之外（y=980 > 689+288），整行独占。 */}
-          <FormField label="对象附加说明(&C)" hint="仅作为模板中的对象备注，不参与打印">
+          <FormField label="对象附加说明(&C)">
             <input data-testid="obj-note" accessKey="c" data-access-suffix="(C)" value={obj.note ?? ''} onChange={(e) => onPatch({ note: e.target.value } as never)} style={fullStyle} maxLength={1024} />
           </FormField>
+
+          {/* 复刻版扩展：真机「条码」页没有「对齐」和「显示人读文本」，为保持条码页与真机排版一致，
+              把这两个条码扩展项放到「常规」页。 */}
+          {barcodeObj && (
+            <>
+              <FormField inline label="对齐">
+                <select
+                  data-testid="barcode-align"
+                  value={barcodeObj.barcodeAlign ?? 'center'}
+                  onChange={(e) => onPatch({ barcodeAlign: e.target.value as BarcodeObj['barcodeAlign'] } as never)}
+                  style={{ ...selStyle, width: '100%', minWidth: 0 }}
+                >
+                  <option value="left"><LText text="左对齐"/></option>
+                  <option value="center"><LText text="居中对齐"/></option>
+                  <option value="right"><LText text="右对齐"/></option>
+                </select>
+              </FormField>
+              <label data-testid="barcode-show-text-row" style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: '#1A1B1C' }}>
+                <input data-testid="barcode-show-text" type="checkbox" checked={barcodeObj.showText === true} onChange={(e) => onPatch({ showText: e.target.checked } as never)} />
+                <LText text="显示人读文本"/>
+              </label>
+            </>
+          )}
 
           {/* ⚠️ 复刻版扩展（真机「常规」页无此两项；真机靠画布拖拽改尺寸）——按验收方口径**明确标注**而非静默保留。
               保留理由：复刻版的数值改尺寸入口在其它页签并不完整（文字对象仅此处可精确输入宽高）。 */}
@@ -2449,10 +2622,12 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                 value={w}
                 onChange={(e) => {
                   setW(e.target.value)
+                  // 文字宽度以对象框 w 为准：编辑宽度时清掉旧模板的 lineWidth，避免重绘仍按旧值折行。
+                  if (type === 'text' && (obj as TextObj).lineWidth !== undefined) onPatch({ lineWidth: undefined } as never)
                   // 方形二维码不允许单独改宽高：改一边另一边跟随；二维码同时反算 X，让码区跟框走。
                   if (type === 'barcode' && isSquareMatrixCode((obj as BarcodeObj).symbology, (obj as BarcodeObj).barcodeOptions)) {
                     setH(e.target.value)
-                    if ((obj as BarcodeObj).symbology === 'qrcode') syncQrXToFrame(parseFloat(e.target.value) || 0)
+                    syncQrXToFrame(parseFloat(e.target.value) || 0)
                   } else if (type === 'barcode' && !isTwoDimensional((obj as BarcodeObj).symbology) && (obj as BarcodeObj).barcodeOptions?.xSizeFixed !== true) {
                     // 一维码改宽 = 连续拉伸（打印转位图）；改高仍只改条高。
                     onPatch({ barcodeStretch: true } as never)
@@ -2461,19 +2636,21 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                 style={numStyle}
               />
             </FormField>
-            <FormField label="高度（毫米）">
-              <input
-                value={h}
-                onChange={(e) => {
-                  setH(e.target.value)
-                  if (type === 'barcode' && isSquareMatrixCode((obj as BarcodeObj).symbology, (obj as BarcodeObj).barcodeOptions)) {
-                    setW(e.target.value)
-                    if ((obj as BarcodeObj).symbology === 'qrcode') syncQrXToFrame(parseFloat(e.target.value) || 0)
-                  }
-                }}
-                style={numStyle}
-              />
-            </FormField>
+            {!(type === 'barcode' && (obj as BarcodeObj).symbology === 'pdf417') && (
+              <FormField label="高度（毫米）">
+                <input
+                  value={h}
+                  onChange={(e) => {
+                    setH(e.target.value)
+                    if (type === 'barcode' && isSquareMatrixCode((obj as BarcodeObj).symbology, (obj as BarcodeObj).barcodeOptions)) {
+                      setW(e.target.value)
+                      syncQrXToFrame(parseFloat(e.target.value) || 0)
+                    }
+                  }}
+                  style={numStyle}
+                />
+              </FormField>
+            )}
           </div>
           {(type === 'line' || type === 'rect' || type === 'ellipse') && (
             <FormField label="线宽（mm）">
@@ -2487,25 +2664,9 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
               />
             </FormField>
           )}
-          {colorPrinterBlocked && (
-            <div data-testid="color-change-printer-note" style={{ gridColumn: '1 / -1', borderTop: '1px solid #ECEBE6', paddingTop: 12, fontSize: 12, color: '#B45309' }}>
-              {L('变色设置不可用：')}{L(VARIABLE_COLOR_UNSUPPORTED_NOTE)}{L('。（')}{L(VARIABLE_COLOR_JUDGE_NOTE)}{L('）')}
-            </div>
-          )}
           {colorChangeEnabled && (
             <div style={{ gridColumn: '1 / -1', borderTop: '1px solid #ECEBE6', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ fontSize: 13, fontWeight: 600, color: '#1A1B1C' }}><LText text="变色设置"/></div>
-              {type === 'image' && (
-                <div data-testid="color-change-image-hint" style={{ fontSize: 12, color: imageColorAllowed ? '#6B7280' : '#B45309' }}>
-                  {imageObj?.imgType === 'datasource'
-                    ? L('数据源图片按单色黑白位图输出，支持可变颜色。')
-                    : imageMono === 'mono'
-                      ? L('已检测：当前图片为单色黑白图片，支持可变颜色。')
-                      : imageMono === 'color'
-                        ? L('已检测：当前图片包含彩色像素，不是单色黑白图片，不能设置可变颜色，仅支持整体颜色。')
-                        : L('图片仅有单色的黑白图片支持可变颜色；无法判定当前图片时按不支持处理。')}
-                </div>
-              )}
               {/* 「颜色变化模式」不在这里重复渲染：同一个 `colorChange.mode` 只由上面「常规」页的
                   `颜色(&C):`（`data-testid=color-change-mode`）一处承载 —— 真机的颜色模式就长在常规页
                   （`颜色(&C):` 值 `固定颜色`，见 DIFF-72），两处入口会让同一个值有两个控件。 */}
@@ -2518,26 +2679,23 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                     </select>
                   </FormField>
                   {(cc?.tableSource ?? 'private') === 'private' ? (
-                    <FormField label="私有索引表" hint="未添加自定义颜色时按预定义索引 0–9 取色；支持颜色名与 #RRGGBB">
+                    <FormField label="私有索引表">
                       <ColorIndexTableEditor values={cc?.privateTable ?? []} onChange={(values) => patchCc({ privateTable: values })} testIdPrefix="color-index-private" />
                     </FormField>
                   ) : (
-                    <FormField label="模板公共索引表" hint="未添加自定义颜色时按预定义索引 0–9 取色；保存到模板共享使用">
+                    <FormField label="模板公共索引表">
                       <ColorIndexTableEditor values={colorIndexDraft} onChange={setColorIndexDraft} testIdPrefix="color-index-shared" />
                     </FormField>
                   )}
                 </>
               )}
               {ccNeedsVariable && imageColorAllowed && (
-                <FormField label={ccMode === 'indexVar' ? '颜色索引变量' : '颜色值变量'} hint="数据库字段名或键盘输入提示标签，其值作为索引值或 RGB 颜色值">
+                <FormField label={ccMode === 'indexVar' ? '颜色索引变量' : '颜色值变量'}>
                   <input data-testid="color-change-variable" value={cc?.variableName ?? ''} onChange={(e) => patchCc({ variableName: e.target.value })} style={fullStyle} />
                 </FormField>
               )}
               {ccNeedsInput && imageColorAllowed && (
-                <FormField
-                  label={ccMode === 'index' ? '颜色索引（输入内容）' : 'RGB 颜色值（输入内容）'}
-                  hint={ccMode === 'index' ? '内容按字符取索引；也可以用“,”或“|”分隔多个值' : '如 #FF0000 或 “#FF0000 | #00FF00”；多个颜色值用“,”或者“|”分隔'}
-                >
+                <FormField label={ccMode === 'index' ? '颜色索引（输入内容）' : 'RGB 颜色值（输入内容）'}>
                   <input data-testid="color-change-input" value={cc?.inputValue ?? ''} onChange={(e) => patchCc({ inputValue: e.target.value })} style={fullStyle} />
                 </FormField>
               )}
@@ -2559,9 +2717,6 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                 </>
               )}
             </div>
-          )}
-          {type === 'group' && (
-            <div style={{ gridColumn: '1 / -1', fontSize: 12, color: '#6B7280' }}><LText text="组合对象：按住 Alt 双击可打开子对象属性；移动/缩放作用于整体。"/></div>
           )}
         </div>
       )}

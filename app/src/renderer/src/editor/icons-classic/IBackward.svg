@@ -1,0 +1,8 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img">
+  <title>向后一层</title>
+  <path d="M3 11h10v8H3z" fill="#e6f0f9" stroke="#405770" stroke-width="1.25" />
+  <path d="M7 14h9v8H7z" fill="#74a6d7" stroke="#405770" stroke-width="1.25" />
+  <g transform="rotate(180 19.5 10)">
+    <path d="M19.5 4l3 4h-1.7v7h-2.6V8h-1.7z" fill="#b86f2f" stroke="#405770" stroke-width="0.75" />
+  </g>
+</svg>

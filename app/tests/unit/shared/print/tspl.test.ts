@@ -161,6 +161,65 @@ describe('TSPL command output', () => {
     expect(humanLine).toMatch(/^TEXT \d+,\d+,"0",0,2,2,0,"SN-1001"$/)
   })
 
+  it('uses each TSPL bitmap font cell width for scaling and centering', () => {
+    // Font4 = 24×32 点阵。6 mm @203dpi ≈ 48 dots → y 倍率 3、x 倍率同为 3
+    // （显示模拟按 heightDots/16 放大；宽度按 24 点/字）。居中偏移 =
+    // (40mm − 2 字 × 24 点 × 3 / 203dpi) / 2 ≈ 11mm → 88 dots。
+    const doc = sampleDoc({
+      objects: [{
+        id: 't', type: 'text', x: 10, y: 10, w: 40, h: 6, rotation: 0,
+        fontFamily: 'Arial', fontSize: 6, bold: false, align: 'center', color: '#000',
+        printerFont: 'Font4', source: { kind: 'constant', value: 'AB' }
+      }]
+    })
+    const { text } = buildCommands(doc, printerConfig({ driver: 'tspl', port: { type: 'file', encoding: 'utf8' }, dpi: 203 }), {
+      count: 1,
+      copy: 1,
+      title: '测试',
+      datasets: {}
+    })
+    expect(text).toContain('TEXT 168,80,"4",0,3,3,0,"AB"')
+  })
+
+  it('centers brand firmware fonts using their catalog cell width in millimetres', () => {
+    // TSS24.BF2 = 24×24 点阵；6 mm @203dpi ≈ 48 dots → 2 倍。
+    // 两字宽 = 2 × 24 × 2 / 203dpi ≈ 12mm；居中偏移 (40−12)/2 = 14mm → 112 dots。
+    const doc = sampleDoc({
+      objects: [{
+        id: 't', type: 'text', x: 10, y: 10, w: 40, h: 6, rotation: 0,
+        fontFamily: 'Arial', fontSize: 6, bold: false, align: 'center', color: '#000',
+        printerFont: 'TSS24.BF2', source: { kind: 'constant', value: 'AB' }
+      }]
+    })
+    const { text } = buildCommands(doc, printerConfig({ driver: 'tspl', port: { type: 'file', encoding: 'utf8' }, dpi: 203 }), {
+      count: 1,
+      copy: 1,
+      title: '测试',
+      datasets: {}
+    })
+    expect(text).toContain('TEXT 192,80,"TSS24.BF2",0,2,2,0,"AB"')
+  })
+
+  it('centers text wider than its box instead of clamping at the box left edge', () => {
+    // 现场模板：8 个字符、框宽 16.5mm、Font2、4mm 居中对齐。
+    // Font2 = 12×20；4mm @203dpi = 32 dots → 2 倍；字宽 8×12×2 = 192 dots ≈ 24mm。
+    // 居中起点 = 5.13 + (16.5 − 24.02)/2 = 1.37mm → 11 dots（旧实现钳成 41 dots）。
+    const doc = sampleDoc({
+      objects: [{
+        id: 't', type: 'text', x: 5.13, y: 0, w: 16.5, h: 4.64, rotation: 0,
+        fontFamily: 'Courier New', fontSize: 4, bold: false, align: 'center', color: '#000',
+        printerFont: 'Font2', source: { kind: 'constant', value: '12345678' }
+      }]
+    })
+    const { text } = buildCommands(doc, printerConfig({ driver: 'tspl', port: { type: 'file', encoding: 'utf8' }, dpi: 203 }), {
+      count: 1,
+      copy: 1,
+      title: '测试',
+      datasets: {}
+    })
+    expect(text).toContain('TEXT 11,0,"2",0,2,2,0,"12345678"')
+  })
+
   it('scales a large human-readable font by bitmap multiples', () => {
     const doc = sampleDoc()
     doc.objects[2] = { ...doc.objects[2], fontSize: 12 } as LabelDoc['objects'][number]

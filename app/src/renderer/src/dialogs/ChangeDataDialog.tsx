@@ -97,7 +97,6 @@ export default function ChangeDataDialog({ obj, onPatch, onClose }: Props) {
         position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.25)', zIndex: 2000,
         display: 'flex', alignItems: 'center', justifyContent: 'center'
       }}
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
     >
       <div data-testid="change-data-dialog" style={{ background: '#fff', borderRadius: 10, width: 440, maxWidth: '94vw', boxShadow: '0 8px 30px rgba(0,0,0,0.18)', overflow: 'hidden' }}>
         <div style={{ padding: '12px 16px', borderBottom: '1px solid #ECEBE6', fontSize: 14, fontWeight: 600, color: '#1A1B1C' }}>

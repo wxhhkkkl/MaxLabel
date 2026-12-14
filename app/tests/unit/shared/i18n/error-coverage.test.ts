@@ -32,6 +32,11 @@ function exactMessages(source: string): string[] {
 }
 
 describe('localized error catalog', () => {
+  it('translates the printer port validation messages shown in printer settings', () => {
+    expect(localizeErrorText('en-US', '请选择 USB 打印机端口（可点「刷新USB端口」重新枚举）'))
+      .toBe('Select a USB printer port (use "Refresh USB ports" to scan again)')
+  })
+
   it('translates every fixed user-facing error thrown by import/print/render modules', () => {
     const missing = ERROR_MODULES.flatMap((file) => {
       const source = readFileSync(resolve(APP_ROOT, file), 'utf8')

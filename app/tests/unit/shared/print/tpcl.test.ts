@@ -78,7 +78,10 @@ describe('TPCL command output', () => {
       } as typeof base
       return resolvePrintScene(doc, dataCtx())
     }
-    expect(buildTPCL(barcodeScene('ean13', '123456789012', '2'), printer, [])).toMatch(/,7,1,/)
+    const ean = buildTPCL(barcodeScene('ean13', '123456789012', '2'), printer, [])
+    expect(ean).toMatch(/,7,1,/)
+    // 原生指令数据是「主码数据 + 附加码」，不带主码校验位。
+    expect(ean).toContain('=00012345678912')
     expect(buildTPCL(barcodeScene('upca', '123456789012', '5'), printer, [])).toMatch(/,M,1,/)
   })
 

@@ -4,7 +4,8 @@ import type { Dataset, DataSource, DbConnectionConfig, LabelObject, SerialSource
 import { serialText } from '../types'
 import FontSizeInput from './FontSizeInput'
 import { COMMON_FONT_SIZE_PRESETS, PT_TO_MM } from './fontSizePt'
-import { BARCODE_TYPES, isCommonBarcode } from './barcodeTypes'
+import { BARCODE_TYPES, isCommonBarcode, isSquareMatrixCode } from './barcodeTypes'
+import { barcodeTypeReset } from '../features/object-properties/barcodeTypeReset'
 import { useI18n } from '../features/i18n/useI18n'
 import { useSystemFonts } from '../features/fonts/useSystemFonts'
 import { useEntitlements } from '../features/entitlement/useEntitlements'
@@ -148,7 +149,7 @@ function DataSourceEditor({
       </select>
 
       {kind === 'constant' && (
-        <input value={source.value} onChange={(e) => onChange({ kind: 'constant', value: e.target.value })} style={inputStyle} placeholder={L('内容')} />
+        <input value={source.value} onChange={(e) => onChange({ ...source, value: e.target.value })} style={inputStyle} placeholder={L('内容')} />
       )}
 
       {kind === 'serial' && (
@@ -389,7 +390,21 @@ function BarcodeSymbologyFields({
 }) {
   return (
     <Field label="码制">
-      <select value={obj.symbology} onChange={(e) => onPatch({ symbology: e.target.value })} style={inputStyle}>
+      <select
+        value={obj.symbology}
+        onChange={(e) => {
+          const next = e.target.value
+          // 与属性对话框同一口径：换码制时丢弃上一个码制的全部选项，恢复新码制默认值。
+          const reset = barcodeTypeReset(next)
+          if (isSquareMatrixCode(next)) {
+            const side = Math.min(obj.w, obj.h)
+            onPatch({ ...reset, w: side, h: side } as never)
+          } else {
+            onPatch(reset as never)
+          }
+        }}
+        style={inputStyle}
+      >
         {BARCODE_TYPES.map((b) => (
           <option key={b.bcid} value={b.bcid} disabled={!allowExtended && !isCommonBarcode(b.bcid)}>
             {b.label}

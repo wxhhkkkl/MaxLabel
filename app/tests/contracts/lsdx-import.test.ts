@@ -1125,7 +1125,7 @@ describe('原版 .lsdx import', () => {
     for (const [name, driver, warned] of cases) {
       const imported = await importLsdx(xml(name), 'printer.lsdx')
       expect(imported.doc.printer?.driver, name).toBe(driver)
-      expect(imported.warnings.some((warning) => warning.includes('暂未支持')), name).toBe(warned)
+      expect(imported.warnings.some((warning) => warning.includes('指令集') || warning.includes('未找到或未识别打印机')), name).toBe(warned)
     }
   })
 

@@ -106,7 +106,6 @@ export default function TemplateSaveDialog({
       title={t('templateLibrary.save.title')}
       testId="template-save-dialog"
       width={680}
-      closeOnBackdrop={false}
       trapFocus
       onClose={() => { if (!busy) onClose() }}
       footer={(

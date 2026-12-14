@@ -39,6 +39,8 @@ export interface VectorBarcodeFragment {
   height: number
   /** 码区（不含人读文字）的自然高度，用于“码区 = 对象框”的等比放置。 */
   symbolHeight?: number
+  /** 条码柱体（不含人读文字/静区）的自然宽度（像素）。 */
+  symbolWidthPx?: number
 }
 
 let vectorBarcodeSerial = 0
@@ -157,7 +159,7 @@ export async function barcodeToSvgFragment(
   if (options.wideRatio && options.wideRatio > 0) xmod.w2n = options.wideRatio
   const toSvg = (bwipjs as unknown as { toSVG: (options: Record<string, unknown>) => string }).toSVG
   if (typeof toSvg !== 'function') throw new Error('当前 bwip-js 版本不支持矢量条码')
-  const symbolSize = Math.max(2, heightMm - (options.reductionMm ?? 0) - (metrics && !isSquareMatrixCode(symbology, options.barcodeOptions) ? humanTextBlockMm(hriStyle!, options.barcodeOptions) : 0))
+  const symbolSize = Math.max(2, heightMm - (metrics && !isSquareMatrixCode(symbology, options.barcodeOptions) ? humanTextBlockMm(hriStyle!, options.barcodeOptions) : 0))
   const targetWidthMm = options.barcodeStretch && options.widthMm
     ? options.widthMm
     : barcodeTargetWidthMm(bwipjs, symbology, rb, options, options.widthMm, options.renderDpi)
@@ -169,7 +171,7 @@ export async function barcodeToSvgFragment(
     ...(targetWidthMm ? { width: targetWidthMm } : {}),
     includetext: customText ? false : options.showText === true,
     ...xmod,
-    ...toBwipOptions(rb.bcid, rb.text, options)
+    ...toBwipOptions(rb.bcid, rb.text, { ...options, bwipjs })
   })
   const prefix = `mlvb${vectorBarcodeSerial++}_`
   const namespaced = namespaceIds(svg, prefix)
@@ -203,5 +205,5 @@ export async function barcodeToSvgFragment(
   const humanText = metrics ? humanTextMarkup(metrics, hriStyle!, color, textLeft, textY) : ''
   const background = transparent ? '' : `<rect x="0" y="0" width="${width}" height="${height}" fill="#ffffff"/>`
   const markup = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${background}<svg x="${barX}" y="${barY}" width="${renderBarWidth}" height="${bar.height}" viewBox="0 0 ${bar.width} ${bar.height}">${barInner}</svg>${humanText}</svg>`
-  return { markup, width, height, symbolHeight: bar.height }
+  return { markup, width, height, symbolHeight: bar.height, symbolWidthPx: bar.width }
 }

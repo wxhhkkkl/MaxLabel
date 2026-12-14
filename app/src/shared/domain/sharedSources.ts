@@ -1,4 +1,5 @@
 import type { DataSource } from './datasource'
+import { findObjectById, updateObjectById } from './objects'
 import type { GroupObj, LabelObject } from './objects'
 
 interface SharedHolder {
@@ -48,4 +49,19 @@ export function propagateSharedSources(objects: readonly LabelObject[], saved: L
 
   const mapped = objects.map(visit)
   return mapped.some((object, index) => object !== objects[index]) ? mapped : (objects as LabelObject[])
+}
+
+/**
+ * 应用对象补丁；补丁改动了数据源时，把结果按共享变量名同步到其它对象。
+ * 属性面板、修改数据等入口都经过这里，保证「改一个共享变量 = 所有同名对象一起变」。
+ */
+export function updateObjectWithSharedSources(
+  objects: readonly LabelObject[],
+  id: string,
+  patch: Partial<LabelObject>
+): LabelObject[] {
+  const updated = updateObjectById(objects as LabelObject[], id, patch)
+  if (!('source' in patch) && !('subSources' in patch)) return updated
+  const saved = findObjectById(updated, id)
+  return saved ? propagateSharedSources(updated, saved) : updated
 }

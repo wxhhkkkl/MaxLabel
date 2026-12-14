@@ -1,4 +1,6 @@
 import { loadPorts } from './portsCache'
+import { loadPrinterList, peekPrinterList } from './printerCache'
+import { openPrinterSettingsEntry } from '../printers/windowsDriverSettings'
 import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n/useI18n'
 import { localizeErrorText } from '../../../../shared/i18n/errors.en-US'
@@ -109,8 +111,6 @@ export interface ModalHostProps {
   onOptionsSave: (options: AppOptions) => void
   onPatchDoc: (patch: Partial<LabelDoc>) => void
   onUpdateObject: (patch: Partial<LabelObject>) => void
-  /** 对象属性「确定」提交后：按共享变量名把最新设置同步到其它对象。 */
-  onObjectCommit: (object: LabelObject) => void
   onKeyOrderSave: (order: string[]) => void
   onLocate: (index: number) => void
   onPreview: () => void
@@ -125,7 +125,6 @@ export interface ModalHostProps {
   printStartRecord: number
   setPrintStartRecord: (value: number) => void
   printStartLabel: number
-  printPageLabelCount?: number
   setPrintStartLabel: (value: number) => void
   printAdvanced: PrintAdvancedOptions
   setPrintAdvanced: (patch: Partial<PrintAdvancedOptions>) => void
@@ -266,6 +265,21 @@ export default function ModalHost(props: ModalHostProps) {
     setPrinterSettingsOverride(null)
     props.setModal(next)
   }
+  /** 打印对话框「打印机属性」：Windows 驱动队列弹驱动自己的首选项，其它端口进应用内设置页。 */
+  const openPrinterProperties = async () => {
+    const printers = peekPrinterList()?.printers ?? (await loadPrinterList()).printers
+    await openPrinterSettingsEntry(props.printer, printers, {
+      openAppSettings: () => openPrinterSettings(),
+      openDriverSettings: (payload) => {
+        // 旧 preload 进程里没有这个方法：明确提示重启，而不是抛 raw TypeError。
+        if (typeof window.maxlabel.openPrinterDriverSettings !== 'function') {
+          return Promise.resolve({ ok: false, message: t('print.windowsSettingsUnsupported') })
+        }
+        return window.maxlabel.openPrinterDriverSettings(payload)
+      },
+      onError: (message) => props.onMsg(message || t('print.windowsSettingsFailed'))
+    })
+  }
   return (
     <>
       {props.modal === 'new' && <NewLabelDialog defaultW={props.options.defaultLabelW} defaultH={props.options.defaultLabelH} defaultShape={props.options.labelShape} onSelect={props.onNew} onClose={close} onPrinterSettings={openPrinterSettings} onInstallPrinter={() => openPrinterInstall('new')} mallContext={props.options.mallBaseUrl ? { baseUrl: props.options.mallBaseUrl, tenantId: props.options.mallTenantId } : undefined} />}
@@ -306,14 +320,14 @@ export default function ModalHost(props: ModalHostProps) {
       {props.modal === 'license' && <LicenseDialog onClose={close} />}
       {props.modal === 'tpllib' && <TemplateLibDialog onClose={() => { close(); props.onRefreshLibrary() }} onOpen={props.onOpenLib} docName={props.activeDoc?.name} docJson={props.activeDoc ? JSON.stringify(props.activeDoc) : undefined} onOpenJson={props.onOpenJson} onSaveCurrent={props.onSaveCurrent} onMsg={props.onMsg} />}
       {props.modal === 'options' && <OptionsDialog options={props.options} onSave={props.onOptionsSave} onClose={close} onHelp={() => props.onHelp('start')} />}
-      {props.modal === 'props' && props.activeDoc && props.selectedObj && <ObjectPropsDialog obj={props.selectedObj} datasets={props.activeDoc.datasets ?? {}} connections={props.activeDoc.connections ?? {}} allowMultipleDatabaseConnections={props.options.useMultipleDatabaseConnections} onPatch={props.onUpdateObject} onCommit={props.onObjectCommit} onClose={close} initialTab={props.propsTab} colorIndexTable={props.activeDoc.colorIndexTable} onPatchDoc={props.onPatchDoc} labelWidthMm={props.activeDoc.widthMm} labelHeightMm={props.activeDoc.heightMm} printerSupportsColor={printerSupportsVariableColor(props.printer)} printerDriver={props.printer.driver} printerBrand={printerBrandOf(props.printer)} printerDpi={props.printer.dpi} printerPortType={props.printer.port.type} docSharedNames={sharedNamesOf(props.activeDoc)} layers={props.activeDoc.layers ?? []} docKeyboardLabels={collectKeyboardLabels(props.activeDoc)} onHelp={() => props.onHelp('object')} />}
+      {props.modal === 'props' && props.activeDoc && props.selectedObj && <ObjectPropsDialog obj={props.selectedObj} datasets={props.activeDoc.datasets ?? {}} connections={props.activeDoc.connections ?? {}} allowMultipleDatabaseConnections={props.options.useMultipleDatabaseConnections} onPatch={props.onUpdateObject} onClose={close} initialTab={props.propsTab} colorIndexTable={props.activeDoc.colorIndexTable} onPatchDoc={props.onPatchDoc} labelWidthMm={props.activeDoc.widthMm} labelHeightMm={props.activeDoc.heightMm} printerSupportsColor={printerSupportsVariableColor(props.printer)} printerDriver={props.printer.driver} printerBrand={printerBrandOf(props.printer)} printerDpi={props.printer.dpi} printerPortType={props.printer.port.type} mediaType={props.activeDoc.layout?.mediaType} docSharedNames={sharedNamesOf(props.activeDoc)} layers={props.activeDoc.layers ?? []} docKeyboardLabels={collectKeyboardLabels(props.activeDoc)} onHelp={() => props.onHelp('object')} />}
       {props.modal === 'changedata' && props.selectedObj && <ChangeDataDialog obj={props.selectedObj} onPatch={props.onUpdateObject} onClose={close} />}
       {props.modal === 'feedback' && <FeedbackDialog onClose={close} />}
       {props.modal === 'importwarn' && <ImportWarningDialog warnings={props.importWarnings} onClose={close} />}
       {props.modal === 'getstarted' && <GetStartedDialog onClose={close} onNew={props.onRequestNew} onPrinter={() => props.setModal('printer')} onEdit={() => { const first = props.tabs.find((tab) => tab.key !== props.startKey); props.onSetActive(first ? first.key : props.active) }} onPreview={props.onPreview} />}
       {props.modal === 'customizeToolbar' && <CustomizeToolbarDialog layout={props.options.toolbarLayout} onApply={(layout) => { const next = { ...props.options, toolbarLayout: layout }; saveOptions(next); props.onOptionsSave(next); close() }} onClose={close} />}
       {props.modal === 'history' && <PrintHistoryDialog onClose={close} />}
-      {props.modal === 'print' && props.activeDoc && <PrintDialog title={props.printTitle} printerLabel={props.printPrinterLabel} printerPosition={props.printPrinterPosition} commandOutput={props.printer.port.type !== 'driver'} count={props.printCount} setCount={props.setPrintCount} copies={props.printCopies} setCopies={props.setPrintCopies} recordTotal={printRecordTotal(props.activeDoc.datasets, props.dbRecordCount)} startRecord={props.printStartRecord} setStartRecord={props.setPrintStartRecord} startLabel={props.printStartLabel} setStartLabel={props.setPrintStartLabel} pageLabelCount={props.printPageLabelCount} datasetFields={props.dbCols} advanced={props.printAdvanced} setAdvanced={props.setPrintAdvanced} onPrinterProperties={() => openPrinterSettings()} onPreview={() => { props.setModal(null); props.onPreview() }} onTestPrint={() => { props.setModal(null); props.onTestPrint() }} onHelp={() => props.onHelp('print')} onClose={close} onPrint={props.onPrint} />}
+      {props.modal === 'print' && props.activeDoc && <PrintDialog title={props.printTitle} printerLabel={props.printPrinterLabel} printerPosition={props.printPrinterPosition} commandOutput={props.printer.port.type !== 'driver'} count={props.printCount} setCount={props.setPrintCount} copies={props.printCopies} setCopies={props.setPrintCopies} recordTotal={printRecordTotal(props.activeDoc.datasets, props.dbRecordCount)} startRecord={props.printStartRecord} setStartRecord={props.setPrintStartRecord} startLabel={props.printStartLabel} setStartLabel={props.setPrintStartLabel} labelLayout={props.activeDoc.layout} datasetFields={props.dbCols} advanced={props.printAdvanced} setAdvanced={props.setPrintAdvanced} onPrinterProperties={() => void openPrinterProperties()} onPreview={() => { props.setModal(null); props.onPreview() }} onTestPrint={() => { props.setModal(null); props.onTestPrint() }} onHelp={() => props.onHelp('print')} onClose={close} onPrint={props.onPrint} />}
       {props.modal === 'keyorder' && props.activeDoc && <KeyInputOrderDialog doc={props.activeDoc} onSave={props.onKeyOrderSave} onClose={close} />}
       {props.modal === 'locate' && <LocateRecordDialog total={props.dbRecordCount} dsCols={props.dbCols} dsRows={props.dbRows} currentIndex={props.dbCurrentIndex} onLocate={props.onLocate} onClose={close} />}
       {props.modal === 'weigh' && <WeighDialog onClose={close} />}

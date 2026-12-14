@@ -11,6 +11,7 @@
 
 import type { PrinterConfig } from '../domain/printer'
 import type { MonoBitmap } from '../domain/units'
+import { nativeEanAddonValue } from '../domain/barcodeCharset'
 import { barcodeHumanTextBlockMm, type BarcodeObj, type TextObj } from '../domain/objects'
 import type { ResolvedPrintScene } from './scene'
 import { pushProtocolWarning, type WarningTarget } from './warnings'
@@ -120,11 +121,12 @@ function tpclBarcodeCommands(field: string, bar: BarcodeObj, value: string, type
   const textBlockMm = bar.showText ? barcodeHumanTextBlockMm(bar, bar.barcodeOptions) : 0
   const height = Math.max(1, Math.min(9999, Math.round(Math.max(0.1, bar.h - textBlockMm) * 10)))
   // 真机 golden：Code128 纯数字偶数长度时用 >5 显式 Start Code C。
-  const data = bar.symbology === 'code128' && /^\d+$/.test(value) && value.length % 2 === 0
-    ? '>5' + value
+  const nativeValue = nativeEanAddonValue(bar.symbology, value, bar.barcodeOptions?.eanAddon)
+  const data = bar.symbology === 'code128' && /^\d+$/.test(nativeValue) && nativeValue.length % 2 === 0
+    ? '>5' + nativeValue
     : bar.symbology === 'codabar'
-      ? `${(bar.barcodeOptions?.codabarStart ?? 'a').toUpperCase()}${value}${(bar.barcodeOptions?.codabarStop ?? 'a').toUpperCase()}`
-      : value
+      ? `${(bar.barcodeOptions?.codabarStart ?? 'a').toUpperCase()}${nativeValue}${(bar.barcodeOptions?.codabarStop ?? 'a').toUpperCase()}`
+      : nativeValue
   return [frame(`XB${field};${mm01(bar.x)},${mm01(bar.y)},${type},1,${String(module).padStart(2, '0')},0,${String(height).padStart(4, '0')},+0000000000,000,0,00=${data}`)]
 }
 

@@ -21,6 +21,17 @@ const KIND_BADGES: Record<string, { glyph: string; color: string }> = {
   script: { glyph: '{}', color: '#C53030' }
 }
 
+/**
+ * 子串列表的进程内剪贴板：复制/粘贴只在应用内用，不写系统剪贴板。
+ * 放在模块级，关闭再打开属性框仍能粘贴（与常见条码软件的“复制子串”一致）。
+ */
+let sourceClipboard: DataSource | null = null
+
+function cloneSource(source: DataSource): DataSource {
+  if (typeof structuredClone === 'function') return structuredClone(source)
+  return JSON.parse(JSON.stringify(source)) as DataSource
+}
+
 interface Props {
   source: DataSource
   subSources?: DataSource[]
@@ -51,8 +62,10 @@ interface Props {
  * └───────────────────────────────────────────────┘
  * ```
  *
- * 列表第一项是对象的主数据源，其余是附加数据源（子串）——对象数据 = 它们依次连接，
- * 底部「示例」把连接结果摊开，当前编辑的那一段高亮。
+ * 列表第一项在模型里是主数据源 `source`，其余是附加数据源 `subSources`；对象数据 =
+ * 它们按列表顺序依次连接。列表里的每一项（包括第一项）都可以上下调整顺序：移动第一项时
+ * 把新的第一项提升为 `source`，旧主数据源转为子串。底部「示例」把连接结果摊开，
+ * 当前编辑的那一段高亮。
  */
 export default function BarcodeSourcePage({
   source,
@@ -70,6 +83,7 @@ export default function BarcodeSourcePage({
   const L = (text: string) => localizePropertyLabel(text, language)
   const [selected, setSelected] = useState(0)
   const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [canPaste, setCanPaste] = useState(sourceClipboard !== null)
 
   // 老模板里的 subSources 可能是稀疏数组，undefined 混进来会让 `entry.kind` 直接炸。
   const entries = useMemo(() => [source, ...subSources].filter((entry): entry is DataSource => Boolean(entry)), [source, subSources])
@@ -99,15 +113,33 @@ export default function BarcodeSourcePage({
     setSelected(Math.max(0, index - 1))
   }
 
-  const moveSubstring = (dir: -1 | 1) => {
-    if (index === 0) return
-    const target = index - 1 + dir
-    if (target < 0 || target >= subSources.length) return
-    const list = subSources.slice()
-    const [item] = list.splice(index - 1, 1)
+  const moveEntry = (dir: -1 | 1) => {
+    const target = index + dir
+    if (target < 0 || target >= entries.length) return
+    // 列表第一项在模型里存为 source；移动它时把新的第一项提升为 source，
+    // 旧主数据源落到 subSources，连接顺序与列表一致（LabelShop 的每个子串都可调整顺序）。
+    const list = entries.slice()
+    const [item] = list.splice(index, 1)
     list.splice(target, 0, item)
+    const first = list[0]
+    if (!first) return
+    onPatch({ source: first, subSources: list.slice(1) } as never)
+    setSelected(target)
+  }
+
+  const copySubstring = () => {
+    sourceClipboard = cloneSource(current)
+    setCanPaste(true)
+  }
+
+  const pasteSubstring = () => {
+    if (!sourceClipboard) return
+    // 选中主数据源时插到子串最前面；选中某个子串时插在它后面。
+    const insertAt = index === 0 ? 0 : index
+    const list = subSources.slice()
+    list.splice(insertAt, 0, cloneSource(sourceClipboard))
     onPatch({ subSources: list } as never)
-    setSelected(target + 1)
+    setSelected(insertAt + 1)
   }
 
   // 列表与「示例」都显示**按当前格式解析出来的结果**（日期/时间按各自格式、序列号按当前值）；
@@ -117,7 +149,7 @@ export default function BarcodeSourcePage({
   const previews = entries.map((entry) =>
     entry.kind === 'script' ? sourcePreview(entry) : (resolveSourceText(entry) || sourcePreview(entry))
   )
-  const toolbarButton = { padding: '2px 8px', borderRadius: 4, border: '1px solid #D5D4CD', background: '#fff', color: '#4B5563', cursor: 'pointer', fontSize: 12, fontFamily: 'inherit' } as const
+  const toolbarButton = { padding: '2px 0', textAlign: 'center', borderRadius: 4, border: '1px solid #D5D4CD', background: '#fff', color: '#4B5563', cursor: 'pointer', fontSize: 12, fontFamily: 'inherit' } as const
 
   return (
     <div data-testid="barcode-source-page" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -181,11 +213,13 @@ export default function BarcodeSourcePage({
               </div>
             ))}
           </div>
-          <div style={{ display: 'flex', gap: 4, marginTop: 4 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0, 1fr))', gap: 3, marginTop: 4 }}>
             <button type="button" data-testid="source-substring-add" title={L('添加子串')} onClick={addSubstring} style={toolbarButton}>＋</button>
             <button type="button" data-testid="source-substring-remove" title={L('删除子串')} disabled={index === 0} onClick={removeSubstring} style={{ ...toolbarButton, color: index === 0 ? '#C0BEB5' : '#D4380D', cursor: index === 0 ? 'default' : 'pointer' }}>×</button>
-            <button type="button" data-testid="source-substring-up" title={L('上移')} disabled={index === 0} onClick={() => moveSubstring(-1)} style={{ ...toolbarButton, color: index === 0 ? '#C0BEB5' : '#4B5563' }}>↑</button>
-            <button type="button" data-testid="source-substring-down" title={L('下移')} disabled={index === 0} onClick={() => moveSubstring(1)} style={{ ...toolbarButton, color: index === 0 ? '#C0BEB5' : '#4B5563' }}>↓</button>
+            <button type="button" data-testid="source-substring-up" title={L('上移')} disabled={index === 0} onClick={() => moveEntry(-1)} style={{ ...toolbarButton, color: index === 0 ? '#C0BEB5' : '#4B5563' }}>↑</button>
+            <button type="button" data-testid="source-substring-down" title={L('下移')} disabled={index === entries.length - 1} onClick={() => moveEntry(1)} style={{ ...toolbarButton, color: index === entries.length - 1 ? '#C0BEB5' : '#4B5563', cursor: index === entries.length - 1 ? 'default' : 'pointer' }}>↓</button>
+            <button type="button" data-testid="source-substring-copy" title={L('复制')} onClick={copySubstring} style={toolbarButton}>⧉</button>
+            <button type="button" data-testid="source-substring-paste" title={L('粘贴')} disabled={!canPaste} onClick={pasteSubstring} style={{ ...toolbarButton, color: canPaste ? '#4B5563' : '#C0BEB5', cursor: canPaste ? 'pointer' : 'default' }}>📋</button>
           </div>
         </div>
 

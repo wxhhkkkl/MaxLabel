@@ -1,0 +1,15 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img">
+  <title>插入数据</title>
+  <defs>
+    <linearGradient id="01-classic-IData-paint-0" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#F6FAFF" />
+      <stop offset=".48" stop-color="#ADBED0" />
+      <stop offset="1" stop-color="#5D718A" />
+    </linearGradient>
+  </defs>
+  <path d="M4 6h16v13c0 2-3.6 3.5-8 3.5S4 21 4 19z" fill="url(#01-classic-IData-paint-0)" stroke="#506579" />
+  <path d="M4 11c0 4.5 16 4.5 16 0M4 16c0 4.5 16 4.5 16 0" stroke="#506579" />
+  <path d="M5 12.8c2.6 2.4 11.9 2.4 14 0M5 17.8c2.6 2.4 11.9 2.4 14 0" stroke="#EFF6FF" opacity=".8" />
+  <ellipse cx="12" cy="6" rx="8" ry="3.5" fill="#CCD9E5" stroke="#506579" />
+  <path d="M6.5 5.6c2.2-2 8.6-2 11 0" stroke="#FFF" />
+</svg>

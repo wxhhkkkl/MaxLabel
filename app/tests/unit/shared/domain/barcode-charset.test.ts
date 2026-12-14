@@ -110,8 +110,9 @@ check('B-113 Code 39 可表示 44 个符号且内容合法时通过', () => {
   assert.strictEqual(validateBarcodeContent('code39', 'A B$/+%').ok, true)
 })
 
-check('B-113 Code 39 的「*」仅作启始符和终止符，出现在数据里要报错', () => {
-  const r = validateBarcodeContent('code39', '*ABC*')
+check('B-113 Code 39 外层的「*」视为启始符和终止符，数据中间的「*」才报错', () => {
+  assert.strictEqual(validateBarcodeContent('code39', '*ABC*').ok, true)
+  const r = validateBarcodeContent('code39', 'AB*CD')
   assert.strictEqual(r.ok, false)
   assert.match(r.message, /启始符和终止符/)
 })

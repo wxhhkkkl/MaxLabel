@@ -76,7 +76,6 @@ export default function PdfImportDialog({ fileName, data, labelWidthMm, labelHei
     <div
       data-testid="pdf-import-dialog"
       style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.25)', zIndex: 2100, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-      onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel() }}
     >
       <div style={{ width: 520, maxWidth: '94vw', maxHeight: '90vh', background: '#fff', borderRadius: 10, boxShadow: '0 10px 36px rgba(0,0,0,0.22)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <div style={{ padding: '12px 16px', borderBottom: '1px solid #ECEBE6', fontSize: 14, fontWeight: 600, color: '#1A1B1C' }}>

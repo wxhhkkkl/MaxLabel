@@ -1,0 +1,18 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img">
+  <title>适应高度</title>
+  <defs>
+    <linearGradient id="01-classic-IFitHeight-paint-0" x1="0" y1="0" x2=".25" y2="1">
+      <stop stop-color="#FFFFFF" />
+      <stop offset=".48" stop-color="#EDF3FA" />
+      <stop offset="1" stop-color="#B3C5DA" />
+    </linearGradient>
+    <linearGradient id="01-classic-IFitHeight-paint-1" x1="0" y1="0" x2=".25" y2="1">
+      <stop stop-color="#B0E4FF" />
+      <stop offset=".48" stop-color="#579BDE" />
+      <stop offset="1" stop-color="#24558F" />
+    </linearGradient>
+  </defs>
+  <rect x="2.5" y="3.5" width="19" height="17" rx="1.2" fill="url(#01-classic-IFitHeight-paint-0)" stroke="#546D87" />
+  <path d="M4 5h16M4 5v14" stroke="#FFF" />
+  <path d="m12 5.5 3.5 4h-2.4v5h2.4l-3.5 4-3.5-4h2.4v-5H8.5z" fill="url(#01-classic-IFitHeight-paint-1)" stroke="#385C81" stroke-width=".65" />
+</svg>

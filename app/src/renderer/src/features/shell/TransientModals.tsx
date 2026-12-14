@@ -4,7 +4,7 @@ import { useI18n } from '../i18n/useI18n'
 export function PreviewModal({ url, label, onClose }: { url: string; label: string; onClose: () => void }) {
   const { t } = useI18n()
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }} onClick={onClose}>
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }}>
       <div style={{ background: '#fff', padding: 20, borderRadius: 12, maxWidth: '92vw', maxHeight: '92vh', overflow: 'auto', boxShadow: '0 8px 40px rgba(0,0,0,0.3)' }} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
           <div style={{ fontSize: 14, fontWeight: 600 }}>{t('transient.previewTitle', { label })}</div>
@@ -27,7 +27,6 @@ export function EnterpriseRenewNotice({ onClose }: { onClose: () => void }) {
       role="dialog"
       aria-modal="true"
       style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 120 }}
-      onClick={onClose}
     >
       <div style={{ background: '#fff', padding: 20, borderRadius: 12, width: 380, maxWidth: '92vw', boxShadow: '0 8px 40px rgba(0,0,0,0.3)' }} onClick={(event) => event.stopPropagation()}>
         <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}>{t('start.renewEnterpriseTitle')}</div>
@@ -53,7 +52,6 @@ export function PrintOutOfBoundsNotice({ count, onCancel, onContinue }: {
       role="dialog"
       aria-modal="true"
       style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 120 }}
-      onClick={onCancel}
     >
       <div style={{ background: '#fff', padding: 20, borderRadius: 12, width: 420, maxWidth: '92vw', boxShadow: '0 8px 40px rgba(0,0,0,0.3)' }} onClick={(event) => event.stopPropagation()}>
         <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}>{t('print.outOfBoundsTitle')}</div>
@@ -80,7 +78,7 @@ export function KeyboardInputModal({ labels, initial, onClose, onSubmit, onHelp,
   })
   const submit = () => onSubmit(vals)
   return (
-    <div data-testid="keyboard-input-modal" role="dialog" aria-modal="true" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 110 }} onClick={onClose}>
+    <div data-testid="keyboard-input-modal" role="dialog" aria-modal="true" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 110 }}>
       <div style={{ background: '#fff', padding: 20, borderRadius: 12, width: 380, maxWidth: '92vw', boxShadow: '0 8px 40px rgba(0,0,0,0.3)' }} onClick={(e) => e.stopPropagation()}>
         <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}>{t('transient.promptTitle')}</div>
         <form onSubmit={(event) => { event.preventDefault(); submit() }}>

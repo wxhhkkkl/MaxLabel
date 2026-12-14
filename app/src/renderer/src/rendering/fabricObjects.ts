@@ -10,13 +10,17 @@ import { barcodeToSvgFragment } from '../print/vectorBarcode'
 import { barcodeHasQrIcon } from '../editor/qrIcon'
 import { VectorUnsupportedError } from '../print/vectorSupport'
 import { layoutTextForEditor } from '../print/nativeText'
-import { gdiFontFamily, nativeTextAppliesSmall } from '../../../shared/print/nativeText'
-import { printerFontDisplayFamily, printerFontSimulation } from '../../../shared/print/printerFontCatalog'
+import { charSpacingPermille, gdiFontFamily, nativeTextAppliesSmall } from '../../../shared/print/nativeText'
+import { fitSingleLineJustify } from '../../../shared/print/justifyText'
+import { printerFontDisplayFamily, printerFontEntry, printerFontSimulation, tsplBitmapFontDisplayMm } from '../../../shared/print/printerFontCatalog'
+import type { PrinterConfig } from '../../../shared/domain/printer'
+import { printerBrandOf } from '../features/shell/installedPrinters'
 import { buildFragmentOps, drawFragmentOps, type FragmentOp } from './svgFragmentDraw'
 import { lineHeightFactorForText } from './textMetrics'
 
 export interface ObjectRenderOptions {
   ctx?: DataCtx
+  printer?: PrinterConfig
   colorTable?: string[]
   /** Output excludes editor-only objects and fails on missing resources. */
   output?: boolean
@@ -42,6 +46,23 @@ export interface ObjectRenderOptions {
   nativeTextDpi?: number
 }
 
+export function withPrinterDisplayFont<T extends { printerFont?: string; fontFamily?: string; fontSize?: number }>(object: T, printer?: PrinterConfig): T {
+  if (!object.printerFont) return object
+  const entry = printer && printerFontEntry(object.printerFont, printer.driver, printerBrandOf(printer))
+  // 旧模板可能引用自定义固件字库。只有目录匹配或可识别的旧字库名才覆盖文档字体。
+  const fontFamily = entry?.displayFamily ?? printerFontDisplayFamily(object.printerFont)
+  let next: T = fontFamily ? { ...object, fontFamily } : object
+  // 点阵字库的显示字号也要跟打印一致：所有渲染路径（画布、预览、GDI/位图回退）
+  // 共用同一个模拟字号，否则预览和画布会一大一小。
+  const simulator = printerFontSimulation(object.printerFont)
+  if (simulator && typeof object.fontSize === 'number') {
+    const dpi = printer?.dpi && printer.dpi > 0 ? printer.dpi : 203
+    const tsplMm = printer?.driver === 'tspl' ? tsplBitmapFontDisplayMm(object.printerFont, object.fontSize, dpi) : null
+    next = { ...next, fontSize: tsplMm ?? object.fontSize * simulator.heightDots / 16 }
+  }
+  return next
+}
+
 /**
  * fabric 的行高会把每行字身再乘 _fontSizeMult（默认 1.13）：lineHeight=1.16 实际渲染成
  * 1.31 倍字号，多行文本比 LabelShop 高 13%，行数一多就压到下方对象（现场 .lsdx
@@ -61,6 +82,80 @@ const CJK_TEXT = /[⺀-鿿豈-﫿぀-ヿ가-힯＀-￯]/
 
 function wrapsByGrapheme(text: string): boolean {
   return CJK_TEXT.test(text)
+}
+
+type CharBound = { left: number; width: number; kernedWidth?: number }
+type FabricTextInternals = {
+  _textLines?: string[][]
+  __charBounds?: CharBound[][]
+  path?: unknown
+  direction?: string
+  _fontSizeFraction: number
+  getHeightOfLineImpl: (lineIndex: number) => number
+  _renderChar: (method: string, ctx: CanvasRenderingContext2D, lineIndex: number, charIndex: number, chars: string, left: number, top: number) => void
+  _renderChars: (method: string, ctx: CanvasRenderingContext2D, line: string[], left: number, top: number, lineIndex: number) => void
+}
+const baseTextboxRenderChars = (fabric.Textbox.prototype as unknown as FabricTextInternals)._renderChars
+
+/**
+ * 多行「撑满」：fabric 自带的 justify 只扩大**空格**，中文（无空格）不会撑满。
+ * - `enlargeSpaces` 按每行的字符间隙均分剩余宽度；
+ * - `_renderChars` 再逐字绘制，否则 fabric 会把整行当成一个字符串交给 canvas，
+ *   字符盒上的间距根本不会参与绘制（现场截图：撑满后行尾仍留一大截空白）。
+ * 只在 textAlign 为 justify 时生效，其它对齐方式保持 fabric 原行为。
+ */
+class JustifyTextbox extends fabric.Textbox {
+  enlargeSpaces(): void {
+    const self = this as unknown as FabricTextInternals
+    const lines = self._textLines
+    const charBounds = self.__charBounds
+    if (!lines || !charBounds) return
+    const boxWidth = Number(this.width ?? 0)
+    if (!(boxWidth > 0)) return
+    for (let i = 0; i < lines.length; i += 1) {
+      // getLineWidth 会按需测量该行并填充 __charBounds；必须先取宽度再读字符盒。
+      const lineWidth = this.getLineWidth(i)
+      const line = lines[i]
+      const bounds = charBounds[i]
+      if (!line || !bounds || line.length < 2) continue
+      if (!(lineWidth < boxWidth)) continue
+      const gaps = line.length - 1
+      const extra = (boxWidth - lineWidth) / gaps
+      if (!(extra > 0)) continue
+      let shift = 0
+      for (let j = 0; j < line.length; j += 1) {
+        const bound = bounds[j]
+        if (!bound) continue
+        bound.left += shift
+        if (j < gaps) {
+          bound.width += extra
+          if (typeof bound.kernedWidth === 'number') bound.kernedWidth += extra
+          shift += extra
+        }
+      }
+      const end = bounds[line.length]
+      if (end) end.left += shift
+    }
+  }
+
+  _renderChars(method: string, ctx: CanvasRenderingContext2D, line: string[], left: number, top: number, lineIndex: number): void {
+    const self = this as unknown as FabricTextInternals
+    const bounds = self.__charBounds?.[lineIndex]
+    if (!this.textAlign?.includes('justify') || self.path || (self.direction && self.direction !== 'ltr') || !bounds) {
+      baseTextboxRenderChars.call(this, method, ctx, line, left, top, lineIndex)
+      return
+    }
+    // 与 fabric 原实现一致的基线偏移；然后按字符盒的 left 逐字绘制，字符间距才生效。
+    top -= self.getHeightOfLineImpl(lineIndex) * self._fontSizeFraction
+    ctx.save()
+    ctx.textAlign = 'left'
+    for (let i = 0; i < line.length; i += 1) {
+      const bound = bounds[i]
+      if (!bound) continue
+      self._renderChar(method, ctx, lineIndex, i, line[i], left + bound.left, top)
+    }
+    ctx.restore()
+  }
 }
 
 class SvgFragmentObject extends fabric.Object {
@@ -264,6 +359,26 @@ export async function resolveImageSource(o: ImageObj, ctx?: DataCtx, resolveImag
   return r.dataUrl
 }
 
+/** 编辑时链接图片丢失：画「对象框 + ×」占位（帮助 label_object_page_picture.html）。
+ *  用 SVG 图片而不是 fabric.Group，避免 fabric 7 组重排把占位框画到错误位置。
+ *  标记 `dataImagePlaceholder`，让 syncFromFabric 不把占位图当成真实图片去换算缩放百分比。 */
+function imageMissingPlaceholder(o: ImageObj, sc: number, common: Record<string, unknown>): Promise<fabric.Object> {
+  // 画布对象宽高保留对象框的精确毫米值（不能取整成整数像素）：纯移动回写时会
+  // 用渲染框反推模型框，取整会让缺图对象每拖动一次就缩 0.1mm。
+  const width = Math.max(1, o.w * sc)
+  const height = Math.max(1, o.h * sc)
+  const svgWidth = Math.max(1, Math.round(width))
+  const svgHeight = Math.max(1, Math.round(height))
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${svgWidth}" height="${svgHeight}" viewBox="0 0 ${svgWidth} ${svgHeight}"><rect x="0.5" y="0.5" width="${Math.max(0, svgWidth - 1)}" height="${Math.max(0, svgHeight - 1)}" fill="none" stroke="#9AA0A6"/><path d="M0.5 0.5 L${svgWidth - 0.5} ${svgHeight - 0.5} M${svgWidth - 0.5} 0.5 L0.5 ${svgHeight - 0.5}" fill="none" stroke="#9AA0A6"/></svg>`
+  const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+  return fabric.Image.fromURL(url).then((image) => {
+    image.set({ ...common, width, height, scaleX: 1, scaleY: 1 })
+    ;(image as { dataImagePlaceholder?: boolean }).dataImagePlaceholder = true
+    image.setCoords()
+    return image as fabric.Object
+  })
+}
+
 /** 帮助 label_object_page_picture.html「打印时未找到图片该如何进行处理 = 占位框」。
  *  用单个虚线 Rect 表示（不用 fabric.Group，避免 fabric 7 组重排把占位框画到错误位置）。 */
 function imagePlaceholder(o: ImageObj, sc: number, common: Record<string, unknown>): fabric.Object {
@@ -331,6 +446,9 @@ export async function makeObject(o: LabelObject, sc: number, options: ObjectRend
     // （≠ 模型框），拖动回写时用它判断用户是否真的改过尺寸（见 syncFromFabric.ts）。
     ;(object as { dataBoxScaleX?: number }).dataBoxScaleX = Number(object.scaleX ?? 1)
     ;(object as { dataBoxScaleY?: number }).dataBoxScaleY = Number(object.scaleY ?? 1)
+    // 多行 Textbox 横向拉手柄时 fabric 改的是 width（不是 scaleX），纯移动判断也要看宽高。
+    ;(object as { dataBoxWidth?: number }).dataBoxWidth = Number(object.width ?? 0)
+    ;(object as { dataBoxHeight?: number }).dataBoxHeight = Number(object.height ?? 0)
     rotateAroundModelCenter(o, object, sc)
     // 纯移动回写用：记录创建时的模型坐标与 fabric 落点，避免二维码/条码因渲染框
     // 与模型框不一致而在每次保存/重开时重新推算中心、产生累积漂移。
@@ -436,16 +554,13 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
       const textContent = resolveObjectText(o, ctx)
       // 打印机内建字库没有真实字形：按「打印机字体 → 模拟显示字体」映射显示，
       // 点阵字库再按格高/16 放大（打印时字库有最小尺寸，编辑器要显示同样的量级）。
-      const displayFamily = o.printerFont ? printerFontDisplayFamily(o.printerFont) : null
+      // withPrinterDisplayFont 已经同时替换字体与点阵字库的显示字号（与打印整数倍率一致）。
+      const displayTextObject = withPrinterDisplayFont(o, options.printer)
       const simulator = o.printerFont ? printerFontSimulation(o.printerFont) : null
-      const textObject = (displayFamily || simulator)
-        ? ({
-            ...o,
-            ...(displayFamily ? { fontFamily: displayFamily } : {}),
-            ...(simulator ? { fontSize: o.fontSize * simulator.heightDots / 16 } : {})
-          } as typeof o)
-        : o
+      const textObject = displayTextObject
       const simulatorScaleX = simulator ? (simulator.widthDots / simulator.heightDots) / 0.6 : 1
+      // 模型字间距是毫米；fabric 的 charSpacing 是千分之一 em。
+      const charSpacing = charSpacingPermille(o.charSpacing, textObject.fontSize)
       // 竖排：逐字符换行后再交给 fabric；颜色计划仍按**原文本**算，索引不变
       const displayText = o.vertical ? verticalText(textContent) : textContent
       // 逐字符变色：文字对象使用 fabric 富文本 styles 着色（帮助 color_main.html）
@@ -481,7 +596,7 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
             linethrough: o.strikeout ?? false,
             lineHeight: layout.spacingPx / Math.max(1, layout.ppem),
             _fontSizeMult: FABRIC_TEXT_FONT_SIZE_MULT,
-            charSpacing: o.charSpacing ?? 0,
+            charSpacing,
             scaleX: (o.fontWidthScale ?? 1) * simulatorScaleX,
             fill: colorPlan.colors[0],
             textAlign: (align === 'justify' ? 'left' : align) as 'left' | 'center' | 'right',
@@ -514,10 +629,19 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
       }
       const align = (o.align as string) || 'left'
       const vAlign = ((o as { verticalAlign?: string }).verticalAlign) || 'top'
-      const originX = align === 'center' ? 'center' as const : align === 'right' ? 'right' as const : 'left' as const
-      const originY = vAlign === 'middle' ? 'center' as const : vAlign === 'bottom' ? 'bottom' as const : 'top' as const
-      const left = align === 'center' ? (o.x + o.w / 2) * sc : align === 'right' ? (o.x + o.w) * sc : o.x * sc
-      const top = vAlign === 'middle' ? (o.y + o.h / 2) * sc : vAlign === 'bottom' ? (o.y + o.h) * sc : o.y * sc
+      const usesTextbox = !o.vertical && (o.textType === 'multi' || o.lineWidth !== undefined)
+      // 单行文本（含内容里带换行的情况）：画布框宽度 = 对象框宽度，文字用 textAlign 在
+      // 框内对齐。否则对齐方式一换，fabric 会按「文字内容宽度」重算框，蓝色选择框忽大忽小。
+      // 多行 Textbox 的框宽本来就是行宽度，交给 fabric 自己折行/对齐。
+      const singleLineFrame = !usesTextbox && !o.vertical
+      // 单行「撑满」：「两端」用字间距撑满框宽，一侧停靠时按位置摆放、超宽才压缩。
+      const singleLineJustify = o.align === 'justify' && singleLineFrame
+      const textDock = (o.textDock ?? 'both') as 'both' | 'left' | 'right' | 'center'
+      const positionAlign = singleLineJustify ? 'left' : align
+      const originX = positionAlign === 'center' ? 'center' as const : positionAlign === 'right' ? 'right' as const : 'left' as const
+      const originY = singleLineJustify ? 'top' as const : vAlign === 'middle' ? 'center' as const : vAlign === 'bottom' ? 'bottom' as const : 'top' as const
+      const left = positionAlign === 'center' ? (o.x + o.w / 2) * sc : positionAlign === 'right' ? (o.x + o.w) * sc : o.x * sc
+      const top = singleLineJustify ? o.y * sc : vAlign === 'middle' ? (o.y + o.h / 2) * sc : vAlign === 'bottom' ? (o.y + o.h) * sc : o.y * sc
       const textOptions = {
         ...common,
         left,
@@ -534,14 +658,39 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
         underline: o.underline ?? false,
         linethrough: (o as { strikeout?: boolean }).strikeout ?? false,
         scaleX: (o.fontWidthScale ?? 1) * simulatorScaleX,
-        charSpacing: o.charSpacing ?? 0,
+        charSpacing,
         fill: o.reverse ? '#ffffff' : colorPlan.colors[0],
-        textAlign: o.align === 'justify' && o.textDock && o.textDock !== 'both' ? o.textDock : o.align,
+        textAlign: singleLineJustify
+          ? (textDock === 'both' ? 'left' as const : textDock)
+          : o.align === 'justify' && o.textDock && o.textDock !== 'both' ? o.textDock : o.align,
         lineHeight: o.lineSpacingMm !== undefined
           ? lineHeightFactorForText(textObject.fontFamily, textObject.fontSize, o.lineSpacingMm, o.bold === true, o.italic === true)
           : (o.lineSpacing ?? (o.vertical ? 1 : 1.16)),
         _fontSizeMult: FABRIC_TEXT_FONT_SIZE_MULT,
         backgroundColor: o.reverse ? '#000000' : (o.backgroundTransparent ? '' : (o.backgroundColor ?? ''))
+      }
+      let frameBoxWidth: number | null = null
+      if (singleLineFrame) {
+        // fabric.Text 的自然宽度（未乘 scaleX，已含现有字间距）。撑满时先量一次再决定
+        // 压缩字宽还是补字间距；其它对齐方式不缩放，框宽取「对象框宽度 / 内容宽度」较大者。
+        const frameWidthPx = Math.max(1, o.w * sc)
+        if (singleLineJustify && displayText.trim()) {
+          const probe = new fabric.Text(displayText, textOptions as never)
+          const fitted = fitSingleLineJustify({
+            naturalWidthPx: probe.width,
+            frameWidthPx,
+            scaleX: textOptions.scaleX,
+            charSpacingPermille: charSpacing,
+            fontSizePx: textObject.fontSize * sc,
+            charCount: Array.from(displayText).length,
+            dock: textDock
+          })
+          textOptions.scaleX = fitted.scaleX
+          textOptions.charSpacing = fitted.charSpacingPermille
+        }
+        // 输出（打印位图）保持按内容宽度算框，和 GDI/整页预览同口径；编辑器里画布框
+        // 至少等于对象框，切换对齐时蓝框才不会忽大忽小（文字溢出时仍按内容扩框）。
+        if (singleLineJustify || !options.output) frameBoxWidth = frameWidthPx
       }
       // 竖排每行就是一列：必须用不折行的 Text，否则框宽会把转置后的行再折一次，
       // 列就散了（现场看到的"首字顶头、列错位"）
@@ -550,14 +699,26 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
       // 否则压扁过的多行文字会在框宽的一半处提前折行，多出的行压到下层对象上
       // （.lsdx「水性快干环氧」现场：英文行被折成三行压住「净含量」「MFG」）。
       const wrapWidthScale = Math.max(0.01, o.fontWidthScale ?? 1)
+      // 多行「撑满」用自定义 Textbox：中文没有空格，fabric 自带 justify 撑不满框宽。
+      const TextCtor = o.align === 'justify' ? JustifyTextbox : fabric.Textbox
       const t = !o.vertical && (o.textType === 'multi' || o.lineWidth !== undefined)
-        ? new fabric.Textbox(displayText, {
+        ? new TextCtor(displayText, {
             ...textOptions,
             width: ((o.lineWidth ?? o.w) / wrapWidthScale) * sc,
             // 中文没有空格，fabric 默认的按词折行会把整行当成长单词而放弃折行。
             splitByGrapheme: wrapsByGrapheme(displayText)
           } as never)
         : new fabric.Text(displayText, textOptions as never)
+      if (frameBoxWidth !== null) {
+        // fabric.Text 默认按内容宽度算框。编辑器里把框宽撑到**至少对象框宽度**：
+        // 文字比框窄时蓝框 = 对象框（切换对齐不变化）；文字溢出时仍按内容扩框，
+        // 保留原来的溢出可见/双击命中。高度保持文字内容高度（不在底部留白）。
+        const scaleX = Math.max(0.01, Math.abs(t.scaleX ?? 1))
+        const contentWidthPx = (t.width ?? 0) * scaleX
+        const boxWidthPx = singleLineJustify ? frameBoxWidth : Math.max(frameBoxWidth, contentWidthPx)
+        t.set({ width: boxWidthPx / scaleX })
+        t.setCoords()
+      }
       if (charColors) applyCharColors(t, displayText, charColors)
       return Promise.resolve(t)
     }
@@ -670,16 +831,9 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
       const blocks = barcodePlan.kind === 'block' || barcodePlan.kind === 'gradient'
       // 供人识读字符用打印机字库时，预览同样换成映射后的模拟显示字体，
       // 点阵字库按格高放大（与文本对象、字体页示例同一口径）。
-      const hriDisplayFamily = o.printerFont ? printerFontDisplayFamily(o.printerFont) : null
-      const hriSimulator = o.printerFont ? printerFontSimulation(o.printerFont) : null
+      const displayBarcode = withPrinterDisplayFont({ ...o, fontSize: o.fontSize ?? 2.8 }, options.printer)
       const renderOptions = {
-        humanTextStyle: (hriDisplayFamily || hriSimulator)
-          ? {
-              ...o,
-              ...(hriDisplayFamily ? { fontFamily: hriDisplayFamily } : {}),
-              ...(hriSimulator ? { fontSize: (o.fontSize ?? 2.8) * hriSimulator.heightDots / 16 } : {})
-            }
-          : o,
+        humanTextStyle: displayBarcode,
         barcodeOptions: (o as { barcodeOptions?: import('../types').BarcodeOptions }).barcodeOptions,
         moduleWidthMm: (o as { moduleWidthMm?: number }).moduleWidthMm,
         wideRatio: (o as { wideRatio?: number }).wideRatio,
@@ -694,7 +848,20 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
         renderDpi: options.nativeTextDpi ?? options.barcodePrintDpi
       }
       const vectorMode = options.vectorBarcodes
-      if (options.barcodePrintDpi && o.symbology === 'qrcode') {
+      // 缩减量（BWR）只有位图通路能按黑条收窄；编辑器矢量预览必须退回位图。
+      const hasReduction = ((o as { reductionMm?: number }).reductionMm ?? 0) > 0
+      const pdf417Truncated = o.symbology === 'pdf417' && (o as { barcodeOptions?: import('../types').BarcodeOptions }).barcodeOptions?.truncated === true
+      const barcodeRenderDpi = renderOptions.renderDpi && renderOptions.renderDpi > 0 ? renderOptions.renderDpi : 203
+      // 方形矩阵码（QR / 微型 QR / 汉信码 / Data Matrix 方形版本）的码区必须按
+      // 「模组数 × X 尺寸」的打印机整数点绘制；矢量片段只能按对象框画，会让
+      // X 尺寸失去作用，所以这类码制强制走位图通路（与打印同一套几何）。
+      const matrixGridCode = isSquareMatrixCode(o.symbology, (o as { barcodeOptions?: import('../types').BarcodeOptions }).barcodeOptions)
+      // ITF14 的保护框/保护条由位图通路按真机模式与粗细叠加；矢量片段不画。
+      const itf14Bearer = o.symbology === 'itf14' && (() => {
+        const opts = (o as { barcodeOptions?: import('../types').BarcodeOptions }).barcodeOptions
+        return (opts?.itf14BearerMode ?? (opts?.itf14Bearer ? 'box' : 'none')) !== 'none'
+      })()
+      if (options.barcodePrintDpi && matrixGridCode) {
         const dpm = options.barcodePrintDpi / 25.4
         const result = await renderBarcodeCanvasAtDpi({ ...o, color: blocks ? '#000000' : barcodePlan.colors[0] },
           barcodeContent, options.barcodePrintDpi, options.onPrintQualityWarning)
@@ -728,9 +895,9 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
       const eanStandard = (o.symbology === 'ean13' || o.symbology === 'ean8' || o.symbology === 'upca' || o.symbology === 'upce') &&
         (o as { showText?: boolean }).showText === true &&
         (o as { barcodeOptions?: import('../types').BarcodeOptions }).barcodeOptions?.humanPosition !== 'above'
-      // 二维码必须走与打印同一套点阵几何（X 尺寸 × 模组数），矢量片段只能按对象框画，
+      // 矩阵码必须走与打印同一套点阵几何（X 尺寸 × 模组数），矢量片段只能按对象框画，
       // 会让编辑器重新变回「框有多大码区就多大」。其余码制继续用矢量。
-      if (vectorMode && o.symbology !== 'qrcode' && !blocks && !inverse && !hasQrIcon && !eanStandard) {
+      if (vectorMode && !matrixGridCode && !blocks && !inverse && !hasQrIcon && !eanStandard && !hasReduction && !itf14Bearer && !pdf417Truncated) {
         return barcodeToSvgFragment(o.symbology, barcodeContent, o.h, renderOptions).then((fragment) => {
           const placement = barcodePlacement(o, sc, fragment.width, fragment.height, fragment.symbolHeight ?? fragment.height)
           // 矢量片段**不能**用 originY='top'：SVG 模式不带 width/height，fabric 会按 0 计算
@@ -745,6 +912,7 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
             ? (placement.originY === 'top' ? placement.top : placement.top - halfHeight)
             // 画布模式有宽高、originY=center：top 是中心，top 分支要补半高。
             : (placement.originY === 'top' ? placement.top + halfHeight : placement.top)
+          const symbolWidthMm = (fragment.symbolWidthPx ?? fragment.width) / BARCODE_PIXELS_PER_MM
           const object = new SvgFragmentObject(fragment.markup, {
             ...common,
             // 画布模式挂上自然尺寸：fabric 的命中框与选中框都按 width/height 算，
@@ -758,6 +926,8 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
             scaleX: placement.scaleX,
             scaleY: placement.scaleY
           })
+          ;(object as unknown as { dataBarcodeSymbolWidthMm?: number }).dataBarcodeSymbolWidthMm = symbolWidthMm
+          ;(object as unknown as { dataBarcodePrinterDpi?: number }).dataBarcodePrinterDpi = barcodeRenderDpi
           object.setCoords()
           return object as fabric.Object
         }).catch((err) => {
@@ -771,8 +941,10 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
       return barcodeImageWithMeta(o.symbology, barcodeContent, o.h, renderOptions).then(async (result) => {
         const finalUrl = blocks ? await tintBarcodeBlocks(result.url, barcodePlan.colors, barcodePlan.rows, barcodePlan.cols) : result.url
         const img = await fabric.Image.fromURL(finalUrl)
+        ;(img as unknown as { dataBarcodeSymbolWidthMm?: number }).dataBarcodeSymbolWidthMm = result.symbolWidthPx / BARCODE_PIXELS_PER_MM
+        ;(img as unknown as { dataBarcodePrinterDpi?: number }).dataBarcodePrinterDpi = barcodeRenderDpi
         const barcodeOptions = (o as { barcodeOptions?: import('../types').BarcodeOptions }).barcodeOptions
-        if (o.symbology === 'qrcode') {
+        if (matrixGridCode) {
           // 拖动缩放时需要「新框宽 / 模组数」反推 X，把本次渲染的模组数挂在画布对象上。
           const modules = cachedQrModules(o.symbology, barcodeContent, barcodeOptions)
           if (modules) (img as unknown as { dataQrModules?: number }).dataQrModules = modules
@@ -810,9 +982,11 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
     case 'image': {
       const missing = o.missingImage ?? 'error'
       /** 帮助 label_object_page_picture.html：图片属性页还决定「打印时未找到图片该如何进行处理」。
-       *  error=中止输出（默认，保留既有「缺图必须报错」语义，编辑器内不阻断画布）；
-       *  skip=忽略该对象；placeholder=画占位框，两种模式在编辑器与输出中行为一致。 */
-      const onMissingImage = (reason: unknown): fabric.Object | null => {
+       *  error=中止输出（默认）；skip=忽略该对象；placeholder=画占位框。
+       *  输出严格按该策略；编辑器里链接图片丢失时始终画 × 占位框，否则对象会从画布上
+       *  消失，用户既看不到也无法选中去重新绑定图片。 */
+      const onMissingImage = (reason: unknown): fabric.Object | null | Promise<fabric.Object> => {
+        if (!options.output && o.imgType === 'link') return imageMissingPlaceholder(o, sc, common)
         if (missing === 'placeholder') return imagePlaceholder(o, sc, common)
         if (missing === 'skip') return null
         if (options.output) throw reason instanceof Error ? reason : new Error('图片没有可用内容：' + o.id)

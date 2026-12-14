@@ -5,6 +5,7 @@ import { nextStartLabel } from './printStartLabel'
 import { useDialogDrag } from '../features/shell/useDialogDrag'
 
 import type { PrintAdvancedSettings } from '../../../shared/domain/printSettings'
+import type { PageLayout } from '../../../shared/print/layout'
 
 export type PrintAdvancedOptions = PrintAdvancedSettings
 
@@ -24,7 +25,11 @@ type Props = {
   setStartRecord: (value: number) => void
   startLabel: number
   setStartLabel: (value: number) => void
-  pageLabelCount?: number
+  /**
+   * 平张拼版布局：起始标签的示意图按标签格式设置里的行列/起始角/打印顺序排版。
+   * 只有平张（mediaType === 1）才显示「选取起始标签」。
+   */
+  labelLayout?: Pick<PageLayout, 'rows' | 'cols' | 'mediaType' | 'printOrder' | 'startPos'>
   /** 当前打印数据集的可选字段（列名），供「拷贝数量从数据库字段引入」下拉使用。 */
   datasetFields: string[]
   advanced: PrintAdvancedOptions
@@ -58,11 +63,16 @@ export default function PrintDialog(props: Props) {
     const parsed = Number.parseInt(value, 10)
     setter(Number.isFinite(parsed) ? Math.min(99999, Math.max(1, parsed)) : fallback)
   }
-  const labelCount = Math.max(1, props.pageLabelCount ?? 8)
+  const rows = Math.max(1, props.labelLayout?.rows ?? 1)
+  const cols = Math.max(1, props.labelLayout?.cols ?? 1)
+  /** 起始标签只属于平张纸（卷筒/条幅是连续走纸，不存在“第 N 个拼版位置”）。 */
+  const flatSheet = props.labelLayout?.mediaType === 1
+  const startPos = props.labelLayout?.startPos ?? 'tl'
+  const printOrder = props.labelLayout?.printOrder ?? 'row'
 
   return (
     <>
-      <div data-testid="print-dialog" role="dialog" aria-modal="true" style={{ position: 'fixed', inset: 0, zIndex: 500, background: 'rgba(0,0,0,0.24)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 14, boxSizing: 'border-box' }} onClick={props.onClose}>
+      <div data-testid="print-dialog" role="dialog" aria-modal="true" style={{ position: 'fixed', inset: 0, zIndex: 500, background: 'rgba(0,0,0,0.24)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 14, boxSizing: 'border-box' }}>
         <div ref={drag.panelRef} data-testid="print-dialog-panel" style={{ width: 'min(880px, 94vw)', maxHeight: '88vh', background: '#F7F7F7', border: '1px solid #D5D4CD', boxShadow: '0 10px 36px rgba(0,0,0,0.24)', display: 'flex', flexDirection: 'column', color: '#1A1B1C', overflow: 'hidden', ...drag.panelStyle }} onClick={(event) => event.stopPropagation()}>
           <div
             data-testid="print-dialog-titlebar"
@@ -73,7 +83,7 @@ export default function PrintDialog(props: Props) {
             <button type="button" aria-label={t('print.dialog.close')} onClick={props.onClose} style={{ border: 'none', background: 'transparent', color: '#7B7E85', fontSize: 22, lineHeight: 1, cursor: 'pointer' }}>×</button>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 270px', gap: 14, padding: 14, overflow: 'auto', flex: 1, minHeight: 0 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: flatSheet ? 'minmax(0, 1fr) 270px' : 'minmax(0, 1fr)', gap: 14, padding: 14, overflow: 'auto', flex: 1, minHeight: 0 }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
               <section data-testid="print-dialog-group-printer" style={sectionStyle}>
                 <div style={legendStyle}>{t('print.dialog.printer')}</div>
@@ -123,35 +133,43 @@ export default function PrintDialog(props: Props) {
               </section>
             </div>
 
-            <aside data-testid="print-dialog-start-labels" data-command-output={props.commandOutput ? 'true' : 'false'} style={{ border: '1px solid #D8D6CF', padding: 12, minHeight: 240 }}>
-              <div style={{ color: '#6B7280', fontSize: 13, marginBottom: 12 }}>
-                {t('print.dialog.startLabel')}
-                <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>{t('print.dialog.startLabel')}</span>
-              </div>
-              {props.commandOutput ? (
-                <div data-testid="print-dialog-start-disabled" style={{ minHeight: 108, display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid #E1E0DB', color: '#9CA3AF', fontSize: 13, textAlign: 'center', padding: 12, boxSizing: 'border-box' }}>
-                  {t('print.dialog.commandNoStart')}
+            {flatSheet && (
+              <aside data-testid="print-dialog-start-labels" data-command-output={props.commandOutput ? 'true' : 'false'} style={{ border: '1px solid #D8D6CF', padding: 12, minHeight: 240 }}>
+                <div style={{ color: '#6B7280', fontSize: 13, marginBottom: 12 }}>
+                  {t('print.dialog.startLabel')}
+                  <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>{t('print.dialog.startLabel')}</span>
                 </div>
-              ) : (
-                <div data-testid="print-dialog-start-preview" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 4, border: '1px solid #1A1B1C', padding: 5 }}>
-                  {Array.from({ length: labelCount }, (_, index) => {
-                    const position = index + 1
-                    // 帮助 print_dlg_main.html：「被指定为起始标签之前的标签都将变成灰色，
-                    // 而之后的所有标签将重新排号，指定的起始标签排号为 1」。
-                    const used = position < props.startLabel
-                    const selected = position === props.startLabel
-                    const displayNumber = used ? position : position - props.startLabel + 1
-                    return <button key={index} type="button" disabled={used} data-testid={`print-start-label-${position}`} aria-label={`${t('print.dialog.startLabel')} ${position}`} onClick={() => props.setStartLabel(nextStartLabel(props.startLabel, position))} style={{ height: 50, border: '1px solid #1A1B1C', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, background: used ? '#F2F1EC' : selected ? '#E4EFF7' : '#fff', cursor: used ? 'default' : 'pointer', color: used ? '#B0AFA9' : '#1A1B1C' }}>{displayNumber}</button>
-                  })}
-                </div>
-              )}
-              {!props.commandOutput && props.startLabel > 1 && (
-                <button type="button" data-testid="print-start-label-clear" onClick={() => props.setStartLabel(1)} style={{ marginTop: 8, padding: 0, border: 'none', background: 'none', color: '#2E6E93', fontSize: 12, cursor: 'pointer' }}>
-                  {t('print.dialog.clearStart')}
-                </button>
-              )}
-              <CheckOption testId="print-option-track-start" checked={props.advanced.trackStartLabel} disabled={props.commandOutput} onChange={(value) => props.setAdvanced({ trackStartLabel: value })}>{t('print.dialog.trackStart')}</CheckOption>
-            </aside>
+                {props.commandOutput ? (
+                  <div data-testid="print-dialog-start-disabled" style={{ minHeight: 108, display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid #E1E0DB', color: '#9CA3AF', fontSize: 13, textAlign: 'center', padding: 12, boxSizing: 'border-box' }}>
+                    {t('print.dialog.commandNoStart')}
+                  </div>
+                ) : (
+                  <div data-testid="print-start-label-grid" style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: 4, border: '1px solid #1A1B1C', padding: 5 }}>
+                    {Array.from({ length: rows * cols }, (_, visualIndex) => {
+                      // 与「标签格式设置」预览同一套编号：起始角决定从哪个角落起排，
+                      // 打印顺序决定按行还是按列递增；格子的序号就是拼版槽位号。
+                      const visualRow = Math.floor(visualIndex / cols)
+                      const visualCol = visualIndex % cols
+                      const logicalRow = startPos === 'bl' || startPos === 'br' ? rows - 1 - visualRow : visualRow
+                      const logicalCol = startPos === 'tr' || startPos === 'br' ? cols - 1 - visualCol : visualCol
+                      const slot = (printOrder === 'col' ? logicalCol * rows + logicalRow : logicalRow * cols + logicalCol) + 1
+                      // 帮助 print_dlg_main.html：「被指定为起始标签之前的标签都将变成灰色，
+                      // 而之后的所有标签将重新排号，指定的起始标签排号为 1」。
+                      const used = slot < props.startLabel
+                      const selected = slot === props.startLabel
+                      const displayNumber = used ? slot : slot - props.startLabel + 1
+                      return <button key={slot} type="button" disabled={used} data-testid={`print-start-label-${slot}`} aria-label={`${t('print.dialog.startLabel')} ${slot}`} onClick={() => props.setStartLabel(nextStartLabel(props.startLabel, slot))} style={{ height: 50, minWidth: 0, border: '1px solid #1A1B1C', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, background: used ? '#F2F1EC' : selected ? '#E4EFF7' : '#fff', cursor: used ? 'default' : 'pointer', color: used ? '#B0AFA9' : '#1A1B1C' }}>{displayNumber}</button>
+                    })}
+                  </div>
+                )}
+                {!props.commandOutput && props.startLabel > 1 && (
+                  <button type="button" data-testid="print-start-label-clear" onClick={() => props.setStartLabel(1)} style={{ marginTop: 8, padding: 0, border: 'none', background: 'none', color: '#2E6E93', fontSize: 12, cursor: 'pointer' }}>
+                    {t('print.dialog.clearStart')}
+                  </button>
+                )}
+                <CheckOption testId="print-option-track-start" checked={props.advanced.trackStartLabel} disabled={props.commandOutput} onChange={(value) => props.setAdvanced({ trackStartLabel: value })}>{t('print.dialog.trackStart')}</CheckOption>
+              </aside>
+            )}
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, padding: '8px 14px 10px', borderTop: '1px solid #D8D6CF' }}>

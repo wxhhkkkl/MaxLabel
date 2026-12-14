@@ -11,6 +11,7 @@ import { gdiFontFamily, nativeTextEligible } from '../../../shared/print/nativeT
 import { PRINT_BORDER_ID, PRINT_BORDER_INSET_MM } from '../../../shared/print/layout'
 import type { ResolvedPrintPrimitive, ResolvedPrintScene } from '../../../shared/print/scene'
 import { objectToMonoBitmap } from './bitmapSource'
+import { withPrinterDisplayFont } from '../rendering/fabricObjects'
 
 const MM_PER_INCH = 25.4
 
@@ -67,10 +68,10 @@ function imageOpFromBitmap(mono: MonoBitmap, dpi: number, fallback: { x: number;
   }
 }
 
-async function bitmapOp(primitive: ResolvedPrintPrimitive, scene: ResolvedPrintScene, dpi: number): Promise<GdiOp> {
+async function bitmapOp(primitive: ResolvedPrintPrimitive, scene: ResolvedPrintScene, dpi: number, printer: PrinterConfig): Promise<GdiOp> {
   const object = primitive.object
   const mono = ('bitmap' in primitive ? primitive.bitmap : undefined) ??
-    await objectToMonoBitmap(primitive, dpi, scene)
+    await objectToMonoBitmap(primitive, dpi, scene, undefined, printer)
   return imageOpFromBitmap(mono, dpi, { x: object.x, y: object.y })
 }
 
@@ -146,7 +147,7 @@ function ellipseOp(ellipse: EllipseObj): GdiOp | null {
   }
 }
 
-async function buildPageOps(scene: ResolvedPrintScene, dpi: number): Promise<GdiOp[]> {
+async function buildPageOps(scene: ResolvedPrintScene, dpi: number, printer: PrinterConfig): Promise<GdiOp[]> {
   const ops: GdiOp[] = []
   const printBorderCount = scene.primitives
     .filter((primitive) => primitive.object.id === PRINT_BORDER_ID).length
@@ -155,15 +156,15 @@ async function buildPageOps(scene: ResolvedPrintScene, dpi: number): Promise<Gdi
     if (primitive.kind === 'text') {
       const text = primitive.object as TextObj
       if (!('bitmap' in primitive && primitive.bitmap) && primitive.value !== '' && nativeTextEligible(text)) {
-        ops.push(textOp(text, primitive.value))
+        ops.push(textOp(withPrinterDisplayFont(text, printer), primitive.value))
         continue
       }
-      ops.push(await bitmapOp(primitive, scene, dpi))
+      ops.push(await bitmapOp(primitive, scene, dpi, printer))
       continue
     }
     if (primitive.kind === 'barcode') {
       // 条码柱体/人读文字统一走位图，避免 GDI 无法精确复刻码制（整条位图已含 HRI）
-      ops.push(await bitmapOp(primitive, scene, dpi))
+      ops.push(await bitmapOp(primitive, scene, dpi, printer))
       continue
     }
     if (primitive.kind === 'rect') {
@@ -178,23 +179,23 @@ async function buildPageOps(scene: ResolvedPrintScene, dpi: number): Promise<Gdi
         ops.push(op)
         continue
       }
-      ops.push(await bitmapOp(primitive, scene, dpi))
+      ops.push(await bitmapOp(primitive, scene, dpi, printer))
       continue
     }
     if (primitive.kind === 'line') {
       const op = lineOp(primitive.object as LineObj)
       if (op) { ops.push(op); continue }
-      ops.push(await bitmapOp(primitive, scene, dpi))
+      ops.push(await bitmapOp(primitive, scene, dpi, printer))
       continue
     }
     if (primitive.kind === 'ellipse') {
       const op = ellipseOp(primitive.object as EllipseObj)
       if (op) { ops.push(op); continue }
-      ops.push(await bitmapOp(primitive, scene, dpi))
+      ops.push(await bitmapOp(primitive, scene, dpi, printer))
       continue
     }
     // image / table / 其它复杂图元：统一位图
-    ops.push(await bitmapOp(primitive, scene, dpi))
+    ops.push(await bitmapOp(primitive, scene, dpi, printer))
   }
   return ops
 }
@@ -224,7 +225,7 @@ export async function buildGdiPrintJob(
       widthMm = page.scene.widthMm
       heightMm = page.scene.heightMm
     }
-    const ops = await buildPageOps(page.scene, dpi)
+    const ops = await buildPageOps(page.scene, dpi, printer)
     const copies = Math.max(1, Math.min(999, Math.round(page.copies || 1)))
     for (let i = 0; i < copies; i++) gdiPages.push({ ops })
   }

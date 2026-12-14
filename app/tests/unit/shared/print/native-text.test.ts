@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   NATIVE_TEXT_MAX_CHARS,
+  charSpacingPermille,
   computeNativeTextDraw,
   firstFontFamily,
   gdiPpem,
@@ -23,6 +24,7 @@ import type { ResolvedPrintPrimitive } from '@shared/print/scene'
 
 function text(overrides: Partial<TextObj> = {}): TextObj {
   return textObject({ x: 10, y: 5, w: 40, h: 4, fontFamily: 'Arial, 宋体', fontSize: 6 * 25.4 / 72, ...overrides })
+
 }
 
 describe('字体栈与单位换算', () => {
@@ -191,6 +193,15 @@ describe('IPC 载荷校验', () => {
     expect(() => validateNativeTextRequest({ ...ok, boxWidthPx: 0 })).toThrow()
     expect(() => validateNativeTextRequest({ ...ok, fontSizePt: 0 })).toThrow()
     expect(() => validateNativeTextRequest(null)).toThrow()
+  })
+})
+
+describe('字间距单位换算', () => {
+  it('毫米 → 千分之一 em，按当前字号换算', () => {
+    expect(charSpacingPermille(2, 4)).toBe(500)
+    expect(charSpacingPermille(0.5, 2)).toBe(250)
+    expect(charSpacingPermille(undefined, 4)).toBe(0)
+    expect(charSpacingPermille(2, 0)).toBe(0)
   })
 })
 

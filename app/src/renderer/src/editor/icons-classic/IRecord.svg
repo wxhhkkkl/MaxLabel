@@ -1,0 +1,14 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img">
+  <title>定位记录</title>
+  <defs>
+    <linearGradient id="01-classic-IRecord-paint-0" x1="0" y1="0" x2=".25" y2="1">
+      <stop stop-color="#F4FEFF" />
+      <stop offset=".48" stop-color="#C9F0F9" />
+      <stop offset="1" stop-color="#72B4D3" />
+    </linearGradient>
+  </defs>
+  <circle cx="12" cy="12" r="8.5" fill="url(#01-classic-IRecord-paint-0)" stroke="#416788" />
+  <circle cx="12" cy="12" r="4" stroke="#416788" stroke-width="1.4" />
+  <path d="M12 1v5m0 12v5M1 12h5m12 0h5" stroke="#395572" stroke-width="1.7" />
+  <circle cx="12" cy="12" r="1.2" fill="#426D92" />
+</svg>

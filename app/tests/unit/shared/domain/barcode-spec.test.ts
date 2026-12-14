@@ -12,10 +12,13 @@ import {
   barcodeCharsetName,
   barcodeSpecRows,
   barcodeSpecialOptions,
+  displayBarcodeText,
   usesTwentyFiveOptions,
   validateBarcodeContent
 } from '@shared/domain/barcodeCharset'
 import { resolveBarcode, toBwipOptions } from '@/editor/barcode'
+import { pdf417RawCodewords } from '@/editor/pdf417Compaction'
+import bwipjs from 'bwip-js'
 import { barcodeHumanTextBlockMm } from '@shared/domain/objects'
 import { normalizeDocument } from '@shared/domain/document'
 import { createLabelObject } from '@/features/editor/objectFactory'
@@ -25,8 +28,11 @@ import {
   PDF417_COLUMN_OPTIONS,
   PDF417_ROW_OPTIONS,
   X_SIZE_MIL_OPTION_LABELS,
+  barcodeReductionLadder,
+  snapXSizeMil,
   xSizeMilFromOptionLabel,
-  xSizeMilOptionLabel
+  xSizeMilOptionLabel,
+  xSizeMilOptionLabels
 } from '@/dialogs/barcodeSizeFields'
 
 function check(name: string, fn: () => void): void {
@@ -229,12 +235,30 @@ check('B-131 25 码「校验字符」勾选后模10校验字符附加到条码�
   }
 })
 
+check('EAN-8 附加码使用 BWIPP 的 permitaddon（1234567890 + 2 位 → 12345670 + 90）', () => {
+  const resolved = resolveBarcode('ean8', '1234567890', { eanAddon: '2' })
+  assert.strictEqual(resolved.text, '1234567 90')
+  assert.strictEqual(resolved.displayText, '1234567')
+  assert.strictEqual(displayBarcodeText('ean8', resolved.displayText!), '12345670')
+  const options = toBwipOptions('ean8', resolved.text, { barcodeOptions: { eanAddon: '2' } })
+  assert.strictEqual(options.permitaddon, true)
+})
+
+check('B-131a 交叉25 勾选校验后为奇数位时前补 0（1234567890 → 012345678905）', () => {
+  const on = resolveBarcode('interleaved2of5', '1234567890', { itf25Check: true })
+  assert.strictEqual(on.text, '012345678905')
+  assert.strictEqual(on.text.length % 2, 0)
+  assert.strictEqual(displayBarcodeText('interleaved2of5', on.text), '012345678905')
+  // 补 0 只发生在 interleaved2of5；其它 25 码不按两位一组，保持原长度。
+  assert.strictEqual(resolveBarcode('industrial2of5', '1234567890', { itf25Check: true }).text.length, 11)
+})
+
 // —— B-133 RSS / GS1 DataBar ——
-check('B-133 RSS 特殊选项：保持 GS1 规格 / 类型五档 / 分隔符', () => {
+check('B-133 RSS 特殊选项：保持 GS1 规格 / 类型七档 / 分隔符', () => {
   const options = barcodeSpecialOptions('databaromni')
   assert.strictEqual(options.length, 3)
   assert.match(options[0], /保持 GS1 规格/)
-  assert.match(options[1], /全向式 \/ 截断式 \/ 层排式 \/ 全向层排式 \/ 限定式/)
+  assert.match(options[1], /全向式 \/ 截短式 \/ 层排式 \/ 全向层排式 \/ 限定式 \/ 扩展式 \/ 层排扩展式/)
   assert.match(options[2], /分隔符尺寸与 X 尺寸的比值/)
 })
 
@@ -243,12 +267,16 @@ check('B-133 RSS 类型选择后映射到对应的 GS1 DataBar 变体码制', ()
     ['truncated', 'databartruncated'],
     ['stacked', 'databarstacked'],
     ['stackedomni', 'databarstackedomni'],
-    ['limited', 'databarlimited']
+    ['limited', 'databarlimited'],
+    ['expanded', 'databarexpanded'],
+    ['expandedstacked', 'databarexpanded']
   ]
   for (const [type, bcid] of cases) {
     assert.strictEqual(resolveBarcode('databaromni', '0123456789', { rssType: type as never }).bcid, bcid)
   }
   assert.strictEqual(resolveBarcode('databaromni', '0123456789', { rssType: 'omni' }).bcid, 'databaromni')
+  // 扩展式要求 AI 01 的 14 位 GTIN（13 位数据补校验位）。
+  assert.strictEqual(resolveBarcode('databaromni', '1234567890', { rssType: 'expanded' }).text, '(01)00012345678905')
 })
 
 // —— B-134 PDF417 特殊选项 ——
@@ -279,6 +307,33 @@ check('B-134a X尺寸(&X): 为真机 61 项下拉（60 个 mil 档 + 固定宽�
   assert.strictEqual(xSizeMilFromOptionLabel('固定宽度'), undefined)
 })
 
+check('B-134a X尺寸按打印机 DPI 生成：203/300/600 的档位与吸附', () => {
+  const l203 = xSizeMilOptionLabels(203)
+  assert.strictEqual(l203.length, 20)
+  assert.strictEqual(l203[0], '4.93 mil')
+  assert.strictEqual(l203[1], '9.85 mil')
+  assert.strictEqual(l203[19], '98.52 mil')
+  const l300 = xSizeMilOptionLabels(300)
+  assert.strictEqual(l300.length, 30)
+  assert.strictEqual(l300[0], '3.33 mil')
+  assert.strictEqual(l300[2], '10.00 mil')
+  const l600 = xSizeMilOptionLabels(600)
+  assert.strictEqual(l600.length, 60)
+  assert.strictEqual(l600[0], '1.67 mil')
+  assert.strictEqual(l600[5], '10.00 mil')
+  // 属性页显示值 = 当前打印机支持的最接近档位。
+  assert.strictEqual(xSizeMilOptionLabel(10, false, 203), '9.85 mil')
+  assert.strictEqual(xSizeMilOptionLabel(10, false, 300), '10.00 mil')
+  assert.strictEqual(xSizeMilOptionLabel(10, false, 600), '10.00 mil')
+  assert.strictEqual(snapXSizeMil(10, 203), 9.85)
+  assert.strictEqual(snapXSizeMil(10, 300), 10)
+  assert.strictEqual(snapXSizeMil(10, 600), 10)
+  // 缩减量阶梯基于吸附后的最细条：15mil/600dpi → 0/5/10；同 X 在 203dpi 实际 14.78 → 0/5。
+  assert.deepStrictEqual(barcodeReductionLadder(15, 600), [0, 5, 10])
+  assert.deepStrictEqual(barcodeReductionLadder(15, 203), [0, 5])
+  assert.deepStrictEqual(barcodeReductionLadder(10, 203), [0])
+})
+
 check('B-134a 层数(&R): 89 项（自动 + 3…90）、列数(&C): 31 项（自动 + 1…30），默认均为自动', () => {
   assert.strictEqual(PDF417_ROW_OPTIONS.length, 89)
   assert.deepStrictEqual(PDF417_ROW_OPTIONS.slice(0, 4), ['自动', '3', '4', '5'])
@@ -288,17 +343,89 @@ check('B-134a 层数(&R): 89 项（自动 + 3…90）、列数(&C): 31 项（自
   assert.strictEqual(PDF417_COLUMN_OPTIONS[PDF417_COLUMN_OPTIONS.length - 1], '30')
 })
 
-check('B-134a 层数/列数真正进入编码：自动=不设值，选定值转发 bwip-js 的 rows/columns', () => {
+check('B-134a 层数映射为 rowmult（层高）、列数转发 columns；自动=不设值', () => {
   const auto = toBwipOptions('pdf417', '1234567890', { barcodeOptions: {} })
+  assert.strictEqual(auto.rowmult, undefined)
   assert.strictEqual(auto.rows, undefined)
   assert.strictEqual(auto.columns, undefined)
   const fixed = toBwipOptions('pdf417', '1234567890', { barcodeOptions: { pdf417Rows: 12, pdf417Columns: 5 } })
-  assert.strictEqual(fixed.rows, 12)
+  // 层数是每层高度（X 倍数），不是行数；BWIPP 对应 rowmult。
+  assert.strictEqual(fixed.rowmult, 12)
+  assert.strictEqual(fixed.rows, undefined)
   assert.strictEqual(fixed.columns, 5)
   // 其它码制不转发（真机只有 PDF 417 有这两个下拉）
   const qr = toBwipOptions('qrcode', 'ABC', { barcodeOptions: { pdf417Rows: 12, pdf417Columns: 5 } })
+  assert.strictEqual(qr.rowmult, undefined)
   assert.strictEqual(qr.rows, undefined)
   assert.strictEqual(qr.columns, undefined)
+})
+
+check('PDF417 强制压缩模式生成可编码的 raw 码字', () => {
+  const params = { bcid: 'pdf417', eclevel: 2, columns: 1, rowmult: 3 }
+  const rawEncodable = (raw: string) => (bwipjs as unknown as { raw: (o: Record<string, unknown>) => unknown }).raw({ ...params, text: raw, raw: true })
+
+  // 文本：ABC → Text 模式
+  const textRaw = pdf417RawCodewords('text', 'ABC', [])!
+  assert.match(textRaw, /^\^900/)
+  assert.doesNotThrow(() => rawEncodable(textRaw))
+
+  // 数字：10 位数字 → Numeric 模式
+  const numericRaw = pdf417RawCodewords('numeric', '1234567890', [])!
+  assert.match(numericRaw, /^\^902/)
+  assert.doesNotThrow(() => rawEncodable(numericRaw))
+
+  // 字节：高位字节 → Byte 模式
+  const byteRaw = pdf417RawCodewords('byte', '', [0x80, 0x81, 0x82])!
+  assert.match(byteRaw, /^\^924/)
+  assert.doesNotThrow(() => rawEncodable(byteRaw))
+
+  // resolveBarcode：raw 模式 + 人读文字保留原值
+  const resolved = resolveBarcode('pdf417', 'ABC', { pdf417Compaction: 'text' })
+  assert.match(resolved.text, /^\^900/)
+  assert.strictEqual(resolved.displayText, 'ABC')
+  assert.strictEqual(toBwipOptions('pdf417', resolved.text, { barcodeOptions: { pdf417Compaction: 'text' } }).raw, true)
+})
+
+check('PDF417 条宽比按条宽倍数缩放有效 X 尺寸（3X=原尺寸，9X=3 倍）', () => {
+  const base = toBwipOptions('pdf417', 'ABC123', { barcodeOptions: { xSizeMm: 0.254, w2n: 3 } })
+  assert.strictEqual(base.xsize, 0.254)
+  assert.strictEqual(base.w2n, undefined)
+  const wide = toBwipOptions('pdf417', 'ABC123', { barcodeOptions: { xSizeMm: 0.254, w2n: 9 } })
+  assert.ok(Math.abs((wide.xsize as number) - 0.762) < 1e-9)
+  assert.strictEqual(wide.w2n, undefined)
+  const code128 = toBwipOptions('code128', 'ABC123', { barcodeOptions: { w2n: 2 } })
+  assert.strictEqual(code128.w2n, 2)
+  assert.strictEqual(code128.xsize, undefined)
+})
+
+check('PDF417 手动纠错级别固定（fixedeclevel），自动级别不固定', () => {
+  const fixed = toBwipOptions('pdf417', 'ABC123', { barcodeOptions: { eclevel: '2' } })
+  assert.strictEqual(fixed.eclevel, '2')
+  assert.strictEqual(fixed.fixedeclevel, true)
+  const auto = toBwipOptions('pdf417', 'ABC123', { barcodeOptions: { eclevel: 'auto' } })
+  assert.strictEqual(auto.eclevel, undefined)
+  assert.strictEqual(auto.fixedeclevel, undefined)
+})
+
+check('PDF417 字符编码 ANSI/UTF-8', () => {
+  const ansi = resolveBarcode('pdf417', '中文', { encoding: 'ansi' })
+  assert.strictEqual(ansi.text, String.fromCharCode(0xd6, 0xd0, 0xce, 0xc4))
+  assert.strictEqual(ansi.displayText, '中文')
+  assert.strictEqual(toBwipOptions('pdf417', ansi.text, { barcodeOptions: { encoding: 'ansi' } }).binarytext, true)
+  const utf8 = resolveBarcode('pdf417', '中文', { encoding: 'utf8' })
+  assert.strictEqual(utf8.text, '中文')
+  const options = toBwipOptions('pdf417', utf8.text, { barcodeOptions: { encoding: 'utf8' } })
+  assert.strictEqual(options.binarytext, undefined)
+  assert.strictEqual(options.parse, true)
+  assert.strictEqual(options.alttext, '中文')
+})
+
+check('PDF417 截短型不转发 BWIPP compact（只裁终止符，保留右侧行指示符）', () => {
+  const normal = toBwipOptions('pdf417', 'ABC123', { barcodeOptions: {} })
+  const truncated = toBwipOptions('pdf417', 'ABC123', { barcodeOptions: { truncated: true } })
+  assert.strictEqual(normal.compact, undefined)
+  // compact 会连右侧行指示符一起删掉，和 LabelShop 不一致；截短在画布层裁终止符。
+  assert.strictEqual(truncated.compact, undefined)
 })
 
 check('B-134a X尺寸选「固定宽度」时不设 xsize（由对象宽度决定），选 mil 档时按 mil→mm 转发', () => {
@@ -362,6 +489,29 @@ check('B-136 DataMatrix 特殊选项：GS1 模式 / 纠错级别（仅 ECC200）
   assert.match(options[1], /纠错级别/)
   assert.match(options[1], /只支持 ECC200/)
   assert.match(options[2], /字符编码：ANSI \/ UTF-8/)
+})
+
+// —— Data Matrix / QR 的 GS1 模式 ——
+check('Data Matrix / QR 的 GS1 模式在首位加 FNC1（^FNC1 + parsefnc），人读仍显示原始数据', () => {
+  for (const symbology of ['datamatrix', 'qrcode']) {
+    const resolved = resolveBarcode(symbology, '1234567890', { gs1: true })
+    assert.strictEqual(resolved.text, '^FNC11234567890', `${symbology} 应在首位加 FNC1`)
+    assert.strictEqual(resolved.displayText, '1234567890', `${symbology} 的人读文字不应带 ^FNC1`)
+    const options = toBwipOptions(resolved.bcid, resolved.text, { barcodeOptions: { gs1: true } })
+    assert.strictEqual(options.parsefnc, true, `${symbology} 必须让 BWIPP 解析 ^FNC1`)
+    // BWIPP 没有通用的 gs1 选项；不能只传 gs1 让它静默失效。
+    assert.strictEqual(options.gs1, undefined)
+  }
+  const off = resolveBarcode('datamatrix', '1234567890')
+  assert.strictEqual(off.text, '1234567890')
+  assert.strictEqual(toBwipOptions(off.bcid, off.text).parsefnc, undefined)
+  // 实际编码结果必须变化：10 位数字 12×12 → 加 FNC1 后 14×14。
+  const raw = (options: Record<string, unknown>) =>
+    (bwipjs as unknown as { raw: (o: Record<string, unknown>) => Array<{ pixx: number }> }).raw(options)[0]
+  const plain = raw({ bcid: 'datamatrix', text: '1234567890' })
+  const gs1 = raw({ bcid: 'datamatrix', text: '^FNC11234567890', parsefnc: true })
+  assert.strictEqual(plain.pixx, 12)
+  assert.strictEqual(gs1.pixx, 14)
 })
 
 // —— B-137 汉信码特殊选项 ——

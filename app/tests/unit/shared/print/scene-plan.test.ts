@@ -32,6 +32,16 @@ describe('逐对象位图判定', () => {
     expect(textNeedsBitmap(textObject({ printerFont: 'Font0', bold: true }), 'ABC', tspl)).toBe(true)
   })
 
+  it('切到没有该字库的驱动时，打印机字体文本自动回退位图', () => {
+    expect(textNeedsBitmap(textObject({ printerFont: 'Font4' }), 'ABC', printerConfig({ driver: 'escpos' }))).toBe(true)
+    expect(textNeedsBitmap(textObject({ printerFont: 'Font4' }), 'ABC', tspl)).toBe(false)
+  })
+
+  it('行距（毫米）必须走位图，原生 TEXT 不认这个参数', () => {
+    expect(textNeedsBitmap(textObject({ printerFont: 'Font0', lineSpacingMm: 1 }), 'ABC', tspl)).toBe(true)
+    expect(textNeedsBitmap(textObject({ printerFont: 'Font0', lineSpacingMm: 0 }), 'ABC', tspl)).toBe(false)
+  })
+
   it('含中文时说明所选内建字库不会生效（打印按屏幕字体出位图）', () => {
     expect(textPrinterFontFallbackReason('Font1', '文字内容')).toMatch(/中文字形/)
     expect(textPrinterFontFallbackReason('Font1', 'ABC123')).toBeNull()

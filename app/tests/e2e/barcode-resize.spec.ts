@@ -18,7 +18,7 @@ function boxOf(t: Transform, canvasBox: { x: number; y: number }) {
   return { cx: canvasBox.x + (t.left + offX) * z, cy: canvasBox.y + (t.top + offY) * z, wpx: wpx * z, hpx: hpx * z }
 }
 
-test('一维码横向拉长后不会缩回原宽度（连续拉伸）', async () => {
+test('一维码横向拉长后按 X 阶梯变宽，不会缩回原宽度', async () => {
   const launched = await launchApp()
   const w = launched.window
   try {
@@ -46,7 +46,7 @@ test('一维码横向拉长后不会缩回原宽度（连续拉伸）', async ()
     const handleY = b0.cy
     await w.mouse.move(handleX, handleY)
     await w.mouse.down()
-    await w.mouse.move(handleX + 60, handleY, { steps: 8 })
+    await w.mouse.move(handleX + 200, handleY, { steps: 8 })
     await w.mouse.up()
     await w.waitForTimeout(700)
 
@@ -56,7 +56,7 @@ test('一维码横向拉长后不会缩回原宽度（连续拉伸）', async ()
     const afterW = Number(await row.getAttribute('data-object-w'))
     expect(afterW).toBeGreaterThan(beforeW + 1.5)
 
-    // 触发全量重建后再确认宽度没有回弹。
+    // 触发全量重建后再确认阶梯宽度没有回弹。
     await pickShapeTool(w)
     await canvas.click({ position: { x: 460, y: 300 }, force: true })
     await w.waitForTimeout(600)

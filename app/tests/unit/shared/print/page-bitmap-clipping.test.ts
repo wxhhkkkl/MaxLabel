@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { attachScenePageBitmap, resolvePrintScene } from '@shared/print/scene'
-import { primitiveNeedsRasterization, sceneNeedsPageBitmap } from '@shared/print/capabilities'
+import { insidePrintableArea, primitiveNeedsRasterization, sceneNeedsPageBitmap } from '@shared/print/capabilities'
 import { buildResolvedCommands } from '@shared/print/engine'
 import { clipMonoBitmap, imageOverlapsEarlierInk, markOverlayBarcodes } from '@/print/bitmapSource'
 import { dataCtx, printerConfig, sampleDoc, tinyMono } from '../../../helpers/factories'
@@ -31,6 +31,25 @@ describe('单标签越界对象的位图裁剪', () => {
       expect(clipped.bytes[y * 2]).toBe(0xff)
       expect(clipped.bytes[y * 2 + 1]).toBe(0xc0)
     }
+  })
+})
+
+describe('圆角标签的可打印区域', () => {
+  const sceneWith = (object: Record<string, unknown>) => {
+    const base = sampleDoc({ objects: [object] as never })
+    return resolvePrintScene({ ...base, layout: { ...(base.layout ?? {}), rows: 1, cols: 1, shape: 'roundRect' } } as never, dataCtx())
+  }
+
+  it('框在圆角内的文字仍可走对象位图，不强制整页位图', () => {
+    const scene = sceneWith({ id: 't', type: 'text', x: 1.06, y: 1.66, w: 16.5, h: 4.64, rotation: 0, fontFamily: 'Arial', fontSize: 4, bold: false, align: 'left', color: '#000', source: { kind: 'constant', value: '12345678' } })
+    const text = scene.primitives.find((primitive) => primitive.kind === 'text')!
+    expect(insidePrintableArea(scene, text.object)).toBe(true)
+  })
+
+  it('压到圆角切角的文字需要整页裁剪', () => {
+    const scene = sceneWith({ id: 't', type: 'text', x: 0.05, y: 0.05, w: 2, h: 2, rotation: 0, fontFamily: 'Arial', fontSize: 2, bold: false, align: 'left', color: '#000', source: { kind: 'constant', value: '1' } })
+    const text = scene.primitives.find((primitive) => primitive.kind === 'text')!
+    expect(insidePrintableArea(scene, text.object)).toBe(false)
   })
 })
 

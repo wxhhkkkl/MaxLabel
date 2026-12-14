@@ -1,0 +1,12 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img">
+  <title>选择对象</title>
+  <defs>
+    <linearGradient id="01-classic-ISelect-paint-0" x1="0" y1="0" x2=".25" y2="1">
+      <stop stop-color="#FFFFFF" />
+      <stop offset=".48" stop-color="#EDF3FA" />
+      <stop offset="1" stop-color="#B3C5DA" />
+    </linearGradient>
+  </defs>
+  <path d="M4 2v16l4.5-3.8 3.5 7.3 3.5-1.8-3.6-7 6.1-.5z" fill="url(#01-classic-ISelect-paint-0)" stroke="#38516C" stroke-width="1.2" />
+  <path d="m5.5 5 9.3 6.2" stroke="#FFF" />
+</svg>

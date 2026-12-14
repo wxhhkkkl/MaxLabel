@@ -1,0 +1,12 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img">
+  <title>刷新数据库</title>
+  <defs>
+    <linearGradient id="01-classic-IRefresh-paint-0" x1="0" y1="0" x2=".25" y2="1">
+      <stop stop-color="#DEEEA6" />
+      <stop offset=".48" stop-color="#8CB75E" />
+      <stop offset="1" stop-color="#437644" />
+    </linearGradient>
+  </defs>
+  <path d="M20.5 2v8h-8l2.9-2.9A5.5 5.5 0 1 0 17 15h4A9.5 9.5 0 1 1 18.1 4.8z" fill="url(#01-classic-IRefresh-paint-0)" stroke="#3D6944" />
+  <path d="M5.1 10.5a7.2 7.2 0 0 1 10.4-5.7" stroke="#EFF8C7" />
+</svg>

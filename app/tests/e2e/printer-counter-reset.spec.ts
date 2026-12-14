@@ -17,7 +17,7 @@ async function createLabel(page: Page): Promise<void> {
 }
 
 test('设备计数器复位：读数前不可点，确认后出现「自复位以来」', async () => {
-  const launched = await launchApp()
+  const launched = await launchApp({}, { seedInstalledPrinters: ['ls-001'] })
   const w = launched.window
   try {
     await createLabel(w)

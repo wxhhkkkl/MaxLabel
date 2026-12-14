@@ -30,6 +30,8 @@ test('about points at the mall site and has no activation entry', async () => {
     await w.locator('[data-testid="about-dialog"]').waitFor({ timeout: 10_000 })
 
     await expect(w.locator('[data-testid="about-homepage"]')).toHaveAttribute('href', 'https://new.yuwangchenfa.com/')
+    await expect(w.locator('[data-testid="about-dialog"]')).toContainText('北京御旺宸发科技有限公司')
+    await expect(w.locator('[data-testid="about-dialog"]')).not.toContainText('MaxLabel 项目组')
     await expect(w.locator('[data-testid="about-activate"]')).toHaveCount(0)
   } finally {
     await launched.close()

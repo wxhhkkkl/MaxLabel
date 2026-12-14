@@ -274,6 +274,12 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
     (c) => c.value !== '__custom__' && c.value !== '__boundary__' && c.charset === (serialCharset || '0123456789')
   )?.value
   const serialCustom = !serialBoundary && (customCharset || serialPresetValue === undefined)
+  // 初始值的显示文本：与打印输出一致，按位数补零（001）；字符集是字母时不做补零显示。
+  const serialCurrent = (curSource as { current?: number }).current ?? (curSource as { start?: number }).start ?? 1
+  const serialNumericCharset = !serialCharset || /^\d+$/.test(serialCharset)
+  const serialInitialText = serialNumericCharset && (curSource as { padZero?: boolean }).padZero !== false
+    ? String(serialCurrent).padStart(Math.max(1, (curSource as { digits?: number }).digits ?? 1), '0')
+    : String(serialCurrent)
   // 插入位置：没动过光标时按「追加到末尾」处理，别默认插到开头。
   const constantCaretRef = useRef<number | null>(null)
   const [scaleTest, setScaleTest] = useState<ScaleTestResult | null>(null)
@@ -463,7 +469,7 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
               data-testid="constant-source-value"
               style={{ ...inputStyle, minHeight: 96, resize: 'vertical', lineHeight: 1.5, fontFamily: 'inherit' }}
               value={(curSource as { value?: string }).value ?? ''}
-              onChange={(e) => curOnChange({ kind: 'constant', value: e.target.value })}
+              onChange={(e) => curOnChange({ ...(curSource as object), kind: 'constant', value: e.target.value } as DataSource)}
               onSelect={(e) => { constantCaretRef.current = e.currentTarget.selectionStart ?? 0 }}
             />
             <button
@@ -481,7 +487,7 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
                 const value = (curSource as { value?: string }).value ?? ''
                 const caret = constantCaretRef.current
                 const at = caret === null ? value.length : Math.min(Math.max(0, caret), value.length)
-                curOnChange({ kind: 'constant', value: `${value.slice(0, at)}${token}${value.slice(at)}` })
+                curOnChange({ ...(curSource as object), kind: 'constant', value: `${value.slice(0, at)}${token}${value.slice(at)}` } as DataSource)
                 constantCaretRef.current = at + token.length
               }}
               onClose={() => setInsertCharOpen(false)}
@@ -492,6 +498,35 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
 
       {(editIdx === null ? kind : curKind) === 'serial' && (
         <>
+          {/* 初始值单独放在设置上方：前导 0 决定补零位数（001 → 002），所以用文本框而不是数字框。 */}
+          {!serialBoundary && (
+            <fieldset data-testid="serial-initial-value" style={{ border: '1px solid #D5D5D5', padding: '8px 10px 10px', margin: 0 }}>
+              <legend style={{ fontSize: 12.5, padding: '0 4px' }}><LText text="初始值(I):"/></legend>
+              <input
+                data-testid="serial-current"
+                style={{ ...inputStyle, width: '100%', fontFamily: 'Consolas, monospace', letterSpacing: 1 }}
+                inputMode="numeric"
+                value={serialInitialText}
+                onChange={(e) => {
+                  const raw = e.target.value.replace(/[^\d]/g, '')
+                  const n = raw === '' ? 0 : Number.parseInt(raw, 10)
+                  // 输入的前导 0 决定补零位数：001 → current=1 / digits=3 → 输出 001、002、003。
+                  const leadingZero = raw.length > 1 && raw.startsWith('0')
+                  curOnChange({
+                    ...(curSource as object),
+                    current: n,
+                    start: n,
+                    digits: Math.max(1, raw.length),
+                    ...(leadingZero ? { padZero: true } : {})
+                  } as never)
+                }}
+              />
+              <div style={{ fontSize: 11, color: '#6B7280', marginTop: 6 }}>
+                <LText text="支持输入前导 0 指定位数，例如 001 → 002 → 003。"/>
+              </div>
+            </fieldset>
+          )}
+
           {/* 排版照原版「序列号设置」面板：单列、标签左对齐、每行一个字段。 */}
           <fieldset data-testid="serial-settings" style={{ border: '1px solid #D5D5D5', padding: '8px 10px 10px', margin: 0 }}>
             <legend style={{ fontSize: 12.5, padding: '0 4px' }}><LText text="序列号设置"/></legend>
@@ -695,7 +730,16 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
                 data-testid="serial-initial-source"
                 style={{ ...inputStyle, width: '100%' }}
                 value={(curSource as { initialValueSource?: string }).initialValueSource ?? 'default'}
-                onChange={(e) => curOnChange({ ...(curSource as object), initialValueSource: e.target.value } as never)}
+                onChange={(e) => {
+                  const next = e.target.value
+                  const patch: Record<string, unknown> = { ...(curSource as object), initialValueSource: next }
+                  // 选「键盘输入」但没填提示时给一个唯一默认名（输入1、输入2…），
+                  // 否则打印时不会弹输入框，序列号会一直用界面上显示的当前值。
+                  if (next === 'keyboard' && !String((curSource as { initialValueField?: string }).initialValueField ?? '').trim()) {
+                    patch.initialValueField = nextKeyboardLabel(keyboardLabels, '输入')
+                  }
+                  curOnChange(patch as never)
+                }}
               >
                 <option value="default"><LText text="默认"/></option>
                 <option value="keyboard"><LText text="键盘输入"/></option>
@@ -711,6 +755,12 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
                     placeholder={L('打印时在输入框前显示的文字，例如 起始编号')}
                     value={(curSource as { initialValueField?: string }).initialValueField ?? ''}
                     onChange={(e) => curOnChange({ ...(curSource as object), initialValueField: e.target.value } as never)}
+                    // 提示被清空时也补回默认名：没有名字的键盘输入打印时不会出现在弹框里。
+                    onBlur={() => {
+                      if (!String((curSource as { initialValueField?: string }).initialValueField ?? '').trim()) {
+                        curOnChange({ ...(curSource as object), initialValueField: nextKeyboardLabel(keyboardLabels, '输入') } as never)
+                      }
+                    }}
                   />
                 </>
               )}

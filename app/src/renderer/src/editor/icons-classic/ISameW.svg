@@ -1,0 +1,6 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img">
+  <title>同宽</title>
+  <path d="M4 3.5h16v5H4zm0 12h16v5H4z" fill="#74a6d7" stroke="#405770" stroke-width="1.25" />
+  <path d="M4 10.5v3m16-3v3" fill="none" stroke="#b86f2f" stroke-width="1.85" />
+  <path d="M6 12l3-2v1.4h6V10l3 2-3 2v-1.4H9V14z" fill="#b86f2f" stroke="#405770" stroke-width="0.75" />
+</svg>

@@ -7,7 +7,7 @@ import { launchApp, makeFixtureTemplate, openFixture, openPrinterSettingsFromPri
  */
 test('printer settings shows counters and explains unsupported ports', async () => {
   const fixture = await makeFixtureTemplate()
-  const launched = await launchApp({ MAXLABEL_OPEN_PATH: fixture.path })
+  const launched = await launchApp({ MAXLABEL_OPEN_PATH: fixture.path }, { seedInstalledPrinters: ['ls-001'] })
   const w = launched.window
   try {
     await w.locator('[data-testid="start-page"]').waitFor({ timeout: 15_000 })
@@ -16,6 +16,10 @@ test('printer settings shows counters and explains unsupported ports', async () 
     await openPrinterSettingsFromPrintDialog(w)
 
     await expect(w.locator('[data-testid="printer-counters"]')).toBeVisible()
+    // E2E 用内置直连打印机进入应用设置页；计数器「不支持读取」的场景要驱动端口，这里在草稿里切回去。
+    await w.locator('[data-testid="printer-settings-port-tab"]').click()
+    await w.locator('[data-testid="printer-port-type"]').selectOption('driver')
+    await w.locator('[data-testid="printer-settings-prefs-tab"]').click()
     await w.locator('[data-testid="printer-counter-read"]').click()
     await expect(w.locator('[data-testid="printer-counter-local"]')).toBeVisible({ timeout: 10_000 })
     await expect(w.locator('[data-testid="printer-counter-notes"]')).toContainText('不支持')

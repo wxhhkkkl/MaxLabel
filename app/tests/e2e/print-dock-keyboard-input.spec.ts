@@ -34,7 +34,7 @@ async function setPortType(page: Page, type: 'driver' | 'tcp'): Promise<void> {
 }
 
 test('模板有键盘输入时，打印面板出现对应输入框且可填写', async () => {
-  const launched = await launchApp()
+  const launched = await launchApp({}, { seedInstalledPrinters: ['ls-001'] })
   const w = launched.window
   try {
     await createLabel(w)
@@ -64,7 +64,7 @@ test('模板有键盘输入时，打印面板出现对应输入框且可填写',
 })
 
 test('打印机下拉在默认（驱动）模式下可展开', async () => {
-  const launched = await launchApp()
+  const launched = await launchApp({}, { seedInstalledPrinters: ['ls-001'] })
   const w = launched.window
   try {
     await createLabel(w)
@@ -80,7 +80,7 @@ test('打印机下拉在默认（驱动）模式下可展开', async () => {
 
 /** 现场反馈：新建标签后下拉里出现两条一模一样的打印机（系统默认项直接用了打印机名当文案）。 */
 test('打印机下拉的选项文案互不重复', async () => {
-  const launched = await launchApp()
+  const launched = await launchApp({}, { seedInstalledPrinters: ['ls-001'] })
   const w = launched.window
   try {
     await createLabel(w)
@@ -95,7 +95,7 @@ test('打印机下拉的选项文案互不重复', async () => {
 })
 
 test('两个键盘输入元素各自一个输入框（不再是同一个）', async () => {
-  const launched = await launchApp()
+  const launched = await launchApp({}, { seedInstalledPrinters: ['ls-001'] })
   const w = launched.window
   try {
     await createLabel(w)
@@ -125,7 +125,7 @@ test('两个键盘输入元素各自一个输入框（不再是同一个）', as
 })
 
 test('端口是直连时打印机下拉仍可选，并显示当前直连项', async () => {
-  const launched = await launchApp()
+  const launched = await launchApp({}, { seedInstalledPrinters: ['ls-001'] })
   const w = launched.window
   try {
     await createLabel(w)
@@ -135,10 +135,10 @@ test('端口是直连时打印机下拉仍可选，并显示当前直连项', as
 
     await expect(w.locator('[data-testid="print-printer-refresh"]')).toBeVisible()
 
-    // 切成 TCP 直连后下拉仍可选，当前直连配置作为独立选项保留
+    // 切成 TCP 直连后下拉仍可选，当前项是直连配置（模板自定义直连端口，或已安装的内置直连机型）
     await setPortType(w, 'tcp')
     await expect(select).toBeEnabled()
-    await expect(select).toHaveValue('__maxlabel_current_printer__')
+    expect(['__maxlabel_current_printer__', 'ls:ls-001']).toContain(await select.inputValue())
     const labels = (await select.locator('option').allTextContents()).map((text) => text.trim())
     expect(labels.some((text) => text.includes('直连'))).toBe(true)
   } finally {

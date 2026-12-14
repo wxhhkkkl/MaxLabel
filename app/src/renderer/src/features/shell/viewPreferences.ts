@@ -2,7 +2,7 @@ export type AppTheme = 'blue' | 'black' | 'silver' | 'aqua'
 
 export const THEMES: Record<AppTheme, Record<string, string>> = {
   blue: { '--app-accent': '#2E6E93', '--app-bar-bg': '#F6F5F2', '--app-page-bg': '#F4F3EE', '--app-bar-text': '#1A1B1C' },
-  black: { '--app-accent': '#5B8DB8', '--app-bar-bg': '#3A3A3A', '--app-page-bg': '#2A2A2A', '--app-bar-text': '#E8E8E8' },
+  black: { '--app-accent': '#5B8DB8', '--app-bar-bg': '#3A3A3A', '--app-page-bg': '#2A2A2A', '--app-bar-text': '#E8E8E8', '--app-icon-glyph-filter': 'brightness(0) invert(.91)' },
   silver: { '--app-accent': '#5A6B7A', '--app-bar-bg': '#DCDCE0', '--app-page-bg': '#ECECEE', '--app-bar-text': '#1A1B1C' },
   aqua: { '--app-accent': '#1D8E8B', '--app-bar-bg': '#D6EAE8', '--app-page-bg': '#EEF6F5', '--app-bar-text': '#1A1B1C' }
 }

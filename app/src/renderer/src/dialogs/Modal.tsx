@@ -13,13 +13,11 @@ interface Props {
   width?: number
   /** Reserve a fixed content area for tabbed dialogs so changing tabs cannot move the window. */
   stableContentHeight?: number
-  /** Whether clicking the backdrop closes the dialog. */
-  closeOnBackdrop?: boolean
   trapFocus?: boolean
   testId?: string
 }
 
-export default function Modal({ title, onClose, children, footer, width = 580, stableContentHeight, closeOnBackdrop = true, trapFocus = false, testId }: Props) {
+export default function Modal({ title, onClose, children, footer, width = 580, stableContentHeight, trapFocus = false, testId }: Props) {
   const { t } = useI18n()
   const drag = useDialogDrag()
   useEffect(() => {
@@ -56,7 +54,6 @@ export default function Modal({ title, onClose, children, footer, width = 580, s
   return (
     <div
       style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 200 }}
-      onClick={closeOnBackdrop ? onClose : undefined}
     >
       <div
         ref={drag.panelRef}
@@ -81,7 +78,6 @@ export default function Modal({ title, onClose, children, footer, width = 580, s
           flexDirection: 'column',
           ...drag.panelStyle
         }}
-        onClick={(e) => e.stopPropagation()}
       >
         <div
           data-testid="modal-titlebar"
@@ -143,14 +139,26 @@ export function TabPanel({ active, children, testId }: { active: boolean; childr
   )
 }
 
-export function FormField({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
+export function FormField({ label, children, hint, inline = false }: { label: string; children: ReactNode; hint?: string; inline?: boolean }) {
   // 标签原文照抄真机**控件树 dump**，而 dump 里带 MFC 加速键标记 `(&X)`——
   // 真机屏幕上 `&` 不显示（DIFF-83），所以这里统一走 displayMfcCaption。
   // 英文标签同样保留 `(&X)`，先本地化再剥掉加速键标记。
   const { language } = useI18n()
+  const labelText = displayMfcCaption(localizePropertyLabel(label, language))
+  if (inline) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <label style={{ fontSize: 12, color: '#4B5563', flex: '0 0 auto', whiteSpace: 'nowrap' }}>{labelText}</label>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 }}>{children}</div>
+        </div>
+        {hint && <div style={{ fontSize: 11, color: '#9CA3AF' }}>{localizePropertyLabel(hint, language)}</div>}
+      </div>
+    )
+  }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-      <label style={{ fontSize: 12, color: '#4B5563' }}>{displayMfcCaption(localizePropertyLabel(label, language))}</label>
+      <label style={{ fontSize: 12, color: '#4B5563' }}>{labelText}</label>
       {children}
       {hint && <div style={{ fontSize: 11, color: '#9CA3AF' }}>{localizePropertyLabel(hint, language)}</div>}
     </div>

@@ -42,6 +42,15 @@ export interface NativeTextRequest {
   strikeout: boolean
 }
 
+/**
+ * 对象模型里的字间距是**毫米**；Fabric 与 GDI 用的是「千分之一 em」。
+ * 两者换算必须按当前字号做，否则画布上的间距几乎看不出来。
+ */
+export function charSpacingPermille(charSpacingMm: number | undefined, fontSizeMm: number): number {
+  if (!charSpacingMm || !(fontSizeMm > 0)) return 0
+  return (charSpacingMm / fontSizeMm) * 1000
+}
+
 /** GDI 排版结果：折行后的每一行及其像素宽度，供编辑器复刻同一版式。 */
 export interface NativeTextLayout {
   fontFace?: string
@@ -163,7 +172,8 @@ export function validateNativeTextRequest(raw: unknown): NativeTextRequest {
     throw new Error('GDI 字宽无效')
   }
   const charSpacing = value.charSpacing
-  if (charSpacing !== undefined && (typeof charSpacing !== 'number' || !Number.isFinite(charSpacing) || charSpacing < 0 || charSpacing > 100)) {
+  // 调用方已把毫米字间距换算成千分之一 em；常见字号下会超过 100（0.1 em）。
+  if (charSpacing !== undefined && (typeof charSpacing !== 'number' || !Number.isFinite(charSpacing) || charSpacing < 0 || charSpacing > 100000)) {
     throw new Error('GDI 字距无效')
   }
   return {

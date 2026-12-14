@@ -12,15 +12,34 @@ describe('printer font catalog', () => {
   })
 
   it('打印机字体映射到模拟显示字体', () => {
-    expect(printerFontDisplayFamily('Font4', 'tspl')).toBe('黑体')
+    expect(printerFontDisplayFamily('Font4', 'tspl')).toBe('Courier New')
     expect(printerFontDisplayFamily('TSS24.BF2', 'tspl')).toBe('宋体')
-    expect(printerFontDisplayFamily('TST24.BF2', 'tspl')).toBe('Microsoft JhengHei')
-    expect(printerFontDisplayFamily('ROMAN.TTF', 'tspl')).toBe('Times New Roman')
-    expect(printerFontDisplayFamily('OA', 'sato')).toBe('OCR A Extended')
+    expect(printerFontDisplayFamily('TST24.BF2', 'tspl')).toBe('宋体')
+    expect(printerFontDisplayFamily('ROMAN.TTF', 'tspl')).toBe('Arial')
+    expect(printerFontDisplayFamily('OA', 'sato')).toBe('Courier New')
     expect(printerFontDisplayFamily('OB', 'pgl')).toBe('OCR-B-10 BT')
     expect(printerFontDisplayFamily('A', 'zpl')).toBe('Courier New')
     // 无驱动上下文时单字母有多种含义，不硬映射。
     expect(printerFontDisplayFamily('A')).toBeNull()
+  })
+
+  it.each([
+    ['Font1', 'tspl', 'TSC', 'Arial'],
+    ['Font1', 'tspl', 'Gprinter', 'Courier New'],
+    ['Font0', 'tspl', 'XPrinter', 'Arial'],
+    ['TST24.BF2', 'tspl', 'XPrinter', '宋体'],
+    ['A', 'zpl', 'Zebra', 'Courier New'],
+    ['A', 'zpl', 'GoDEX', 'Arial'],
+    ['A', 'tpcl', 'TOSHIBA-TEC', 'Times New Roman'],
+    ['K', 'tpcl', 'TOSHIBA-TEC', 'Arial'],
+    ['O', 'tpcl', 'TOSHIBA-TEC', 'Courier New'],
+    ['XB', 'sato', 'SATO', 'Arial'],
+    ['OB', 'sato', 'SATO', 'OCR-B-10 BT'],
+    ['6', 'epl', 'Postek', '宋体'],
+    ['8', 'bpla', 'SNBC', 'OCR-B-10 BT']
+  ] as const)('%s / %s / %s uses %s in the catalog and the font sample', (value, driver, brand, family) => {
+    expect(printerFontDisplayFamily(value, driver, brand)).toBe(family)
+    expect(printerFontPreviewStyle(value, driver, 16, brand)?.fontFamily).toBe(family)
   })
 
   it('字体页选项追加目录字库且不重复', () => {

@@ -1,0 +1,7 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img">
+  <title>右旋 90°</title>
+  <g transform="translate(24 0) scale(-1 1)">
+    <path d="M2.5 13V5l2.6 2.5C10.5 1.4 21.5 5.2 21.5 13h-4.3c0-4.5-5.8-6.5-9-2.5l2.4 2.5z" fill="#b86f2f" stroke="#405770" stroke-width="0.75" />
+    <path d="M8 17h8v4H8z" fill="#74a6d7" stroke="#405770" stroke-width="1.25" />
+  </g>
+</svg>

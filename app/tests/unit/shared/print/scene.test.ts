@@ -199,6 +199,19 @@ describe('ResolvedPrintScene', () => {
     }
     expect(sceneNeedsRasterization(resolvePrintScene(advanced, dataCtx()), printerConfig())).toBe(true)
   })
+
+  it('EAN-13 add-on scene value keeps the LabelShop main code + add-on', () => {
+    const doc = sampleDoc({
+      objects: [{
+        ...sampleDoc().objects[2],
+        symbology: 'ean13',
+        source: { kind: 'constant', value: '1234567890' },
+        barcodeOptions: { eanAddon: '2' }
+      } as LabelDoc['objects'][number]]
+    })
+    const primitive = resolvePrintScene(doc, dataCtx()).primitives.find((item) => item.kind === 'barcode')
+    expect(primitive && 'value' in primitive ? primitive.value : '').toBe('000001234567090')
+  })
 })
 
 describe('auto rotation', () => {

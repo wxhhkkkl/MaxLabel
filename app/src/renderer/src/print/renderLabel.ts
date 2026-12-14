@@ -2,7 +2,7 @@ import * as fabric from 'fabric'
 import { paperPath } from '../../../shared/domain/paper'
 import type { DataCtx, LabelDoc } from '../types'
 import { PX_PER_MM } from '../types'
-import { makeObject, type ObjectRenderOptions } from '../rendering/fabricObjects'
+import { makeObject, withPrinterDisplayFont, type ObjectRenderOptions } from '../rendering/fabricObjects'
 import { pageSizeMm, type PageLayout } from '../rendering/pageLayout'
 import { labelCellContaining, materializeScenePrimitive, qrOutsideLabelWarning, resolvePrintPageScene, resolvePrintPlanPageScene, type ResolvedPrintPrimitive, type ResolvedPrintScene } from '../../../shared/print/scene'
 import type { PrintPlanPage } from '../../../shared/print/plan'
@@ -14,6 +14,8 @@ import { ditherImagePixels } from './monoImage'
 export { pageSizeMm } from '../rendering/pageLayout'
 export interface RenderOptions {
   dpi: number
+  /** 预览或输出时选择的设备，缺省使用模板绑定的设备。 */
+  printer?: ObjectRenderOptions['printer']
   ctx?: DataCtx
   background?: string
   layout?: PageLayout
@@ -73,9 +75,10 @@ function makeNativeTextImage({ canvas, draw }: NativeTextImage, zoom: number): f
   })
 }
 
-export async function nativePrintText(primitive: ResolvedPrintPrimitive, opts: RenderOptions): Promise<fabric.FabricImage | null> {
+export async function nativePrintText(primitive: ResolvedPrintPrimitive, opts: RenderOptions, printer: ObjectRenderOptions['printer']): Promise<fabric.FabricImage | null> {
   if (!opts.nativeText || primitive.kind !== 'text') return null
-  const bitmap = await rasterizeTextForPrint(primitive.object, primitive.value, opts.dpi, opts.onQualityWarning)
+  const object = withPrinterDisplayFont(primitive.object, printer)
+  const bitmap = await rasterizeTextForPrint(object, primitive.value, opts.dpi, opts.onQualityWarning)
   return bitmap ? makeNativeTextImage(bitmap, opts.dpi / 25.4 / PX_PER_MM) : null
 }
 
@@ -143,12 +146,14 @@ export async function renderLabel(doc: LabelDoc, opts: RenderOptions): Promise<H
     const zoom = dpm / PX_PER_MM
     output.setViewportTransform([zoom, 0, 0, zoom, 0, 0])
     const scene = resolveOutputScene(doc, opts)
+    const printer = opts.printer ?? doc.printer
     const images = new Set<fabric.Object>()
     let imageCount = 0
     let imageUsesThreshold = true
     for (const primitive of scene.primitives) {
-      const object = await nativePrintText(primitive, opts) ?? await makeObject(materializeScenePrimitive(primitive), PX_PER_MM, {
+      const object = await nativePrintText(primitive, opts, printer) ?? await makeObject(materializeScenePrimitive(primitive), PX_PER_MM, {
         output: true,
+        printer,
         ctx: primitive.context,
         colorTable: doc.colorIndexTable,
         resolveImage: opts.resolveImage,

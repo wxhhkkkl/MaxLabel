@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import type { LabelDoc, LabelObject } from '../../types'
 import { findObjectById, removeObjectById, reorderObjectById, updateObjectById, updateObjectsById } from '../../../../shared/domain/objects'
+import { updateObjectWithSharedSources } from '../../../../shared/domain/sharedSources'
 import {
   DEFAULT_LAYER_ID,
   activeLayerAfterDelete,
@@ -120,7 +121,8 @@ export function useDocumentCommands({ active, doc, selectedObj, selectedIds, pat
   }, [active, applyDocument, newObjectLayerId, patchTab, setStatus, tr, language])
 
   const updateObject = useCallback((id: string, patch: Partial<LabelObject>) => {
-    applyDocument((doc) => ({ ...doc, objects: updateObjectById(doc.objects, id, patch) }), { coalesceKey: `object:${id}` })
+    // 改数据源的补丁要同时推给同名共享变量的其它对象（最后一个修改为准）。
+    applyDocument((doc) => ({ ...doc, objects: updateObjectWithSharedSources(doc.objects, id, patch) }), { coalesceKey: `object:${id}` })
   }, [applyDocument])
 
   /** 多选格式操作：同一份补丁应用到所有选中对象（粗体/字体/字号/颜色…）。 */

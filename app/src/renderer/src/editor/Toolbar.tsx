@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import * as I from './icons'
-import { SHAPE_CATEGORIES, SHAPE_LABELS, shapePath, type RectShape } from '../../../shared/domain/shapes'
+import { SHAPE_CATEGORIES, SHAPE_LABELS, type RectShape } from '../../../shared/domain/shapes'
 import { TOOLBAR_GROUPS, type ToolbarGroupKey, type ToolbarGroupVisibility } from '../dialogs/OptionsDialog'
 import { defaultToolbarLayout, matchToolbarKey, normalizeToolbarLayout, toolbarButtonGroup, visibleToolbarButtons, type ToolbarLayout } from './toolbarLayout'
 import { useI18n } from '../features/i18n/useI18n'
@@ -115,21 +115,8 @@ function Sep() {
 }
 
 /** 图形库按钮/面板里的形状缩略图。 */
-function ShapeIcon({ shape, width = 20, height = 16 }: { shape: RectShape; width?: number; height?: number }) {
-  const w = width - 2
-  const h = height - 2
-  return (
-    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
-      <path
-        d={shapePath(shape, w, h, Math.min(w, h) * 0.18)}
-        transform="translate(1 1)"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={1.2}
-        strokeLinejoin="round"
-      />
-    </svg>
-  )
+function ShapeIcon({ shape, size = 18 }: { shape: RectShape; size?: number }) {
+  return <I.ShapeSwatch shape={shape} size={size} />
 }
 
 /** 图形选择面板：分类 + 缩略图。 */
@@ -171,7 +158,7 @@ function ShapePicker({ current, anchor, onPick, onClose }: { current: RectShape;
                     background: id === current ? '#EAF3FB' : '#F7F7F5', color: '#1A1B1C', cursor: 'pointer'
                   }}
                 >
-                  <ShapeIcon shape={id} width={42} height={42} />
+                  <ShapeIcon shape={id} size={42} />
                 </button>
               ))}
             </div>
@@ -213,7 +200,7 @@ function ShapeToolButton({ shape, active, disabled, locked, onLocked, onPick }: 
         iconColor={I.ICON_COLORS.object}
       >
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
-          <ShapeIcon shape={shape} width={16} height={16} />
+          <ShapeIcon shape={shape} />
           {/* 下拉示意：点击按钮展开图形库 */}
           <svg width="6" height="4" viewBox="0 0 6 4" aria-hidden="true">
             <path d="M0 0h6L3 4z" fill="currentColor" />

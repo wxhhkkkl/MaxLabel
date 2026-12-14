@@ -48,6 +48,11 @@ export async function launchApp(
      * 传 `null` 表示完全不写 localStorage。
      */
     seedOptions?: Record<string, unknown> | null
+    /**
+     * 预装的内置直连打印机 id。需要打开应用内「打印机设置」的用例用它把当前模板
+     * 切到非驱动端口（打印对话框的「打印机属性」对 Windows 驱动打印机弹系统首选项）。
+     */
+    seedInstalledPrinters?: string[]
   } = {}
 ): Promise<LaunchedApp> {
   const userDataDir = await mkdtemp(join(tmpdir(), 'maxlabel-e2e-'))
@@ -67,12 +72,15 @@ export async function launchApp(
   await window.waitForLoadState('domcontentloaded')
   await window.locator('[data-testid="start-page"]').waitFor({ timeout: 15_000 })
   const seedOptions = options.seedOptions === undefined ? { showOutsideLabel: false } : options.seedOptions
-  if (seedOptions) {
-    await window.evaluate((values) => {
-      const raw = localStorage.getItem('maxlabel.options')
-      const saved = raw ? JSON.parse(raw) as Record<string, unknown> : {}
-      localStorage.setItem('maxlabel.options', JSON.stringify({ ...saved, ...values }))
-    }, seedOptions)
+  if (seedOptions || options.seedInstalledPrinters?.length) {
+    await window.evaluate(({ values, printers }) => {
+      if (values) {
+        const raw = localStorage.getItem('maxlabel.options')
+        const saved = raw ? JSON.parse(raw) as Record<string, unknown> : {}
+        localStorage.setItem('maxlabel.options', JSON.stringify({ ...saved, ...values }))
+      }
+      if (printers) localStorage.setItem('maxlabel.installedPrinters', JSON.stringify(printers))
+    }, { values: seedOptions, printers: options.seedInstalledPrinters })
     await window.reload()
     await window.waitForLoadState('domcontentloaded')
     await window.locator('[data-testid="start-page"]').waitFor({ timeout: 15_000 })
@@ -170,13 +178,20 @@ export async function makeFixtureTemplate(): Promise<{ dir: string; path: string
  * open command runs.
  */
 /**
- * 打开应用内「打印机设置」页。编辑态的「文件」菜单没有该入口（只有启始页有），
- * 面板上的「设置」按钮对 Windows 队列打印机会打开 Windows 属性 —— 所以走打印对话框的「打印机属性」。
+ * 打开应用内「打印机设置」页。
+ *
+ * 打印对话框的「打印机属性」对 Windows 驱动打印机会弹驱动自己的首选项（不再进应用设置页），
+ * 所以先把模板切到预装的内置直连打印机 `ls-001`（见 launchApp 的 seedInstalledPrinters），
+ * 再走「打印机属性」进入应用内设置页。
  */
 export async function openPrinterSettingsFromPrintDialog(
   page: Page,
   labels: { print: string; close: string } = { print: '打印', close: '关闭打印对话框' }
 ): Promise<void> {
+  const printerSelect = page.locator('[data-testid="print-printer"]')
+  await printerSelect.waitFor({ timeout: 15_000 })
+  await printerSelect.selectOption('ls:ls-001')
+  await page.waitForTimeout(150)
   await page.locator(`[data-testid="toolbar"] [title="${labels.print}"]`).click()
   await page.locator('[data-testid="print-dialog"]').waitFor({ timeout: 10_000 })
   await page.locator('[data-testid="print-dialog-printer-properties"]').click()
@@ -200,6 +215,7 @@ export async function pickShapeTool(page: Page, shape = 'rect'): Promise<void> {
  *
  * 新建标签会选中本机第一台打印机，端口随机器环境变化（可能是 USB 直连）；
  * 变色设置只在驱动端口下提供，涉及它的用例必须先把端口固定下来。
+ * 应用内设置页通过预装的内置直连打印机（seedInstalledPrinters: ['ls-001']）进入。
  */
 export async function setDocumentPortToDriver(page: Page): Promise<void> {
   await openPrinterSettingsFromPrintDialog(page)

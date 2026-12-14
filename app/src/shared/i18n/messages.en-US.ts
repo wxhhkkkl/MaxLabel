@@ -289,6 +289,7 @@ export const enUS: MessageCatalog = {
   'export.previewDecode': 'The barcode preview could not be decoded',
 
   'property.dialog.title': 'Object Properties - {type}',
+  'property.dialog.barcodeTitle': 'Barcode Properties',
   'property.object.text': 'Text',
   'property.object.barcode': 'Barcode',
   'property.object.rect': 'Rectangle',

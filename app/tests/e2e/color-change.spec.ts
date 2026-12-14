@@ -19,7 +19,7 @@ async function createObject(page: Page, tool: string, y = 300): Promise<void> {
 }
 
 test('configures a text colour mode and granularity', async () => {
-  const launched = await launchApp()
+  const launched = await launchApp({}, { seedInstalledPrinters: ['ls-001'] })
   const w = launched.window
   try {
     await createLabel(w)
@@ -43,7 +43,7 @@ test('configures a text colour mode and granularity', async () => {
 })
 
 test('offers block and gradient granularity for a barcode', async () => {
-  const launched = await launchApp()
+  const launched = await launchApp({}, { seedInstalledPrinters: ['ls-001'] })
   const w = launched.window
   try {
     await createLabel(w)
@@ -63,7 +63,7 @@ test('offers block and gradient granularity for a barcode', async () => {
 })
 
 test('keeps private and shared colour tables in their own scopes', async () => {
-  const launched = await launchApp()
+  const launched = await launchApp({}, { seedInstalledPrinters: ['ls-001'] })
   const w = launched.window
   try {
     await createLabel(w)

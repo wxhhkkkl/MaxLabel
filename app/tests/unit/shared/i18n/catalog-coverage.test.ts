@@ -114,7 +114,7 @@ describe('lookup catalog coverage', () => {
     }
     const missing = [...labels].filter((label) => !Object.prototype.hasOwnProperty.call(PROPERTY_EN_US, label))
     expect(missing).toEqual([])
-    expect(read('src/renderer/src/dialogs/ObjectPropsDialog.tsx')).toContain('<LText text={row.label}/>')
+    // 条码页已按 LabelShop 去掉码制介绍文字，不再渲染 barcodeSpecRows 的 row.label。
     expect(read('src/renderer/src/dialogs/ObjectPropsDialog.tsx')).toContain('<LText text={b.label}/>')
   })
 
