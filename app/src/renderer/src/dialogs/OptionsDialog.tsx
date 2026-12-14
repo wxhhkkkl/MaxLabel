@@ -438,7 +438,7 @@ export default function OptionsDialog({ options, onSave, onClose, onHelp }: Prop
                   复刻版只渲染已有真实行为可挂的项；其余（打印到文件 / 打印设置(S) / 使用常规 Excel engine /
                   发现重复数据时允许打印）登记为待实现，见 parity/diffs.md DIFF-71，不做空壳控件。 */}
               <ExtGroup>
-                <Row label="原生GDI打印" hint="Windows 驱动端口改用主进程 GDI 直接画到打印机 DC：文字/线框/圆为原生绘制，条码/图片为位图；不再经过 Chromium 图片页。默认开启">
+                <Row label="原生GDI打印" hint="Windows 驱动端口改用主进程 GDI 直接画到打印机 DC：文字/线框/圆为原生绘制，条码/图片为位图；默认开启">
                   <input data-testid="gdi-text" type="checkbox" checked={o.nativeGdiPrint} onChange={(e) => set({ nativeGdiPrint: e.target.checked })} style={{ width: 16, height: 16, cursor: 'pointer' }} />
                 </Row>
               </ExtGroup>

@@ -101,7 +101,7 @@ describe('print IPC failure messages', () => {
     const print = vi.fn((_options, callback: (success: boolean, failureReason: string) => void) => callback(ok, reason))
     vi.mocked(BrowserWindow).mockImplementationOnce(function () {
       return {
-        loadFile: vi.fn(), on: vi.fn(), isDestroyed: () => false, destroy: vi.fn(), showInactive: vi.fn(),
+        loadFile: vi.fn(), on: vi.fn(), isDestroyed: () => false, destroy: vi.fn(), showInactive: vi.fn(), show: vi.fn(), focus: vi.fn(),
         webContents: { print }
       } as never
     })

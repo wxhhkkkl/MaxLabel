@@ -1091,7 +1091,7 @@ describe('原版 .lsdx import', () => {
     expect(() => normalizeDocument(imported.doc)).not.toThrow()
   })
 
-  it('maps 原版机型名 to engines and warns for unsupported command sets', async () => {
+  it('maps 原版机型名 to engines; driver-bound imports do not warn about command sets', async () => {
     const xml = (printer: string) => `<labelshopdocument><labelform>
       <paper width="8000" height="3000"/>
       <label width="4000" height="3000" rows="1" cols="1" rowgap="0" colgap="0"/>
@@ -1115,7 +1115,12 @@ describe('原版 .lsdx import', () => {
       ['Zebra CPCL-N (203 dpi)', 'cpcl', false],
       ['Zebra ZT220 (203 dpi)', 'zpl', false],
       // 只有品牌、没有指令集型号的现场 Windows 驱动名：Zenpert 是 TSC 的 TSPL 系。
-      ['Zenpert 4T530', 'tspl', false]
+      ['Zenpert 4T530', 'tspl', false],
+      // Gprinter 的 GP 系列（GP-9134T / GP-1324D）也是 TSPL 系，不能误报“私有指令集”。
+      ['Gprinter GP-9134T', 'tspl', false],
+      ['Gprinter GP-1324D (203 dpi)', 'tspl', false],
+      // 模板导入固定走驱动端口，驱动打印不使用指令集；识别不出时必须静默兜底，不能报警。
+      ['Datamax I-4208 (203 dpi)', 'tspl', false]
     ]
     for (const [name, driver, warned] of cases) {
       const imported = await importLsdx(xml(name), 'printer.lsdx')

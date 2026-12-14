@@ -30,7 +30,10 @@ export function printerLanguageFamily(text: string): PrinterLanguageFamily {
   if (/\bBTP-?L630\b/.test(token)) return 'tspl'
   if (/\b(TSPL|GPL|PPLA|APL|MTPL|CLP|AMD|RFID|FINGERPRINT)\b/.test(token)) return 'tspl'
   // 只写品牌、不带指令集型号的打印机名（现场模板常见）：Zenpert/TSC 都是 TSPL 系。
-  if (/\b(ZENPERT|TSC)\b/.test(token)) return 'tspl'
+  // Gprinter 的 GP-9134T / GP-1324D 等 GP 系列同样是 TSPL 系；原版模板只存驱动显示名，
+  // 不含 GPL/TSPL 字样，不能当成「私有指令集」告警（GPLZ 已在上面按 ZPL 识别）。
+  if (/\b(ZENPERT|TSC|GPRINTER)\b/.test(token)) return 'tspl'
+  if (/\bGP-?\d{3,4}[A-Z]*\b/.test(token)) return 'tspl'
   return 'other'
 }
 

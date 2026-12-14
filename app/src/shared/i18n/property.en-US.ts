@@ -1271,7 +1271,7 @@ export const PROPERTY_EN_US: Record<string, string> = {
   '小字清晰打印（GDI）': 'Crisp small text (GDI)',
   '原生GDI打印': 'Native GDI printing',
   '打印自检页': 'Print self-test page',
-  'Windows 驱动端口改用主进程 GDI 直接画到打印机 DC：文字/线框/圆为原生绘制，条码/图片为位图；不再经过 Chromium 图片页。默认开启': 'Windows driver ports print through the main process GDI directly to the printer DC: text/shapes are drawn natively, barcodes/images as bitmaps, bypassing Chromium pages. On by default.',
+  'Windows 驱动端口改用主进程 GDI 直接画到打印机 DC：文字/线框/圆为原生绘制，条码/图片为位图；默认开启': 'Windows driver ports print through the main process GDI directly to the printer DC: text/shapes are drawn natively, barcodes/images as bitmaps, bypassing Chromium pages. On by default.',
   '在 Windows 上按打印分辨率渲染小字号中文、数字和英文，有助于保留细笔画。部分样式使用普通渲染，默认关闭': 'Render small Chinese text, numbers, and English at printer resolution on Windows to help preserve fine strokes. Some styles use standard rendering. Off by default.',
   '自动识别': 'Auto-detect',
   '行列': 'Rows/Columns',

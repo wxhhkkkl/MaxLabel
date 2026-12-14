@@ -15,6 +15,18 @@ const execFileAsync = promisify(execFile)
 const MAX_PAGES = 500
 const MAX_OPS = 20_000
 
+/**
+ * 显式选与当前进程位数一致的 Windows PowerShell：
+ * - 32 位应用跑在 64 位 Win7 上时用 SysWOW64（32 位 PowerShell），否则会调用 64 位
+ *   PowerShell 去加载 32 位打印机驱动，可能在 PrintDocument.Print 前卡住；
+ * - 32 位系统 / 64 位应用走 System32。
+ * 不走 PATH，避免被自定义 PATH 或同名程序劫持。
+ */
+const SYSTEM_ROOT = process.env.SystemRoot ?? process.env.windir ?? 'C:\\Windows'
+const POWERSHELL_EXE = process.env.PROCESSOR_ARCHITEW6432
+  ? join(SYSTEM_ROOT, 'SysWOW64', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  : join(SYSTEM_ROOT, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+
 function validate(job: GdiPrintJob): string | undefined {
   if (!job || typeof job !== 'object') return 'GDI 打印任务无效'
   if (typeof job.printerName !== 'string' || !job.printerName.trim()) return '未指定打印机'
@@ -35,8 +47,26 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 
 $job = Get-Content -LiteralPath $JobPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$printerName = [string]$job.printerName
+# 模板里保存的是原版（LabelShop）的打印机显示名，不一定等于本机 Windows 队列名。
+# 先做精确匹配；再允许“队列名是模板名的子串 / 模板名包含队列名”的唯一匹配
+# （例如模板 Gprinter GP-9134T ↔ 本机队列 GP-9134T）。找不到/有歧义时快速报错，
+# 不要直接交给 PrintDocument —— 无效名称/不可见驱动对话框会让打印看起来一直卡住。
+$installed = @([System.Drawing.Printing.PrinterSettings]::InstalledPrinters)
+$resolved = $installed | Where-Object { $_ -ieq $printerName } | Select-Object -First 1
+if (-not $resolved) {
+  $candidates = @($installed | Where-Object {
+    ($_ -like ('*' + $printerName + '*')) -or ($printerName -like ('*' + $_ + '*'))
+  })
+  if ($candidates.Count -eq 1) { $resolved = $candidates[0] }
+}
+if (-not $resolved) {
+  $list = ($installed -join '、')
+  throw ('未找到打印机 "' + $printerName + '"（本机已安装：' + $list + '）；请在「打印机设置」中重新选择已安装的打印机')
+}
+$printerName = [string]$resolved
 $doc = New-Object System.Drawing.Printing.PrintDocument
-$doc.PrinterSettings.PrinterName = [string]$job.printerName
+$doc.PrinterSettings.PrinterName = $printerName
 $w = [int][Math]::Round(([double]$job.widthMm / 25.4) * 100)
 $h = [int][Math]::Round(([double]$job.heightMm / 25.4) * 100)
 $doc.DefaultPageSettings.PaperSize = New-Object System.Drawing.Printing.PaperSize('MaxLabel', $w, $h)
@@ -207,15 +237,21 @@ export async function printGdiJob(job: GdiPrintJob): Promise<GdiPrintResult> {
     await writeFile(jobPath, JSON.stringify(job), 'utf8')
     await writeFile(scriptPath, '﻿' + PS_SCRIPT, 'utf8')
     const { stdout } = await execFileAsync(
-      'powershell.exe',
+      POWERSHELL_EXE,
       ['-NoProfile', '-NonInteractive', '-Sta', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-JobPath', jobPath],
-      { timeout: 120000, windowsHide: true, maxBuffer: 1024 * 1024 }
+      { timeout: 30000, windowsHide: true, maxBuffer: 1024 * 1024 }
     )
     const line = stdout.split(/\r?\n/).map((value) => value.trim()).filter(Boolean).pop() ?? ''
     if (line.startsWith('OK:')) return { ok: true, printedPages: Number(line.slice(3)) || job.pages.length }
     return { ok: false, message: line.slice(0, 500) || 'GDI 打印没有返回结果' }
   } catch (error) {
-    const failure = error as { message?: string; stderr?: string | Buffer; stdout?: string | Buffer }
+    const failure = error as { message?: string; stderr?: string | Buffer; stdout?: string | Buffer; killed?: boolean; signal?: string }
+    if (failure.killed === true || failure.signal === 'SIGTERM') {
+      return {
+        ok: false,
+        message: '原生 GDI 打印超时（打印机驱动 30 秒内没有响应）。请检查打印机是否在线/就绪、纸张尺寸与驱动是否匹配；打印程序会自动改用 Chromium 驱动重试。'
+      }
+    }
     const stderr = String(failure.stderr ?? '').trim()
     const stdout = String(failure.stdout ?? '').trim()
     const detail = stderr || stdout || failure.message || String(error)

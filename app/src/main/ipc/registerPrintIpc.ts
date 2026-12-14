@@ -399,20 +399,35 @@ export function registerPrintIpc(getWindow: () => BrowserWindow | null): void {
       if (controller.signal.aborted) return await (saveResult?.(canceledResult()) ?? canceledResult())
       const print = (silent: boolean) => new Promise<DriverPrintAttempt>((resolve) => {
         driverStarted = true
-        resolvePrint = resolve
+        let settled = false
+        let timer: NodeJS.Timeout | undefined
+        const finish = (attempt: DriverPrintAttempt): void => {
+          if (settled) return
+          settled = true
+          if (timer) clearTimeout(timer)
+          resolvePrint = undefined
+          resolve(attempt)
+        }
+        resolvePrint = finish
+        // Windows 驱动/队列异常时 Electron 的 print 回调可能永远不返回，界面会一直“卡住”。
+        // 静默 30s 未回调即按失败处理并转系统对话框；对话框 120s 未回调则返回失败。
+        timer = setTimeout(() => finish('failed'), silent ? 30_000 : 120_000)
         window.webContents.print({
           silent,
           ...(payload.printerName ? { deviceName: payload.printerName } : {}),
           pageSize: { width: Math.round(payload.widthMm * 1000), height: Math.round(payload.heightMm * 1000) },
           margins: { marginType: 'none' }, printBackground: true, copies: document.copies
-        }, (ok, reason) => resolve(ok ? 'accepted' : reason === 'Print job canceled' ? 'canceled' : 'failed'))
+        }, (ok, reason) => finish(ok ? 'accepted' : reason === 'Print job canceled' ? 'canceled' : 'failed'))
       })
       // 先静默（对齐原版 GDI 的效果）；静默被拒才弹对话框。
-      // The system print dialog is attached to this window. On Windows a hidden
-      // parent leaves the dialog invisible, so show the window without stealing
-      // focus while the dialog is open.
+      // 系统打印对话框挂在这个窗口上：Win7 下窗口不激活时对话框可能藏在应用后面，
+      // 看起来就是“卡住打印”。弹对话框前显式 show + focus，保证用户能看到/取消。
       const outcome = await runDriverPrint(payload.printerName, print, {
-        onDialog: () => window.showInactive(),
+        onDialog: () => {
+          if (window.isDestroyed()) return
+          window.show()
+          window.focus()
+        },
         isCanceled: () => controller.signal.aborted || canceled
       })
       const result: PrintTransportResult = outcome.ok

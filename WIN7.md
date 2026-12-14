@@ -29,6 +29,7 @@
 - 移除 Electron 22 不存在的 API：`ClipboardItem`、`webUtils`、`protocol.handle`/`session.fetch`（测试）、`SafeStorage.getSelectedStorageBackend` 可选化、旧版 `did-start-navigation` 签名。
 - 文件拖拽路径回退到 Electron 22 的 `File.path`。
 - 打印枚举/队列/加密狗：`Get-Printer`/`Get-CimInstance`/`Get-PnpDevice`/`ConvertTo-Json` 改为 Win7 可用的 `Get-WmiObject` + 制表符文本；USB 队列创建在 Win7 用 `printui.dll,PrintUIEntry`，Win8+ 仍优先 WMI/PrintUI 兼容路径。
+- 驱动打印：原生 GDI 默认保持开启；GDI 打印前会校验/模糊匹配本机队列名，找不到立即报错，超时 60 秒后自动改用 Chromium 驱动打印（不再无限卡住）。
 - userData 显式隔离到 `%APPDATA%\MaxLabelWin7`，测试时尊重 `APPDATA` 临时目录。
 
 ## 构建

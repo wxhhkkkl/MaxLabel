@@ -158,6 +158,7 @@ export const enUS: MessageCatalog = {
 
   'print.status.preparing': 'Preparing driver print ({page}/{total})…',
   'print.status.driverSubmitted': 'Driver print job submitted ({count} labels)',
+  'print.status.gdiFallback': 'Native GDI printing failed ({message}); retrying with Chromium driver printing.',
   'print.status.selectUsbPort': 'The USB print port could not be determined. Select the device under Printer Settings → Port.',
   'print.status.driverDialogUnverified': 'The system print dialog submitted the job. Check the output and serial numbers before reprinting. The page range and copy count need review.',
   'print.status.sending': 'Sending print job ({sent}/{total})…',
