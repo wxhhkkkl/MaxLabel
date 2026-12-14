@@ -1174,6 +1174,19 @@ select:focus {
   background: rgba(46, 110, 147, 0.14) !important;
 }
 
+button:disabled .material-icon,
+[aria-disabled='true'] .material-icon {
+  filter: grayscale(1);
+}
+
+[data-menu-disabled='true'] .material-icon {
+  opacity: .45;
+}
+
+[data-testid='format-bar'] [data-active='true'] .material-icon {
+  --app-icon-glyph-filter: none;
+}
+
 /* 对象属性对话框的页签：去掉 UA 边框，悬停时给一点底色提示。 */
 .props-tab:hover:not([data-active='true']) {
   background: rgba(46, 110, 147, 0.08);

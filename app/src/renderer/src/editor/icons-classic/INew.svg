@@ -1,0 +1,7 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img">
+  <title>新建标签</title>
+  <path d="M4 2h9l5 5v14H4z" fill="#e6f0f9" stroke="#405770" stroke-width="1.25" />
+  <path d="M13 2v5h5" fill="none" stroke="#405770" stroke-width="1.25" />
+  <circle cx="17.6" cy="17.3" r="5.2" fill="#b86f2f" stroke="white" />
+  <path d="M15 17.3h5.2m-2.6-2.6v5.2" fill="none" stroke="#fff" stroke-width="1.6" />
+</svg>

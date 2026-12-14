@@ -1,0 +1,4 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" width="24" height="24" role="img">
+  <title>十二角星</title>
+  <path d="M 9 0 L 10.537 2.719 L 13.5 1.005 L 13.2 4 L 16.794 3.75 L 14.738 6.219 L 18 7.5 L 14.738 8.781 L 16.794 11.25 L 13.2 11 L 13.5 13.995 L 10.537 12.281 L 9 15 L 7.463 12.281 L 4.5 13.995 L 4.8 11 L 1.206 11.25 L 3.262 8.781 L 0 7.5 L 3.262 6.219 L 1.206 3.75 L 4.8 4 L 4.5 1.005 L 7.463 2.719 Z" transform="translate(3 4.5)" fill="#91b7db" stroke="#375879" stroke-width="1.35" />
+</svg>

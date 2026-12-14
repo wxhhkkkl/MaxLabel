@@ -1,0 +1,4 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" width="24" height="24" role="img">
+  <title>十六角星</title>
+  <path d="M 9 0 L 10.299 2.057 L 12.444 0.571 L 12.7 2.885 L 15.364 2.197 L 14.538 4.417 L 17.315 4.63 L 15.532 6.417 L 18 7.5 L 15.532 8.583 L 17.315 10.37 L 14.538 10.583 L 15.364 12.803 L 12.7 12.115 L 12.444 14.429 L 10.299 12.943 L 9 15 L 7.701 12.943 L 5.556 14.429 L 5.3 12.115 L 2.636 12.803 L 3.462 10.583 L 0.685 10.37 L 2.468 8.583 L 0 7.5 L 2.468 6.417 L 0.685 4.63 L 3.462 4.417 L 2.636 2.197 L 5.3 2.885 L 5.556 0.571 L 7.701 2.057 Z" transform="translate(3 4.5)" fill="#91b7db" stroke="#375879" stroke-width="1.35" />
+</svg>

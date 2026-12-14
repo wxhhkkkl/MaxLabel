@@ -1,0 +1,15 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img">
+  <title>对象右对齐</title>
+  <defs>
+    <linearGradient id="01-classic-IAlignR-paint-0" x1="0" y1="0" x2=".25" y2="1">
+      <stop stop-color="#B0E4FF" />
+      <stop offset=".48" stop-color="#579BDE" />
+      <stop offset="1" stop-color="#24558F" />
+    </linearGradient>
+  </defs>
+  <g stroke="#597590" stroke-width="1.15">
+    <rect fill="url(#01-classic-IAlignR-paint-0)" x="14" y="6" width="6" height="4" />
+    <rect fill="url(#01-classic-IAlignR-paint-0)" x="10" y="14" width="10" height="4" />
+    <path d="M20 4v16" />
+  </g>
+</svg>

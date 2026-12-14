@@ -1,0 +1,4 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" width="24" height="24" role="img">
+  <title>圆角矩形</title>
+  <path d="M 2.5 0 H 15.5 A 2.5 2.5 0 0 1 18 2.5 V 12.5 A 2.5 2.5 0 0 1 15.5 15 H 2.5 A 2.5 2.5 0 0 1 0 12.5 V 2.5 A 2.5 2.5 0 0 1 2.5 0 Z" transform="translate(3 4.5)" fill="#91b7db" stroke="#375879" stroke-width="1.35" />
+</svg>

@@ -1,0 +1,14 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img">
+  <title>插入线条</title>
+  <defs>
+    <linearGradient id="01-classic-ILine-paint-0" x1="0" y1="0" x2=".25" y2="1">
+      <stop stop-color="#586D88" />
+      <stop offset=".48" stop-color="#2B3D54" />
+      <stop offset="1" stop-color="#16212E" />
+    </linearGradient>
+  </defs>
+  <path d="M3 18.5 21 5.5" stroke="#344C67" stroke-width="2.4" />
+  <path d="M5 16.5 19 6.5" stroke="#95B5D2" />
+  <circle cx="3" cy="18.5" r="1.6" fill="#C4E3FF" stroke="#305680" />
+  <circle cx="21" cy="5.5" r="1.6" fill="#C4E3FF" stroke="#305680" />
+</svg>

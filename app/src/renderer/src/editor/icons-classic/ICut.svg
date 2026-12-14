@@ -1,0 +1,25 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img">
+  <title>剪切</title>
+  <defs>
+    <linearGradient id="01-classic-ICut-paint-0" x1="0" y1="0" x2=".25" y2="1">
+      <stop stop-color="#F6FAFF" />
+      <stop offset=".48" stop-color="#ADBED0" />
+      <stop offset="1" stop-color="#5D718A" />
+    </linearGradient>
+    <linearGradient id="01-classic-ICut-paint-1" x1="0" y1="0" x2=".25" y2="1">
+      <stop stop-color="#B0E4FF" />
+      <stop offset=".48" stop-color="#579BDE" />
+      <stop offset="1" stop-color="#24558F" />
+    </linearGradient>
+  </defs>
+  <path d="M7.5 16.5 16 2c1.4 3 .4 5.7-1 8L9.5 18zm9 0L8 2C6.6 5 7.6 7.7 9 10l5.5 8z" fill="url(#01-classic-ICut-paint-0)" stroke="#5E7189" />
+  <g stroke="#254E79" stroke-width="3.8">
+    <circle cx="5.7" cy="18.8" r="3.05" />
+    <circle cx="18.3" cy="18.8" r="3.05" />
+  </g>
+  <g stroke="url(#01-classic-ICut-paint-1)" stroke-width="2.4">
+    <circle cx="5.7" cy="18.8" r="3.05" />
+    <circle cx="18.3" cy="18.8" r="3.05" />
+  </g>
+  <circle cx="12" cy="12" r="1" fill="#F8FBFF" stroke="#65778B" stroke-width=".7" />
+</svg>

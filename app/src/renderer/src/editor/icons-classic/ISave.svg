@@ -1,0 +1,20 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img">
+  <title>保存</title>
+  <defs>
+    <linearGradient id="01-classic-ISave-paint-0" x1="0" y1="0" x2=".25" y2="1">
+      <stop stop-color="#CCCAFF" />
+      <stop offset=".48" stop-color="#7977CF" />
+      <stop offset="1" stop-color="#434183" />
+    </linearGradient>
+    <linearGradient id="01-classic-ISave-paint-1" x1="0" y1="0" x2=".25" y2="1">
+      <stop stop-color="#FFFFFF" />
+      <stop offset=".48" stop-color="#EDF3FA" />
+      <stop offset="1" stop-color="#B3C5DA" />
+    </linearGradient>
+  </defs>
+  <path d="M3 2h17l2 2v18H2V3a1 1 0 0 1 1-1Z" fill="url(#01-classic-ISave-paint-0)" stroke="#3B3D76" />
+  <path d="M4 3.5h16M3.5 4v16" stroke="#DCDBFF" opacity=".8" />
+  <path d="M6 2h12v8H6zM6 14h12v8H6z" fill="url(#01-classic-ISave-paint-1)" stroke="#444476" />
+  <path d="M14 3h2.5v5H14z" fill="#555589" />
+  <path d="M8.5 16.5h7m-7 2.5h5" stroke="#788BA7" />
+</svg>

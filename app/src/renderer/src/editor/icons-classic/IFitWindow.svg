@@ -1,0 +1,6 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img">
+  <title>适应窗口</title>
+  <path d="M2.7 3h18.6v18H2.7z" fill="#e6f0f9" stroke="#405770" stroke-width="1.25" />
+  <path d="M6 10V6.2h4m4 0h4V10m0 4v3.8h-4m-4 0H6V14" fill="none" stroke="#b86f2f" stroke-width="1.85" />
+  <path d="M10.5 10.5h3v3h-3z" fill="#74a6d7" stroke="#405770" stroke-width="1.25" />
+</svg>

@@ -1,0 +1,19 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img">
+  <title>背景颜色</title>
+  <defs>
+    <linearGradient id="01-classic-IColorBg-paint-0" x1="0" y1="0" x2=".25" y2="1">
+      <stop stop-color="#FFF5B1" />
+      <stop offset=".48" stop-color="#FFD364" />
+      <stop offset="1" stop-color="#D58D27" />
+    </linearGradient>
+    <linearGradient id="01-classic-IColorBg-paint-1" x1="0" y1="0" x2=".25" y2="1">
+      <stop stop-color="#F6FAFF" />
+      <stop offset=".48" stop-color="#ADBED0" />
+      <stop offset="1" stop-color="#5D718A" />
+    </linearGradient>
+  </defs>
+  <rect x="2.5" y="4" width="15" height="16" rx="1" fill="url(#01-classic-IColorBg-paint-0)" stroke="#986E34" />
+  <path d="m5.8 15 2.7-6 2.7 6m-4.4-2h3.4" stroke="#533E29" stroke-width="1.2" />
+  <path d="m10 19 1.5-4.5 8.2-9 3 2.8-8.4 9.1z" fill="url(#01-classic-IColorBg-paint-1)" stroke="#455F7F" />
+  <path d="m11.5 14.5 2.8 2.9L10 19z" fill="#FFF2BA" stroke="#8D692E" />
+</svg>

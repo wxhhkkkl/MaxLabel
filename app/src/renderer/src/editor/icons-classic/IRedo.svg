@@ -1,0 +1,14 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img">
+  <title>重做</title>
+  <defs>
+    <linearGradient id="01-classic-IRedo-paint-0" x1="0" y1="0" x2=".25" y2="1">
+      <stop stop-color="#B0E4FF" />
+      <stop offset=".48" stop-color="#579BDE" />
+      <stop offset="1" stop-color="#24558F" />
+    </linearGradient>
+  </defs>
+  <g transform="translate(24 0) scale(-1 1)">
+    <path d="M2 12V4l3.5 3.5C10 2.5 20 3.5 21 11c.7 5-3 8.5-8 10 3-2.5 4.8-5.5 3.8-8.1-1.3-3.2-5.6-3.6-8.4-1.8l2.5 2.5z" fill="url(#01-classic-IRedo-paint-0)" stroke="#254E7C" />
+    <path d="M6 8.5c3.9-4 10.3-3.8 13-.8" stroke="#D8F0FF" />
+  </g>
+</svg>

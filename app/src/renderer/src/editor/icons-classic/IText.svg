@@ -1,0 +1,11 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img">
+  <title>插入文字</title>
+  <defs>
+    <linearGradient id="01-classic-IText-paint-0" x1="0" y1="0" x2=".25" y2="1">
+      <stop stop-color="#586D88" />
+      <stop offset=".48" stop-color="#2B3D54" />
+      <stop offset="1" stop-color="#16212E" />
+    </linearGradient>
+  </defs>
+  <path d="M11 3h2.8l6.4 16H22v2h-8v-2h2.6L15 15H8l-1.7 4H9v2H2v-2h1.9zm.5 4.5L8.9 13h5.2z" fill="url(#01-classic-IText-paint-0)" fill-rule="evenodd" stroke="#7890A9" stroke-width=".65" />
+</svg>
