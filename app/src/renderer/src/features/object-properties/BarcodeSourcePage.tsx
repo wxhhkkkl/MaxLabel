@@ -44,6 +44,8 @@ interface Props {
   /** 对象级的高级选项（长度限制 / 截断），与「高级选项(A)...」对话框共用 */
   lengthLimit?: LengthLimit
   substr?: Substr
+  /** 单行文本对象：常量内容不允许换行。 */
+  singleLine?: boolean
   onPatch: (patch: Partial<LabelObject>) => void
 }
 
@@ -77,6 +79,7 @@ export default function BarcodeSourcePage({
   keyboardLabels,
   lengthLimit,
   substr,
+  singleLine = false,
   onPatch
 }: Props) {
   const { language } = useI18n()
@@ -235,6 +238,7 @@ export default function BarcodeSourcePage({
             allowMultipleDatabaseConnections={allowMultipleDatabaseConnections}
             sharedNames={sharedNames}
             keyboardLabels={keyboardLabels}
+            singleLine={singleLine}
           />
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
             <button

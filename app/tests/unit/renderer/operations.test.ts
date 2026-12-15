@@ -203,6 +203,25 @@ describe('group, ungroup and dataset references', () => {
     expect(rebindMissingSources(objects, '新数据', ['别的字段'], ['已有'])).toBe(objects)
   })
 
+  it('无列名模版列（字段 N）在新数据集同样排除首行时按列序号绑定', () => {
+    const unnamed = { kind: 'database' as const, dataset: 'Database78', field: '字段 1', sampleValue: '旧值' }
+    const second = { kind: 'database' as const, dataset: 'Database78', field: '字段 2' }
+    const missing = { kind: 'database' as const, dataset: 'Database78', field: '字段 9' }
+    const objects: LabelObject[] = [
+      { ...rect('a', 1, 1), source: unnamed } as LabelObject,
+      { ...rect('b', 1, 1), source: second } as LabelObject,
+      { ...rect('c', 1, 1), source: missing } as LabelObject
+    ]
+    const rebound = rebindMissingSources(objects, '新数据', ['列1', '列2'], [], false)
+    expect((rebound[0] as { source: unknown }).source).toMatchObject({ dataset: '新数据', field: '列1', sampleValue: '旧值' })
+    expect((rebound[1] as { source: unknown }).source).toMatchObject({ dataset: '新数据', field: '列2' })
+    expect((rebound[2] as { source: unknown }).source).toBe(missing)
+    // 未传 hasHeader 时，自动生成的「列1/列2」也按无首行处理。
+    expect((rebindMissingSources(objects, '新数据', ['列1', '列2'], [])[0] as { source: { field: string } }).source.field).toBe('列1')
+    // 新数据集有首行列名时，无名默认列不能按序号硬绑。
+    expect((rebindMissingSources(objects, '新数据', ['商品名称', '等级'], [], true)[0] as { source: unknown }).source).toBe(unnamed)
+  })
+
   it('groups and ungroups without losing nested transforms', () => {
     const grouped = groupObjects(source, new Set(['a', 'b']), 'g')
     expect(grouped.groupId).toBe('g')

@@ -939,6 +939,29 @@ describe('原版 .lsdx import', () => {
     expect(() => normalizeDocument(imported.doc)).not.toThrow()
   })
 
+  it('keeps group child variable links separated by semicolons', async () => {
+    const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64')
+    const textObj = (id: string, type: number) => `<drawobj type="drawtext" id="${id}" left="200" top="7980" right="7200" bottom="9284">
+      <text type="${type}" width="0" align="0"></text><font facename="Arial" height="600"/></drawobj>`
+    const xml = `<labelshopdocument><labelform>
+      <label width="19000" height="10000" rows="1" cols="1" rowgap="0" colgap="0"/>
+      <variables>
+        <variable type="constant" id="24" data="${b64('中毒急救措施：')}"/>
+        <variable type="constant" id="26" data="${b64('中毒症状：对眼睛、皮肤有刺激。')}"/>
+        <variable type="constant" id="28" data="${b64('后续文字')}"/>
+      </variables>
+      <labelobjects><drawobj type="drawgroup" id="177" left="200" top="4321" right="7200" bottom="9284">
+        <objects>${textObj('144', 1)}${textObj('145', 0)}</objects>
+      </drawobj></labelobjects>
+      <objvarlink link=":;177:144,24:145,26;177:178,28"/>
+    </labelform></labelshopdocument>`
+    const imported = await importLsdx(xml, 'group-links.lsdx')
+    const group = imported.doc.objects.find((object) => object.type === 'group')
+    expect(group?.type).toBe('group')
+    if (!group || group.type !== 'group') throw new Error('missing group')
+    expect(group.children.map((child) => resolveObjectText(child as never))).toEqual(['中毒急救措施：', '中毒症状：对眼睛、皮肤有刺激。'])
+  })
+
   it('imports 数据源图片 (picture type=2) keeping directory and data binding', async () => {
     // 证据：模板库 5 个数据源图片（picture type="2"），file 是图片路径/目录，
     // 图片文件名来自绑定的变量（database/constant）。

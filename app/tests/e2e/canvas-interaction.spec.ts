@@ -176,3 +176,39 @@ test('paste selects the newly pasted copy, not the previously selected object', 
     await launched.close()
   }
 })
+
+test('repeated paste cascades each copy instead of stacking on the first one', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    await createLabel(w)
+    await w.locator('[data-tool="text"]').click()
+    await w.locator('canvas').first().click({ position: { x: 300, y: 300 }, force: true })
+    const selectedX = async (): Promise<number> => {
+      await w.keyboard.press('Alt+Enter')
+      await w.locator('[data-testid="object-props-dialog"]').waitFor({ timeout: 10_000 })
+      await w.locator('[data-testid="object-props-tab-general"]').click()
+      const value = Number(await w.locator('[data-testid="obj-x"]').inputValue())
+      await w.locator('[data-testid="object-props-cancel"]').click()
+      return value
+    }
+    const originalX = await selectedX()
+
+    await w.keyboard.press('Control+C')
+    await expect(w.locator('[data-testid="status-bar"]')).toHaveAttribute('title', /已复制/)
+    await w.keyboard.press('Control+V')
+    await expect(w.locator('[data-testid="status-bar"]')).toHaveAttribute('title', /已粘贴/)
+    await expect.poll(() => selectedIds(w)).toHaveLength(1)
+    const firstCopyId = (await selectedIds(w))[0]
+    const firstCopyX = await selectedX()
+    await w.keyboard.press('Control+V')
+    await expect.poll(async () => (await selectedIds(w))[0]).not.toBe(firstCopyId)
+    const secondCopyX = await selectedX()
+
+    // 每次粘贴都在上一次的基础上再错开 1mm，后续副本不会叠在第一份上。
+    expect(firstCopyX).toBeCloseTo(originalX + 1, 1)
+    expect(secondCopyX).toBeCloseTo(originalX + 2, 1)
+  } finally {
+    await launched.close()
+  }
+})

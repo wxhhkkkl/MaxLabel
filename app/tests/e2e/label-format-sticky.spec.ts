@@ -95,6 +95,48 @@ test('标签格式设置里切换到卷筒打印机后自动选中卷筒标签',
   }
 })
 
+test('换到默认介质不同的打印机后，预览图跟随打印机的默认介质格式', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    await createSheetLabel(w)
+    // 重开新建标签：记住上次平张格式，当前打印机是平张的 PDF 打印机
+    await openNewLabel(w)
+    await w.waitForTimeout(800)
+    await expect(w.locator('[data-testid="new-label-media-sheet"]')).toBeChecked()
+
+    // 从对话框里安装一台卷筒标签打印机并返回：目标打印机变为卷筒
+    await w.locator('[data-testid="new-label-install"]').click()
+    await expect(w.locator('[data-testid="printer-install-dialog"]')).toBeVisible({ timeout: 10_000 })
+    await w.locator('[data-testid="printer-install-row"]').first().click()
+    await w.locator('[data-testid="printer-install-submit"]').click()
+    // 等安装把默认打印机偏好写成刚装的标签机，再返回对话框
+    await expect.poll(() => w.evaluate(() => localStorage.getItem('maxlabel.defaultPrinter') ?? ''))
+      .not.toContain('Microsoft Print to PDF')
+    await w.locator('[data-testid="printer-install-back"]').click()
+    await expect(w.locator('[data-testid="new-label-dialog"]')).toBeVisible({ timeout: 10_000 })
+    await w.waitForTimeout(800)
+
+    // 介质切到卷筒，预览也应回到卷筒默认格式（40×30 双列单行、纸宽 85），
+    // 而不是把上次平张格式的行列/间距带过来。
+    await expect(w.locator('[data-testid="new-label-media-roll"]')).toBeChecked()
+    await expect(w.locator('[data-testid="new-label-param-cols"]')).toHaveValue('2')
+    await expect(w.locator('[data-testid="new-label-param-rows"]')).toHaveValue('1')
+    await expect(w.locator('[data-testid="new-label-preview-number"]')).toHaveCount(2)
+    await expect(w.locator('[data-testid="new-label-roll-label"]')).toHaveCount(2)
+    await expect(w.locator('[data-testid="new-label-sheet-info"]')).toContainText('85')
+
+    // 直接在弹窗里换回页式打印机：预览同样切回平张默认格式（A4、8 枚标签）
+    await w.locator('[data-testid="new-label-printer"]').selectOption('Microsoft Print to PDF')
+    await expect(w.locator('[data-testid="new-label-media-sheet"]')).toBeChecked()
+    await expect(w.locator('[data-testid="new-label-preview-paper"]')).toHaveAttribute('data-paper-width-mm', '210')
+    await expect(w.locator('[data-testid="new-label-preview-paper"]')).toHaveAttribute('data-paper-height-mm', '297')
+    await expect(w.locator('[data-testid="new-label-preview-number"]')).toHaveCount(8)
+  } finally {
+    await launched.close()
+  }
+})
+
 test('重开新建标签时按已保存打印机类别恢复介质，并记住页面设置', async () => {
   const launched = await launchApp()
   const w = launched.window

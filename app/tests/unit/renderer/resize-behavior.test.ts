@@ -190,6 +190,20 @@ describe('resize constraints', () => {
     expect(result.heightMm).toBe(10)
   })
 
+  it('保持边框尺寸时即使勾选保持长宽比，也可单独拉伸边框一边', () => {
+    const result = constrainFabricResize({
+      ...base,
+      baseWidthPx: 200,
+      baseHeightPx: 100,
+      object: imageObject({ imageFit: 'fitBox', keepAspect: true, w: 20, h: 10 }),
+      scaleX: 1.5,
+      scaleY: 1,
+      corner: 'mr'
+    })
+    expect(result.widthMm).toBeCloseTo(30, 6)
+    expect(result.heightMm).toBeCloseTo(10, 6)
+  })
+
   it('preserves the drag direction for negative scales', () => {
     const result = constrainFabricResize({ ...base, object: rectObject('r', 0, 0), scaleX: -2, scaleY: 1 })
     expect(result.widthMm).toBe(20)

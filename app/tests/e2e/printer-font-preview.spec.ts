@@ -195,6 +195,47 @@ test('大字号打印机字体不把字体页撑出横向滚动条，示例不�
   }
 })
 
+test('格式栏字体下拉最下方按当前打印机列出打印机字体', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    await w.locator('[data-testid="toolbar"] button[title="新建标签模版"]').click()
+    await w.locator('[data-testid="new-label-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="new-label-install"]').click()
+    await expect(w.locator('[data-testid="printer-install-dialog"]')).toBeVisible({ timeout: 10_000 })
+    await w.locator('[data-testid="printer-install-row"]').first().click()
+    await w.locator('[data-testid="printer-install-submit"]').click()
+    await w.locator('[data-testid="printer-install-back"]').click()
+    await expect(w.locator('[data-testid="new-label-dialog"]')).toBeVisible({ timeout: 10_000 })
+    await w.waitForTimeout(500)
+    await w.locator('[data-testid="new-label-printer"]').selectOption({ label: 'Gprinter GPL-N (203 dpi)' })
+    await w.locator('[data-testid="new-label-select"]').click()
+    await expect(w.locator('[data-testid="toolbar"]')).toBeVisible({ timeout: 10_000 })
+
+    await w.locator('[data-tool="text"]').click()
+    await w.locator('canvas').first().click({ position: { x: 300, y: 280 }, force: true })
+    await w.waitForTimeout(300)
+    const family = w.locator('[data-testid="format-font-family"]')
+    const groups = family.locator('optgroup')
+    await expect(groups).toHaveCount(1)
+    await expect(groups.locator('option', { hasText: 'GP Font 4' })).toHaveCount(1)
+    await expect(groups.locator('option', { hasText: 'GP TSS24' })).toHaveCount(1)
+    const lastIsPrinterGroup = await family.evaluate((select) => select.lastElementChild?.tagName === 'OPTGROUP')
+    expect(lastIsPrinterGroup).toBe(true)
+
+    await family.selectOption('printer:Font4')
+    await w.waitForTimeout(300)
+    await w.keyboard.press('Alt+Enter')
+    await w.locator('[data-testid="object-props-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="object-props-tab-font"]').click()
+    await expect(w.locator('[data-testid="text-font-category"]')).toHaveValue('printer')
+    await expect(w.locator('[data-testid="object-props-font-family"]')).toHaveValue('Font4')
+    await w.locator('[data-testid="object-props-ok"]').click()
+  } finally {
+    await launched.close()
+  }
+})
+
 test('字体页提供跨品牌打印机字库并映射模拟显示字体', async () => {
   const launched = await launchApp()
   const w = launched.window

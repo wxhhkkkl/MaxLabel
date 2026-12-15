@@ -64,6 +64,8 @@ interface Props {
   onRotate?: () => void
   /** 上报实际渲染后超出标签范围的对象（打印前提醒用）。 */
   onOutOfBoundsChange?: (boxes: Array<{ id: string; x: number; y: number; w: number; h: number }>) => void
+  /** 程序化请求重建后恢复整组选中（解除组合后选中原组合成员）。 */
+  selectionRequest?: { ids: string[]; token: number } | null
   /** 标签工作区背景颜色（系统选项可调，默认 #22BDED） */
   workspaceBg?: string
   /** 标尺单位（系统选项可调，默认毫米） */
@@ -380,7 +382,7 @@ export default function WorkArea(props: Props) {
     }
 
     const targets = doc.objects
-      .filter((object) => object.visible !== false && object.locked !== true)
+      .filter((object) => object.visible !== false)
       .filter((object) => rectIntersects(selection, objectClientBounds(object, doc, canvasRect, zoom, labelRotation)))
       .map((object) => canvas.getObjects().find((item) => (item as fabric.Object & { dataId?: string }).dataId === object.id))
       .filter((object): object is fabric.Object => Boolean(object && object.selectable !== false))
@@ -675,6 +677,7 @@ export default function WorkArea(props: Props) {
                     onCtrlDragDuplicate={props.onCtrlDragDuplicate}
                     labelRotation={labelRotation}
                     onOutOfBoundsChange={props.onOutOfBoundsChange}
+                    selectionRequest={props.selectionRequest}
                     labelShape={doc.layout?.shape ?? 'rect'}
                   />
                 </div>

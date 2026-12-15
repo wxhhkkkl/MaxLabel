@@ -124,3 +124,38 @@ test('新导入数据集时，悬空的字段绑定自动接上', async () => {
     await launched.close()
   }
 })
+
+test('模版无名默认列（字段 1）在新数据集同样排除首行时按列序号绑定', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'maxlabel-db-unnamed-'))
+  const path = join(dir, 'unnamed.msdx')
+  const csv = join(dir, '无表头.csv')
+  const doc = danglingDoc('无名列自动接线')
+  const text = doc.doc.objects[0]
+  text.source = { kind: 'database', dataset: 'Database78', field: '字段 1', recordOffset: 0, sampleValue: '旧值' } as never
+  await writeFile(path, JSON.stringify(doc), 'utf8')
+  await writeFile(csv, '甲,乙\n丙,丁\n', 'utf8')
+
+  const launched = await launchApp({ MAXLABEL_OPEN_PATH: path })
+  const w = launched.window
+  try {
+    await openFixture(w)
+    await w.locator('[data-menu-title="数据库(D)"]').click()
+    await w.locator('[data-menu-item="设置数据库(D)..."]').click()
+    await w.locator('[data-testid="database-import-types"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="database-import-select"]').click()
+    await w.locator('input[type="file"][accept*=".csv"]').setInputFiles(csv)
+    await w.locator('[data-testid="database-import-confirmation"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="database-import-header"]').uncheck()
+    await w.locator('[data-testid="database-import-confirm"]').click()
+    await w.getByRole('button', { name: '关闭' }).last().click()
+
+    await w.locator('[data-testid="template-edit-area"]').click({ position: { x: 60, y: 40 } })
+    await w.keyboard.press('Control+A')
+    await w.locator('[data-testid="format-props"]').click()
+    await w.locator('[data-testid="object-props-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="object-props-tab-datasource"]').click()
+    await expect(w.locator('[data-testid="database-field"]')).toHaveValue('列1')
+  } finally {
+    await launched.close()
+  }
+})

@@ -45,6 +45,13 @@ describe('object clipboard', () => {
     expect(copy).toMatchObject({ type: 'text' })
   })
 
+  it('shifts each successive paste by the requested offset', () => {
+    const copy = cloneWithFreshIds(text, 3)
+    expect(copy.id).not.toBe(text.id)
+    expect(copy.x).toBe(text.x + 3)
+    expect(copy.y).toBe(text.y + 3)
+  })
+
   it('clones groups recursively', () => {
     const group: GroupObj = {
       id: 'g',

@@ -23,7 +23,7 @@ import type {
 } from '../types'
 import { commandSetForLanguageFamily, defaultPrinterConfig, printerLanguageFamily } from '../../../shared/domain/printer'
 import type { CommandSet, PrinterConfig } from '../../../shared/domain/printer'
-import { MAX_IMAGE_DECOMPRESSED_BYTES } from '../../../shared/print/limits'
+import { MAX_IMAGE_DECOMPRESSED_BYTES, MAX_IMAGE_PIXELS } from '../../../shared/print/limits'
 import { eanCheckDigit } from '../../../shared/domain/barcodeCharset'
 import { PX_PER_MM } from '../../../shared/domain/units'
 import { TWO_DIMENSIONAL_SYMBOLOGIES, barcodeHumanTextBlockMm, type BarcodeOptions } from '../../../shared/domain/objects'
@@ -48,6 +48,10 @@ const MAX_LSDX_XML_LENGTH = 16 * 1024 * 1024
 const MAX_LSDX_OBJECTS = 10000
 const MAX_LSDX_GROUP_DEPTH = 32
 const MAX_CLOUD_IMAGE_DOWNLOADS = 100
+/** 原版内嵌图片可能是未压缩 24 位 BMP：解压上限按 40MP×4 字节留足余量，解码后再按像素尺寸与文档图片体积限制收口。 */
+const MAX_LSDX_IMAGE_DECOMPRESSED_BYTES = Math.max(MAX_IMAGE_DECOMPRESSED_BYTES, MAX_IMAGE_PIXELS * 4 + 1024 * 1024)
+/** 超过普通图片上限的原始 BMP 在浏览器解码后转成 PNG 再存进文档，避免把几十 MB 位图塞进模板。 */
+const MAX_EMBEDDED_IMAGE_DATA_BYTES = MAX_IMAGE_DECOMPRESSED_BYTES
 const CLOUD_FETCH_CONCURRENCY = 4
 const CLOUD_FETCH_BUDGET_MS = 30_000
 
@@ -310,7 +314,9 @@ function b64ToUtf8(b64: string): string {
 function parseObjVarLink(link: string | null | undefined): Map<string, string[]> {
   const m = new Map<string, string[]>()
   if (!link) return m
-  for (const seg of link.split(':').filter(Boolean)) {
+  // `;分组id` 也是分隔符：它可能紧跟在变量 id 后面（如 `145,26;177:178,28`），
+  // 不拆开会把变量 id 读成 `26;177` 而丢失绑定。
+  for (const seg of link.split(/[:;]/).filter(Boolean)) {
     const [objId, ...varIds] = seg.split(',').map((part) => part.trim()).filter(Boolean)
     if (objId && varIds.length) m.set(objId, varIds)
   }
@@ -337,11 +343,42 @@ function hasBmpHead(b: Uint8Array): boolean {
   return b.length > 2 && b[0] === 0x42 && b[1] === 0x4d
 }
 
+function imageMimeOf(b: Uint8Array): string {
+  return hasPngHead(b) ? 'image/png' : hasJpegHead(b) ? 'image/jpeg' : hasGifHead(b) ? 'image/gif' : hasBmpHead(b) ? 'image/bmp' : 'image/png'
+}
+
 function bytesToDataUrl(b: Uint8Array): string {
   let bin = ''
   for (let i = 0; i < b.length; i++) bin += String.fromCharCode(b[i])
-  const mime = hasPngHead(b) ? 'image/png' : hasJpegHead(b) ? 'image/jpeg' : hasGifHead(b) ? 'image/gif' : hasBmpHead(b) ? 'image/bmp' : 'image/png'
-  return 'data:' + mime + ';base64,' + btoa(bin)
+  return 'data:' + imageMimeOf(b) + ';base64,' + btoa(bin)
+}
+
+/** 内嵌图片入文档：超过大小上限的原始 BMP 用浏览器解码并压成 PNG；其余保持原始字节不变。 */
+async function embeddedImageDataUrl(bytes: Uint8Array): Promise<string> {
+  if (bytes.byteLength > MAX_EMBEDDED_IMAGE_DATA_BYTES && typeof createImageBitmap === 'function' && typeof document !== 'undefined') {
+    try {
+      const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+      const bitmap = await createImageBitmap(new Blob([buffer], { type: imageMimeOf(bytes) }))
+      try {
+        if (bitmap.width > 0 && bitmap.height > 0 && bitmap.width * bitmap.height <= MAX_IMAGE_PIXELS) {
+          const canvas = document.createElement('canvas')
+          canvas.width = bitmap.width
+          canvas.height = bitmap.height
+          const ctx = canvas.getContext('2d')
+          if (ctx) {
+            ctx.drawImage(bitmap, 0, 0)
+            const png = canvas.toDataURL('image/png')
+            if (png.startsWith('data:image/png;base64,') && png.length < bytes.byteLength * 2) return png
+          }
+        }
+      } finally {
+        bitmap.close?.()
+      }
+    } catch {
+      // 浏览器解码失败时退回原始字节，交给后面的 validateImageDataUrl 给出明确错误。
+    }
+  }
+  return bytesToDataUrl(bytes)
 }
 
 /** MaxLabel labelformat/form flags: corner=1 is rounded paper; corner=2 is oval paper. */
@@ -456,8 +493,8 @@ function resolvePicturePath(baseDir: string, reference: string): string {
 }
 
 /** zlib deflate 解压（MaxLabel 内嵌图片 compress=2） */
-async function inflateDeflate(bin: Uint8Array): Promise<Uint8Array> {
-  if (bin.byteLength > MAX_IMAGE_DECOMPRESSED_BYTES) throw new Error('MaxLabel 内嵌图片压缩数据超过限制')
+async function inflateDeflate(bin: Uint8Array, maxBytes = MAX_IMAGE_DECOMPRESSED_BYTES): Promise<Uint8Array> {
+  if (bin.byteLength > maxBytes) throw new Error('MaxLabel 内嵌图片压缩数据超过限制')
   const ds = new DecompressionStream('deflate')
   const stream = new Blob([bin.buffer as ArrayBuffer]).stream().pipeThrough(ds)
   const reader = stream.getReader()
@@ -467,9 +504,9 @@ async function inflateDeflate(bin: Uint8Array): Promise<Uint8Array> {
     const next = await reader.read()
     if (next.done) break
     total += next.value.byteLength
-    if (total > MAX_IMAGE_DECOMPRESSED_BYTES) {
+    if (total > maxBytes) {
       await reader.cancel()
-      throw new Error(`MaxLabel 内嵌图片解压后超过 ${Math.round(MAX_IMAGE_DECOMPRESSED_BYTES / 1024 / 1024)} MB 限制`)
+      throw new Error(`MaxLabel 内嵌图片解压后超过 ${Math.round(maxBytes / 1024 / 1024)} MB 限制`)
     }
     chunks.push(next.value)
   }
@@ -1240,12 +1277,13 @@ async function convertDrawObj(
           const raw = b64ToBytes(dataB64)
           let imgBytes: Uint8Array | null = null
           if (hasPngHead(raw) || hasJpegHead(raw) || hasGifHead(raw) || hasBmpHead(raw)) imgBytes = raw
-          else imgBytes = await inflateDeflate(raw)
+          else imgBytes = await inflateDeflate(raw, MAX_LSDX_IMAGE_DECOMPRESSED_BYTES)
           if (imgBytes && imgBytes.length > 0) {
-            if (imgBytes.byteLength > MAX_IMAGE_DECOMPRESSED_BYTES) throw new Error('MaxLabel 内嵌图片超过大小限制')
-            const src = bytesToDataUrl(imgBytes)
-            await validateImageDataUrl(src)
+            if (imgBytes.byteLength > MAX_LSDX_IMAGE_DECOMPRESSED_BYTES) throw new Error('MaxLabel 内嵌图片超过大小限制')
             const pixel = imagePixelSize(imgBytes)
+            if (pixel && pixel.width * pixel.height > MAX_IMAGE_PIXELS) throw new Error('图片像素尺寸过大（最大 4000 万像素）')
+            const src = await embeddedImageDataUrl(imgBytes)
+            await validateImageDataUrl(src)
             const obj: ImageObj = {
               ...base,
               type: 'image',

@@ -91,7 +91,7 @@ import Modal from './dialogs/Modal'
 import PdfImportDialog from './dialogs/PdfImportDialog'
 import { EnterpriseRenewNotice, KeyboardInputModal, PreviewModal, PrintOutOfBoundsNotice } from './features/shell/TransientModals'
 import { hasDefaultPrinterPreference, readDefaultPrinter, writeDefaultPrinter } from './features/shell/printerPreferences'
-import { builtInPrinterValue, installedBuiltInPrinters } from './features/shell/installedPrinters'
+import { builtInPrinterValue, installedBuiltInPrinters, printerBrandOf } from './features/shell/installedPrinters'
 import { pruneUnavailablePrinter } from './features/shell/templatePrinter'
 import { loadPorts } from './features/shell/portsCache'
 import { loadPrinterList } from './features/shell/printerCache'
@@ -219,6 +219,12 @@ export default function App() {
   const [renewNotice, setRenewNotice] = useState(false)
   // 空串 = 不指定，由 ObjectPropsDialog 落到该对象类型的第一个页签（文字/条码是「数据源」）。
   const [propsTab, setPropsTab] = useState('')
+  const [selectionRequest, setSelectionRequest] = useState<{ ids: string[]; token: number } | null>(null)
+  const selectionRequestTokenRef = useRef(0)
+  const requestSelection = useCallback((ids: string[]) => {
+    selectionRequestTokenRef.current += 1
+    setSelectionRequest({ ids, token: selectionRequestTokenRef.current })
+  }, [])
   /** 图形工具当前选中的形状（工具栏图形面板写回，拖拽创建时落到对象上）。 */
   const [shapeKind, setShapeKind] = useState<RectShape>('rect')
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
@@ -579,7 +585,8 @@ export default function App() {
     applyDocument,
     setStatus,
     tr,
-    language: options.language
+    language: options.language,
+    requestSelection
   })
   const selectedObjectIds = selectedIds()
   const selectionLocked = selectedObjectIds.length > 0 && selectedObjectIds.every((id) => {
@@ -641,6 +648,7 @@ export default function App() {
     const candidate = id && doc ? findObjectById(doc.objects, id) : undefined
     const nextId = options.deselectNonPrintable && candidate?.suppressPrint ? null : id
     patchTab(active, (tab) => tab.selectedId === nextId ? tab : { ...tab, selectedId: nextId })
+    setSelectionRequest((pending) => pending ? null : pending)
     return nextId
   }, [active, doc, options.deselectNonPrintable, patchTab])
 
@@ -2211,6 +2219,13 @@ export default function App() {
           onProps={isStart ? startHint : () => (selectedObj ? setModal('props') : setStatus(tr('status.selectObjectFirst')))}
           canGroup={editorState.canGroup}
           canUngroup={editorState.canUngroup}
+          printerDriver={printer.driver}
+          printerBrand={printerBrandOf(printer)}
+          lockControl={{
+            locked: selectionLocked,
+            disabled: isStart || !entitlement.editable || (!selectedObj && selectedObjectIds.length === 0),
+            onToggle: () => guardEdit(entitlement, tr, setStatus, handleLockToggle)
+          }}
         />
       )}
       {showAlignBar && (
@@ -2350,6 +2365,7 @@ export default function App() {
                   }}
                   onCtrlDragDuplicate={duplicateAt}
                   onOutOfBoundsChange={handleOutOfBoundsChange}
+                  selectionRequest={selectionRequest}
                   labelRotation={labelRotation}
                   onRotate={() => setLabelRotation(((labelRotation + 90) % 360) as 0 | 90 | 180 | 270)}
                 />

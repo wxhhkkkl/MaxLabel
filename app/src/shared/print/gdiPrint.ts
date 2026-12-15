@@ -25,6 +25,8 @@ export interface GdiTextOp {
   color: string
   /** true = 多行/按框宽折行；false = 单行，绝对不能自动换行。 */
   wrap: boolean
+  /** 单行字间距（毫米）：非 0 时主进程逐字绘制并加上字符间距。 */
+  charSpacingMm?: number
 }
 
 export interface GdiRectOp {
@@ -52,6 +54,8 @@ export interface GdiLineOp {
   y2Mm: number
   strokeWidthMm: number
   color: string
+  /** 虚线节距（毫米）：实线段/空白段交替；缺省为实线。 */
+  dashMm?: number[]
 }
 
 export interface GdiEllipseOp {

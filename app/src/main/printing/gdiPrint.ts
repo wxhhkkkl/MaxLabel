@@ -87,11 +87,34 @@ $doc.add_PrintPage({
           # 点坐标重载下 Alignment 会把点当成文字中心/右边界；drawX 已按 align
           # 手算过一次，这里必须回到 Near，否则居中文案会被二次左移贴到纸最左边。
           $sf.Alignment = [System.Drawing.StringAlignment]::Near
-          $size = $g.MeasureString([string]$op.text, $font, [single]100000, $sf)
-          $drawX = [single]0
-          if ($align -eq 'center') { $drawX = [single](([single]$op.wMm - $size.Width) / 2) }
-          elseif ($align -eq 'right') { $drawX = [single]([single]$op.wMm - $size.Width) }
-          $g.DrawString([string]$op.text, $font, $brush, $drawX, [single]0, $sf)
+          $textValue = [string]$op.text
+          $spacingMm = [single]0
+          if ($null -ne $op.charSpacingMm) { $spacingMm = [single]$op.charSpacingMm }
+          if ($spacingMm -gt 0 -and $textValue.Length -gt 1) {
+            # GDI+ 没有字符间距参数：逐字符用紧缩排版的 GenericTypographic 度量/绘制，
+            # 以原 StringFormat 的整段宽度（含其边距）保持与不设字间距时同样的对齐口径。
+            $sfTypo = [System.Drawing.StringFormat]::GenericTypographic.Clone()
+            $fullWidth = $g.MeasureString($textValue, $font, [single]100000, $sf).Width
+            $tightWidth = $g.MeasureString($textValue, $font, [single]100000, $sfTypo).Width
+            $padding = [single][Math]::Max(0, $fullWidth - $tightWidth)
+            $chars = @($textValue.ToCharArray())
+            $totalWidth = [single]($fullWidth + $spacingMm * ($chars.Count - 1))
+            $drawX = [single]0
+            if ($align -eq 'center') { $drawX = [single](([single]$op.wMm - $totalWidth) / 2) }
+            elseif ($align -eq 'right') { $drawX = [single]([single]$op.wMm - $totalWidth) }
+            $cursorX = [single]($drawX + $padding / 2)
+            foreach ($ch in $chars) {
+              $g.DrawString([string]$ch, $font, $brush, $cursorX, [single]0, $sfTypo)
+              $cursorX += [single]($g.MeasureString([string]$ch, $font, [single]100000, $sfTypo).Width + $spacingMm)
+            }
+            $sfTypo.Dispose()
+          } else {
+            $size = $g.MeasureString($textValue, $font, [single]100000, $sf)
+            $drawX = [single]0
+            if ($align -eq 'center') { $drawX = [single](([single]$op.wMm - $size.Width) / 2) }
+            elseif ($align -eq 'right') { $drawX = [single]([single]$op.wMm - $size.Width) }
+            $g.DrawString($textValue, $font, $brush, $drawX, [single]0, $sf)
+          }
         } else {
           $rect = New-Object System.Drawing.RectangleF(0, 0, [single]$op.wMm, [single]$op.hMm)
           $g.DrawString([string]$op.text, $font, $brush, $rect, $sf)
@@ -154,6 +177,15 @@ $doc.add_PrintPage({
       }
       'line' {
         $pen = New-Object System.Drawing.Pen([System.Drawing.ColorTranslator]::FromHtml([string]$op.color), [single]$op.strokeWidthMm)
+        if ($null -ne $op.dashMm -and $op.dashMm.Count -gt 1) {
+          # Pen.DashPattern 的单位是画笔线宽倍数：把毫米节距换算成线宽倍数。
+          $penWidthMm = [Math]::Max(0.01, [double]$op.strokeWidthMm)
+          $dashPattern = @()
+          foreach ($dashValue in $op.dashMm) {
+            $dashPattern += [single]([Math]::Min(1000, [double]$dashValue / $penWidthMm))
+          }
+          $pen.DashPattern = [single[]]$dashPattern
+        }
         $g.DrawLine($pen, [single]$op.x1Mm, [single]$op.y1Mm, [single]$op.x2Mm, [single]$op.y2Mm)
         $pen.Dispose()
       }

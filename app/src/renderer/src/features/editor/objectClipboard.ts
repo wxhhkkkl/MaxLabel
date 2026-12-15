@@ -114,12 +114,19 @@ export async function readObjectClipboard(
 }
 
 
-/** Deep-clone pasted objects, assigning fresh IDs and a 1 mm offset. */
-export function cloneWithFreshIds(object: LabelObject): LabelObject {
+/** Deep-clone pasted objects, assigning fresh IDs and an offset (mm). */
+export function cloneWithFreshIds(object: LabelObject, offsetMm = 1): LabelObject {
   const copy = structuredClone(object)
   const offset = (value: LabelObject): LabelObject => {
-    const next = { ...value, id: uid(), x: round2(value.x + 1), y: round2(value.y + 1) }
-    return next.type === 'group' ? { ...next, children: next.children.map(cloneWithFreshIds) } : next
+    const next = {
+      ...value,
+      id: uid(),
+      x: round2(value.x + offsetMm),
+      y: round2(value.y + offsetMm)
+    }
+    return next.type === 'group'
+      ? { ...next, children: next.children.map((child) => cloneWithFreshIds(child, offsetMm)) }
+      : next
   }
   return offset(copy)
 }

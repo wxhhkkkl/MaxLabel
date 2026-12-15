@@ -1,5 +1,5 @@
 import type { CommandSet, PrinterConfig } from '../domain/printer'
-import { TWO_DIMENSIONAL_SYMBOLOGIES, type BarcodeObj, type LabelObject, type LineObj, type RectObj, type TableObj, type TextObj } from '../domain/objects'
+import { TWO_DIMENSIONAL_SYMBOLOGIES, lineDashPatternMm, type BarcodeObj, type LabelObject, type LineObj, type RectObj, type TableObj, type TextObj } from '../domain/objects'
 import { isPrimitiveFullyWithinLabel, type ResolvedPrintPrimitive, type ResolvedPrintScene } from './scene'
 import { rotatedObjectBounds } from './bounds'
 import { escposProfileFor } from './escposProfiles'
@@ -307,6 +307,8 @@ function textStyleNeedsRaster(text: TextObj, printer: PrinterConfig): boolean {
 export function primitiveNeedsRasterization(primitive: ResolvedPrintPrimitive, printer: PrinterConfig): boolean {
   const capabilities = printerCapabilities(printer)
   const object = primitive.object
+  // 原生直线指令都是实线：虚线/点线等线型必须走对象位图。
+  if (primitive.kind === 'line' && lineDashPatternMm((primitive.object as LineObj).dash)) return true
   // 反白（白码黑底）无法用原生 1D 条码命令表达，整条对象走位图。
   if (primitive.kind === 'barcode' && (primitive.object as BarcodeObj).barcodeOptions?.inverse === true) return true
   // 缩减量（BWR）只能按位图缩黑条；原生 1D 指令没有这个参数。

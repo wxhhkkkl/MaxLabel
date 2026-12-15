@@ -13,6 +13,7 @@ import { dataSourceKindAllowed } from '../../../shared/domain/entitlement'
 import { localizePropertyLabel } from '../../../shared/i18n/property.en-US'
 import { SHAPE_CATEGORIES, SHAPE_LABELS } from '../../../shared/domain/shapes'
 import { sanitizeSharedName } from '../../../shared/domain/datasource'
+import { LINE_DASH_PRESETS, isSingleLineText, singleLineTextValue } from '../../../shared/domain/objects'
 import LText from '../features/i18n/LText'
 
 /** 序列号下一张取值预览（支持字符集） */
@@ -106,13 +107,15 @@ function DataSourceEditor({
   onChange,
   datasets,
   connections = {},
-  allowMultipleDatabaseConnections = false
+  allowMultipleDatabaseConnections = false,
+  singleLine = false
 }: {
   source: DataSource
   onChange: (s: DataSource) => void
   datasets: Record<string, Dataset>
   connections?: Record<string, DbConnectionConfig>
   allowMultipleDatabaseConnections?: boolean
+  singleLine?: boolean
 }) {
   const { language } = useI18n()
   const { state: entitlement } = useEntitlements()
@@ -149,7 +152,9 @@ function DataSourceEditor({
       </select>
 
       {kind === 'constant' && (
-        <input value={source.value} onChange={(e) => onChange({ ...source, value: e.target.value })} style={inputStyle} placeholder={L('内容')} />
+        singleLine
+          ? <input value={source.value} onChange={(e) => onChange({ ...source, value: singleLineTextValue(e.target.value) })} style={inputStyle} placeholder={L('内容')} />
+          : <input value={source.value} onChange={(e) => onChange({ ...source, value: e.target.value })} style={inputStyle} placeholder={L('内容')} />
       )}
 
       {kind === 'serial' && (
@@ -299,9 +304,18 @@ export default function PropertyPanel({ obj, datasets, connections, allowMultipl
   tabs.push({ key: 'appearance', label: appearanceLabel(obj.type) })
   tabs.push({ key: 'general', label: '常规' })
 
+  const imageOriginalSize = obj.type === 'image' && (obj as { imageFit?: string }).imageFit === 'original'
   const g = (key: 'x' | 'y' | 'w' | 'h' | 'rotation') => (v: string) => {
     const n = parseFloat(v)
     if (Number.isNaN(n)) return
+    // 图片「原始尺寸」锁定原图大小：不能修改宽高。
+    if ((key === 'w' || key === 'h') && imageOriginalSize) return
+    // 多行文字宽度以对象框 w 为准：编辑宽度时清掉旧模板遗留的 lineWidth，
+    // 否则重绘仍按旧 lineWidth 折行，页面上看不出宽度变化（同属性对话框口径）。
+    if (key === 'w' && obj.type === 'text' && (obj as TextObj).lineWidth !== undefined) {
+      onPatch({ w: n, lineWidth: undefined } as never)
+      return
+    }
     onPatch({ [key]: n } as Partial<LabelObject>)
   }
 
@@ -344,10 +358,10 @@ export default function PropertyPanel({ obj, datasets, connections, allowMultipl
             <input type="number" step={0.1} value={round(obj.y)} onChange={(e) => g('y')(e.target.value)} style={inputStyle} />
           </Field>
           <Field label="宽度 W (mm)">
-            <input type="number" step={0.1} value={round(obj.w)} onChange={(e) => g('w')(e.target.value)} style={inputStyle} />
+            <input type="number" step={0.1} value={round(obj.w)} disabled={imageOriginalSize} onChange={(e) => g('w')(e.target.value)} style={imageOriginalSize ? { ...inputStyle, background: '#F0EFEA', color: '#B0AFA9' } : inputStyle} />
           </Field>
           <Field label="高度 H (mm)">
-            <input type="number" step={0.1} value={round(obj.h)} onChange={(e) => g('h')(e.target.value)} style={inputStyle} />
+            <input type="number" step={0.1} value={round(obj.h)} disabled={imageOriginalSize} onChange={(e) => g('h')(e.target.value)} style={imageOriginalSize ? { ...inputStyle, background: '#F0EFEA', color: '#B0AFA9' } : inputStyle} />
           </Field>
           <Field label="旋转 (°)">
             <input type="number" step={1} value={round(obj.rotation)} onChange={(e) => g('rotation')(e.target.value)} style={inputStyle} />
@@ -368,7 +382,7 @@ export default function PropertyPanel({ obj, datasets, connections, allowMultipl
             <BarcodeSymbologyFields obj={obj} onPatch={onPatch} allowExtended={entitlement.features.extendedBarcodeTypes} />
           )}
           {obj.type === 'rfid' && <RfidBankFields obj={obj} onPatch={onPatch} />}
-          <DataSourceEditor source={obj.source} datasets={datasets} connections={connections} allowMultipleDatabaseConnections={allowMultipleDatabaseConnections} onChange={(source) => onPatch({ source })} />
+          <DataSourceEditor source={obj.source} datasets={datasets} connections={connections} allowMultipleDatabaseConnections={allowMultipleDatabaseConnections} singleLine={obj.type === 'text' && isSingleLineText(obj)} onChange={(source) => onPatch({ source })} />
           <TransformFields obj={obj} onPatch={onPatch} />
         </>
       )}
@@ -513,6 +527,19 @@ function AppearanceFields({ obj, onPatch }: { obj: LabelObject; onPatch: (patch:
           </Field>
           <Field label="长度 (mm)">
             <input type="number" step={0.1} min={0.1} value={round(obj.w)} onChange={(e) => onPatch({ w: Math.max(0.1, parseFloat(e.target.value) || obj.w) })} style={inputStyle} />
+          </Field>
+          <Field label="线型">
+            <select
+              data-testid="panel-line-dash"
+              value={obj.dash ?? 'solid'}
+              onChange={(e) => {
+                const value = e.target.value as NonNullable<typeof obj.dash>
+                onPatch({ dash: value === 'solid' ? undefined : value })
+              }}
+              style={inputStyle}
+            >
+              {LINE_DASH_PRESETS.map((option) => <option key={option.value} value={option.value}><LText text={option.label}/></option>)}
+            </select>
           </Field>
         </>
       )

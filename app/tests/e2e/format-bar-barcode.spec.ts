@@ -56,6 +56,19 @@ test('选中条码后格式栏可改人读文字的字体样式与对齐', async
     // 对齐只改 humanAlign，条码原有的其它选项（位置）不能被覆盖。
     await expect(w.locator('[data-testid="barcode-human-position"]')).toHaveValue('below')
     await w.locator('[data-testid="object-props-ok"]').click()
+    await w.waitForTimeout(300)
+
+    // 人读文字也支持「撑满」。
+    await w.locator('[data-tool="select"]').click()
+    await w.locator('canvas').first().click({ position: { x: 220, y: 200 }, force: true })
+    await w.waitForTimeout(300)
+    await w.locator('[data-testid="format-bar"] button[title="撑满（两端对齐）"]').click()
+    await w.waitForTimeout(400)
+    await w.keyboard.press('Alt+Enter')
+    await expect(w.locator('[data-testid="object-props-dialog"]')).toBeVisible({ timeout: 10_000 })
+    await w.locator('[data-testid="object-props-tab-barcode"]').click()
+    await expect(w.locator('[data-testid="barcode-human-align"]')).toHaveValue('justify')
+    await w.locator('[data-testid="object-props-ok"]').click()
   } finally {
     await launched.close()
   }

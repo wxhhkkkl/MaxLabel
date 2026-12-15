@@ -17,6 +17,7 @@ import { useI18n } from '../features/i18n/useI18n'
 import { useEntitlements } from '../features/entitlement/useEntitlements'
 import { dataSourceKindAllowed } from '../../../shared/domain/entitlement'
 import { formatDateLike, nextKeyboardLabel, sanitizeSharedName } from '../../../shared/domain/datasource'
+import { singleLineTextValue } from '../../../shared/domain/objects'
 import { DATE_FORMATS, TIME_FORMATS } from '../../../shared/domain/dateFormats'
 import { localizePropertyLabel } from '../../../shared/i18n/property.en-US'
 import { localizeIpcMessage, translate } from '../../../shared/i18n/translate'
@@ -45,6 +46,8 @@ interface Props {
    * 供「条码属性 → 数据源」页按原版布局（左列表 / 右选项 / 底部示例）自行组织。
    */
   layout?: 'panel' | 'fields'
+  /** 单行文本对象：常量内容不允许输入/粘贴换行。 */
+  singleLine?: boolean
 }
 
 const inputStyle: React.CSSProperties = {
@@ -245,7 +248,7 @@ function ScriptFields({ source, onChange }: { source: ScriptSource; onChange: (s
 /** 非打印 ASCII 字符（ASCII 1–31）插入条，对应帮助的"支持直接输入非打印 ASCII 字符"。 */
 
 /** 数据源编辑器：主数据源 + 附加数据源（子串）连接；支持多子串添加/删除/排序 */
-export default function DataSourceEditor({ source, datasets, connections = {}, allowMultipleDatabaseConnections = false, onChange, subSources = [], onSubSources, sharedNames = [], keyboardLabels = [], layout = 'panel' }: Props) {
+export default function DataSourceEditor({ source, datasets, connections = {}, allowMultipleDatabaseConnections = false, onChange, subSources = [], onSubSources, sharedNames = [], keyboardLabels = [], layout = 'panel', singleLine = false }: Props) {
   const { t, language } = useI18n()
   const { state: entitlement } = useEntitlements()
   const features = entitlement.features
@@ -469,7 +472,14 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
               data-testid="constant-source-value"
               style={{ ...inputStyle, minHeight: 96, resize: 'vertical', lineHeight: 1.5, fontFamily: 'inherit' }}
               value={(curSource as { value?: string }).value ?? ''}
-              onChange={(e) => curOnChange({ ...(curSource as object), kind: 'constant', value: e.target.value } as DataSource)}
+              onChange={(e) => {
+                const raw = e.target.value
+                const value = singleLine ? singleLineTextValue(raw) : raw
+                curOnChange({ ...(curSource as object), kind: 'constant', value } as DataSource)
+              }}
+              onKeyDown={(e) => {
+                if (singleLine && e.key === 'Enter' && !e.nativeEvent.isComposing) e.preventDefault()
+              }}
               onSelect={(e) => { constantCaretRef.current = e.currentTarget.selectionStart ?? 0 }}
             />
             <button

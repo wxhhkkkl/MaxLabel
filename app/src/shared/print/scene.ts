@@ -3,7 +3,7 @@ import type { LabelDoc } from '../domain/document'
 import type { PaperGeometry, PaperShape } from '../domain/paper'
 import type { BarcodeObj, EllipseObj, ImageObj, LineObj, RectObj, RfidObj, TableObj, TextObj } from '../domain/objects'
 import type { MonoBitmap } from '../domain/units'
-import { flattenObjects, verticalText } from '../domain/objects'
+import { flattenObjects, isSingleLineText, singleLineTextValue, verticalText } from '../domain/objects'
 import { orderedVisibleObjects } from '../domain/layers'
 import { resolveObjectText, runGlobalScriptHook } from '../domain/datasource'
 import { eanCheckDigit, normalizeBarcodeValue, splitEanAddon, upceCheckDigit } from '../domain/barcodeCharset'
@@ -261,8 +261,9 @@ function resolveCompiledPrimitives(objects: readonly PrintableObject[], ctx: Dat
   const primitives: ResolvedPrintPrimitive[] = []
   for (const object of objects) {
     if (object.type === 'text') {
-      // 竖排：与画布同一份结果（逐字符换行）；含换行 → 原生指令无法还原时自动退回位图
-      const textValue = resolveObjectText(object, ctx)
+      // 竖排：与画布同一份结果（逐字符换行）；单行类型先去掉换行符，含换行 → 原生指令无法还原时自动退回位图
+      const rawTextValue = resolveObjectText(object, ctx)
+      const textValue = isSingleLineText(object) ? singleLineTextValue(rawTextValue) : rawTextValue
       primitives.push({ kind: 'text', object, value: object.vertical ? verticalText(textValue) : textValue, bitmap: ctx.images?.[object.id], labelIndex: ctx.labelIndex, context: ctx })
     } else if (object.type === 'barcode') {
       // EAN/UPC 附加码：按 LabelShop 定长口径拆出主码数据与附加码。场景值写「主码(含校验位)+附加码」，

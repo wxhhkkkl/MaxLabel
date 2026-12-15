@@ -116,7 +116,8 @@ export function constrainFabricResize(input: FabricResizeInput): FabricResizeOut
     const baseX = Math.abs(input.baseScaleX ?? 1) || 1
     const baseY = Math.abs(input.baseScaleY ?? 1) || 1
     heightMm = widthMm * (height / width) * (baseY / baseX)
-  } else if (input.object.type === 'image' && input.object.keepAspect !== false) {
+  } else if (input.object.type === 'image' && input.object.keepAspect !== false && input.object.imageFit !== 'fitBox') {
+    // 图片「保持边框尺寸」：边框可任意拉伸（单边也可改），内部图片是否保持长宽比由渲染阶段决定。
     // 图片「保持长宽比」：按**当前显示比例**等比缩放（基准缩放比取自上次渲染，
     // 拖动过程中的 scaleX/scaleY 不能用，它们正是被本次拖动改写的量）。
     // 角手柄由变化更大的方向驱动；左右边手柄由宽度驱动，上下边手柄由高度驱动，

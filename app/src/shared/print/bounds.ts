@@ -1,9 +1,9 @@
 /**
  * 对象（含旋转）在标签坐标系里的轴对齐包围盒（毫米）。
  *
- * 旋转是绕 fabric 的原点做的：文字的 originX/originY 由水平/垂直对齐决定
- * （左对齐=左上、居中=中上……），不是永远绕框中心。逐对象位图要按真实包围盒取画布，
- * 否则旋转过的文字会被裁掉或整体位移。
+ * 模型约定旋转绕对象框中心（渲染层 makeObject 已把 fabric 的 origin 补偿到框中心），
+ * 因此包围盒也绕框中心旋转；align/verticalAlign 只影响文字排版，不改变旋转中心。
+ * 逐对象位图要按真实包围盒取画布，否则旋转过的图形/文字会被裁掉或整体位移。
  */
 export interface ObjectBoundsInput {
   x: number
@@ -11,9 +11,9 @@ export interface ObjectBoundsInput {
   w: number
   h: number
   rotation: number
-  /** 水平对齐：left / center / right（同 fabric Text 的 originX 映射）。 */
+  /** 水平对齐：left / center / right（保留字段兼容旧调用；不参与旋转中心计算）。 */
   align?: string
-  /** 垂直对齐：top / middle / bottom（同 fabric Text 的 originY 映射）。 */
+  /** 垂直对齐：top / middle / bottom（保留字段兼容旧调用；不参与旋转中心计算）。 */
   verticalAlign?: string
 }
 
@@ -21,10 +21,8 @@ export function rotatedObjectBounds(
   object: ObjectBoundsInput,
   paddingMm = 0
 ): { x: number; y: number; w: number; h: number } {
-  const originX = object.align === 'center' ? 0.5 : object.align === 'right' ? 1 : 0
-  const originY = object.verticalAlign === 'middle' ? 0.5 : object.verticalAlign === 'bottom' ? 1 : 0
-  const pivotX = object.x + object.w * originX
-  const pivotY = object.y + object.h * originY
+  const centerX = object.x + object.w / 2
+  const centerY = object.y + object.h / 2
   const radians = (object.rotation * Math.PI) / 180
   const cos = Math.cos(radians)
   const sin = Math.sin(radians)
@@ -32,7 +30,7 @@ export function rotatedObjectBounds(
   let minY = Number.POSITIVE_INFINITY
   let maxX = Number.NEGATIVE_INFINITY
   let maxY = Number.NEGATIVE_INFINITY
-  for (const [dx, dy] of [[-originX, -originY], [1 - originX, -originY], [1 - originX, 1 - originY], [-originX, 1 - originY]]) {
+  for (const [dx, dy] of [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]) {
     const px = dx * object.w
     const py = dy * object.h
     const rx = px * cos - py * sin
@@ -43,8 +41,8 @@ export function rotatedObjectBounds(
     if (ry > maxY) maxY = ry
   }
   return {
-    x: pivotX + minX - paddingMm,
-    y: pivotY + minY - paddingMm,
+    x: centerX + minX - paddingMm,
+    y: centerY + minY - paddingMm,
     w: maxX - minX + paddingMm * 2,
     h: maxY - minY + paddingMm * 2
   }

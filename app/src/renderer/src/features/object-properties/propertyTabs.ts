@@ -11,7 +11,7 @@ export interface PropertyTab { key: PropertyTabKey; label: string }
  * 真机不存在名为「方框和圆形」「直线和斜线」的页签 —— 那只是帮助页标题，UI 上矩形/椭圆/直线统一叫「图形」。
  * 条码对象真机只有 4 个页签，码制下拉与随码制变化的专属字段都在「条码」页内（见 barcodeSpecial 分组）。
  */
-export function propertyTabsFor(type: LabelObject['type']): PropertyTab[] {
+export function propertyTabsFor(type: LabelObject['type'], imageDataSource = false): PropertyTab[] {
   if (type === 'text') return [
     { key: 'datasource', label: '数据源' }, { key: 'font', label: '字体' },
     { key: 'text', label: '文本' }, { key: 'general', label: '常规' }
@@ -24,7 +24,9 @@ export function propertyTabsFor(type: LabelObject['type']): PropertyTab[] {
     { key: 'general', label: '通用' }, { key: 'rfid', label: 'RFID' }, { key: 'datasource', label: '数据' }
   ]
   if (type === 'image') return [
-    { key: 'image', label: '图片' }, { key: 'general', label: '常规' }
+    { key: 'image', label: '图片' },
+    ...(imageDataSource ? [{ key: 'datasource' as const, label: '数据源' }] : []),
+    { key: 'general', label: '常规' }
   ]
   if (type === 'table') return [{ key: 'table', label: '表格' }, { key: 'general', label: '常规' }]
   if (type === 'rect' || type === 'ellipse' || type === 'line') return [
