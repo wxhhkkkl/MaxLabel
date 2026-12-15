@@ -449,14 +449,13 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
   )
   const [printer, setPrinter] = useState(initialPrinterValue)
   // 新建标签：介质由目标打印机类别决定（LabelShop 没有独立介质项；Windows 驱动安装的
-  // 标签机按打印机名称命中识别）。标签尺寸/页面设置仍沿用"上次确定过的格式"，
-  // 但介质变了时不把另一种介质的页面尺寸（如 A4 / 卷筒纸宽）带过去。
+  // 标签机按打印机名称命中识别）。标签尺寸/页面设置仍沿用"上次确定过的格式"；
+  // 但上次格式属于其他介质（例如换了默认介质不同的打印机后重开本弹窗）时不再沿用，
+  // 预览与参数按当前打印机的默认介质目录带出。
   // 编辑现有标签时保留文档原来的介质。
   const lastFormat = mode === 'new' ? readLastLabelFormat() : undefined
   const initialMediaType: 0 | 1 | 2 = initial?.mediaType ?? mediaTypeOfSelection(printerConfig, initialPrinterValue)
-  const lastFormatForDraft = lastFormat && (lastFormat.mediaType ?? 0) !== initialMediaType
-    ? { ...lastFormat, pageWidthMm: undefined, pageHeightMm: undefined }
-    : lastFormat
+  const lastFormatForDraft = lastFormat && (lastFormat.mediaType ?? 0) === initialMediaType ? lastFormat : undefined
   const initialForMedia = initialMediaType === 2
     ? BANNER_FORMATS[0]
     : initialMediaType === 0
@@ -495,8 +494,8 @@ export default function NewLabelDialog({ onSelect, onClose, onPrinterSettings, o
   }
   /** 可编辑的规格参数（宽/高/列/行/间距/页盒）；选类型或从清单挑一条时带出默认值 */
   const [draft, setDraft] = useState(() => configuredSizeDiffers ? withDefaultSize(initialBaseDraft, initialMediaType) : initialBaseDraft)
-  /** edit：初值来自当前标签，用户没挑新规格前不要被目录默认值冲掉。 */
-  const [draftLocked, setDraftLocked] = useState((mode === 'edit' && Boolean(initial)) || (mode === 'new' && Boolean(lastFormat)))
+  /** edit：初值来自当前标签，用户没挑新规格前不要被目录默认值冲掉；新建时沿用同介质的上次格式。 */
+  const [draftLocked, setDraftLocked] = useState((mode === 'edit' && Boolean(initial)) || (mode === 'new' && Boolean(lastFormatForDraft)))
   /** 用户是否从「查询常见品牌规格」里挑过一条（决定确认后是 preset 还是保留原 formatKind）。 */
   const [formatPicked, setFormatPicked] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)

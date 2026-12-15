@@ -9,6 +9,7 @@ describe('property tabs', () => {
     expect(propertyTabsFor('barcode').map((tab) => tab.key)).toEqual(['datasource', 'barcode', 'font', 'general'])
     expect(propertyTabsFor('rfid').map((tab) => tab.key)).toEqual(['general', 'rfid', 'datasource'])
     expect(propertyTabsFor('image').map((tab) => tab.key)).toEqual(['image', 'general'])
+    expect(propertyTabsFor('image', true).map((tab) => tab.key)).toEqual(['image', 'datasource', 'general'])
     expect(propertyTabsFor('table').map((tab) => tab.key)).toEqual(['table', 'general'])
     for (const type of ['rect', 'ellipse', 'line'] as const) {
       expect(propertyTabsFor(type).map((tab) => tab.key)).toEqual(['shape', 'general'])

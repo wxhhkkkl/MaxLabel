@@ -140,3 +140,126 @@ test('图片保持长宽比时属性页改宽高联动并更新画布尺寸', as
     await launched.close()
   }
 })
+
+test('图片缩放方式选择原始尺寸：还原原图宽高并禁止修改尺寸', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    await w.locator('[data-testid="toolbar"] button[title="新建标签模版"]').click()
+    await w.locator('[data-testid="new-label-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="new-label-select"]').click()
+    await expect(w.locator('[data-testid="toolbar"]')).toBeVisible({ timeout: 10_000 })
+
+    await w.locator('[data-tool="image"]').click()
+    const canvas = w.locator('canvas').first()
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await canvas.click({ position: { x: 220, y: 200 }, force: true })
+      await w.waitForTimeout(600)
+      if (await w.locator('[data-active-fabric-transform]').count()) break
+    }
+    await w.waitForTimeout(400)
+
+    await w.keyboard.press('Alt+Enter')
+    await w.locator('[data-testid="object-props-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="object-props-tab-image"]').click()
+    await w.locator('[data-testid="image-fit"]').selectOption('original')
+
+    // 默认占位图 120×80px → 96dpi 下 31.75×21.17mm。
+    const widthMm = w.locator('[data-testid="image-width-mm"]')
+    const heightMm = w.locator('[data-testid="image-height-mm"]')
+    await expect(widthMm).toHaveValue('31.75')
+    await expect(heightMm).toHaveValue('21.17')
+    await expect(widthMm).toBeDisabled()
+    await expect(heightMm).toBeDisabled()
+    await expect(w.locator('[data-testid="image-width-percent"]')).toBeDisabled()
+    await expect(w.locator('[data-testid="image-height-percent"]')).toBeDisabled()
+
+    // 常规页的宽高输入同样锁定。
+    await w.locator('[data-testid="object-props-tab-general"]').click()
+    await expect(w.locator('[data-testid="obj-general-extension"] input').first()).toBeDisabled()
+    await expect(w.locator('[data-testid="obj-general-extension"] input').nth(1)).toBeDisabled()
+    await w.locator('[data-testid="object-props-ok"]').click()
+    await w.waitForTimeout(600)
+
+    const row = w.locator('[data-testid="layer-object-row"]').first()
+    expect(Number(await row.getAttribute('data-object-w'))).toBeCloseTo(31.75, 1)
+    expect(Number(await row.getAttribute('data-object-h'))).toBeCloseTo(21.17, 1)
+    const rendered = await renderedMm(w)
+    expect(rendered.width).toBeCloseTo(31.75, 1)
+    expect(rendered.height).toBeCloseTo(21.17, 1)
+
+    // 切回比例缩放后宽高恢复可编辑。
+    await w.keyboard.press('Alt+Enter')
+    await w.locator('[data-testid="object-props-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="object-props-tab-image"]').click()
+    await w.locator('[data-testid="image-fit"]').selectOption('scale')
+    await expect(w.locator('[data-testid="image-width-mm"]')).toBeEnabled()
+    await expect(w.locator('[data-testid="image-height-mm"]')).toBeEnabled()
+    await w.locator('[data-testid="object-props-ok"]').click()
+  } finally {
+    await launched.close()
+  }
+})
+
+test('保持边框尺寸：边框可单独拉伸一边，内部图片按保持长宽比决定是否拉伸', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    await w.locator('[data-testid="toolbar"] button[title="新建标签模版"]').click()
+    await w.locator('[data-testid="new-label-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="new-label-select"]').click()
+    await expect(w.locator('[data-testid="toolbar"]')).toBeVisible({ timeout: 10_000 })
+
+    await w.locator('[data-tool="image"]').click()
+    const canvas = w.locator('canvas').first()
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await canvas.click({ position: { x: 220, y: 200 }, force: true })
+      await w.waitForTimeout(600)
+      if (await w.locator('[data-active-fabric-transform]').count()) break
+    }
+    await w.waitForTimeout(400)
+
+    // 默认 12×8mm，原图 120×80（3:2）；切到保持边框尺寸并只改宽度。
+    await w.keyboard.press('Alt+Enter')
+    await w.locator('[data-testid="object-props-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="object-props-tab-image"]').click()
+    await w.locator('[data-testid="image-fit"]').selectOption('fitBox')
+    await expect(w.locator('[data-testid="image-keep-aspect"]')).toBeChecked()
+    await setNumber(w.locator('[data-testid="image-width-mm"]'), '24')
+    await expect(w.locator('[data-testid="image-width-mm"]')).toHaveValue('24')
+    // 保持长宽比勾选时，边框高度不跟随宽度变化。
+    await expect(w.locator('[data-testid="image-height-mm"]')).toHaveValue('8')
+    await w.locator('[data-testid="object-props-ok"]').click()
+    await w.waitForTimeout(600)
+
+    const row = w.locator('[data-testid="layer-object-row"]').first()
+    expect(Number(await row.getAttribute('data-object-w'))).toBeCloseTo(24, 1)
+    expect(Number(await row.getAttribute('data-object-h'))).toBeCloseTo(8, 1)
+
+    // 画布拖右边手柄：边框只拉宽，高度不变。
+    const canvasBox = await canvas.boundingBox()
+    if (!canvasBox) throw new Error('no canvas')
+    const before = boxOf(await readTransform(w), canvasBox)
+    await w.mouse.move(before.cx + before.wpx / 2, before.cy)
+    await w.mouse.down()
+    await w.mouse.move(before.cx + before.wpx / 2 + 80, before.cy, { steps: 10 })
+    await w.mouse.up()
+    await w.waitForTimeout(700)
+    const widthAfter = Number(await row.getAttribute('data-object-w'))
+    const heightAfter = Number(await row.getAttribute('data-object-h'))
+    expect(widthAfter).toBeGreaterThan(24)
+    expect(heightAfter).toBeCloseTo(8, 1)
+
+    // 取消保持长宽比后，边框仍可单边拉伸（内部图片随边框拉伸由渲染单元测试覆盖）。
+    await w.keyboard.press('Alt+Enter')
+    await w.locator('[data-testid="object-props-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="object-props-tab-image"]').click()
+    await w.locator('[data-testid="image-keep-aspect"]').uncheck()
+    await setNumber(w.locator('[data-testid="image-height-mm"]'), '12')
+    await expect(w.locator('[data-testid="image-width-mm"]')).toHaveValue(String(Math.round(widthAfter * 100) / 100))
+    await expect(w.locator('[data-testid="image-height-mm"]')).toHaveValue('12')
+    await w.locator('[data-testid="object-props-ok"]').click()
+  } finally {
+    await launched.close()
+  }
+})

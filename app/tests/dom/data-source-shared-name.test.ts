@@ -27,12 +27,12 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function mount(source: DataSource, onChange: (next: DataSource) => void): HTMLDivElement {
+function mount(source: DataSource, onChange: (next: DataSource) => void, extra: Partial<Parameters<typeof DataSourceEditor>[0]> = {}): HTMLDivElement {
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
   act(() => {
-    root!.render(createElement(DataSourceEditor, { layout: 'fields', source, datasets: {}, onChange }))
+    root!.render(createElement(DataSourceEditor, { layout: 'fields', source, datasets: {}, onChange, ...extra }))
   })
   return container
 }
@@ -65,5 +65,22 @@ describe('数据源编辑器的共享变量名', () => {
     act(() => el.querySelector<HTMLButtonElement>('[data-testid="insert-char-insert"]')!.click())
 
     expect(changes.at(-1)).toEqual({ kind: 'constant', value: 'AB<SOH>', sharedName: 'Batch' })
+  })
+
+  it('单行文本的常量内容禁止输入/粘贴换行，多行文本保留换行', () => {
+    const singleChanges: DataSource[] = []
+    const single = mount({ kind: 'constant', value: 'AB' }, (next) => singleChanges.push(next), { singleLine: true })
+    const singleArea = single.querySelector<HTMLTextAreaElement>('[data-testid="constant-source-value"]')!
+    typeTextarea(singleArea, 'A\nB')
+    expect(singleChanges.at(-1)).toEqual({ kind: 'constant', value: 'AB' })
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    act(() => { singleArea.dispatchEvent(enter) })
+    expect(enter.defaultPrevented).toBe(true)
+
+    const multiChanges: DataSource[] = []
+    const multi = mount({ kind: 'constant', value: 'AB' }, (next) => multiChanges.push(next))
+    const multiArea = multi.querySelector<HTMLTextAreaElement>('[data-testid="constant-source-value"]')!
+    typeTextarea(multiArea, 'A\nB')
+    expect(multiChanges.at(-1)).toEqual({ kind: 'constant', value: 'A\nB' })
   })
 })

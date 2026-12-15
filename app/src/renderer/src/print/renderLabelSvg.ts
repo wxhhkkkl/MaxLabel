@@ -5,6 +5,8 @@ import { PX_PER_MM, type LabelDoc } from '../types'
 import { makeObject } from '../rendering/fabricObjects'
 import { pageSizeMm } from '../rendering/pageLayout'
 import { addPrintObject, nativePrintText, outputCells, reportQrClipped, resolveOutputScene, type RenderOptions } from './renderLabel'
+import { decoratedSpacedTextNeedsRaster } from '../../../shared/print/textStyle'
+import { VectorUnsupportedError } from './vectorSupport'
 
 /** Vector page for driver printing; throws VectorUnsupportedError for unsafe primitives. */
 export async function renderLabelSvg(doc: LabelDoc, opts: RenderOptions): Promise<string> {
@@ -25,6 +27,10 @@ export async function renderLabelSvg(doc: LabelDoc, opts: RenderOptions): Promis
     const scene = resolveOutputScene(doc, opts)
     const printer = opts.printer ?? doc.printer
     for (const primitive of scene.primitives) {
+      // 撑满/字间距文字的下划线/删除线在 SVG tspan 导出里会被拆成一段段，整页回退位图。
+      if (primitive.kind === 'text' && decoratedSpacedTextNeedsRaster(primitive.object)) {
+        throw new VectorUnsupportedError('撑满/字间距文字的下划线/删除线需要位图回退')
+      }
       const object = await nativePrintText(primitive, opts, printer) ?? await makeObject(materializeScenePrimitive(primitive), PX_PER_MM, {
         output: true,
         printer,

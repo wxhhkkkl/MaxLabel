@@ -6,6 +6,9 @@ import { COMMON_FONT_SIZE_PRESETS } from './fontSizePt'
 import { useI18n } from '../features/i18n/useI18n'
 import { useSystemFonts } from '../features/fonts/useSystemFonts'
 import { localizeToolbarLabel } from '../../../shared/i18n/toolbar.en-US'
+import { localizeMenuLabel } from '../../../shared/i18n/menu.en-US'
+import type { CommandSet } from '../../../shared/domain/printer'
+import { printerFontDisplayFamily, printerFontLabel, printerFontOptions } from '../features/object-properties/fontCategories'
 
 /**
  * 格式栏（对标 原版 格式栏）：
@@ -20,6 +23,11 @@ interface Props {
   onProps: () => void
   canGroup?: boolean
   canUngroup?: boolean
+  /** 当前选定打印机的驱动与品牌：决定字体下拉底部列出的打印机字体。 */
+  printerDriver?: CommandSet
+  printerBrand?: string
+  /** 格式栏末尾的元素位置锁定快捷按钮。 */
+  lockControl?: { locked: boolean; disabled: boolean; onToggle: () => void }
 }
 
 /** 常见字号（磅）；存储模型为毫米：mm = pt × 25.4/72 */
@@ -60,7 +68,7 @@ function Sep() {
   return <div style={{ width: 1, height: 20, background: '#E4E3DD', margin: '0 5px', flexShrink: 0 }} />
 }
 
-export default function FormatBar({ obj, onPatch, onGroup, onUngroup, onProps, canGroup = false, canUngroup = false }: Props) {
+export default function FormatBar({ obj, onPatch, onGroup, onUngroup, onProps, canGroup = false, canUngroup = false, printerDriver, printerBrand, lockControl }: Props) {
   const { language } = useI18n()
   const fonts = useSystemFonts()
   const [openColor, setOpenColor] = useState(false)
@@ -76,6 +84,10 @@ export default function FormatBar({ obj, onPatch, onGroup, onUngroup, onProps, c
   const style = text ?? barcode
   const fontSizeMm = style?.fontSize ?? (barcode ? (8 * 25.4) / 72 : undefined)
   const fontFamily = style?.fontFamily ?? (barcode ? 'Arial' : '')
+  const printerFonts = printerFontOptions(printerDriver, printerBrand)
+  const selectedPrinterFont = style?.printerFont
+  const selectedFontValue = selectedPrinterFont ? `printer:${selectedPrinterFont}` : fontFamily
+  const printerFontOptionLabel = (font: string) => printerFontLabel(font, printerDriver, printerBrand) ?? font
   // 毫米以两位小数存储（mmOf），换算回磅会带残差；显示格式由 FontSizeInput 统一收口
   // （取「换算回毫米仍是同一个存储值」的最短小数，13 显示 13、7.88 不被抹成 7.9）。
   const pt = fontSizeMm ? fontSizeMm * MM_TO_PT : 0
@@ -98,21 +110,43 @@ export default function FormatBar({ obj, onPatch, onGroup, onUngroup, onProps, c
           的工具栏左缘是点状握把 + 图标），故此处不排任何标题文字。 */}
       {/* 字体名称 */}
       <select
-        value={fontFamily}
+        value={selectedFontValue}
         disabled={!isTextLike}
-        onChange={(e) => apply({ fontFamily: e.target.value })}
+        onChange={(e) => {
+          const raw = e.target.value
+          if (raw.startsWith('printer:')) {
+            const value = raw.slice('printer:'.length)
+            const display = printerFontDisplayFamily(value, printerDriver, printerBrand)
+            apply({ printerFont: value || undefined, ...(display ? { fontFamily: display } : {}) } as never)
+            return
+          }
+          apply({ fontFamily: raw, printerFont: undefined } as never)
+        }}
         data-testid="format-font-family"
         title="字体"
         style={{ height: 26, fontSize: 12, border: '1px solid #D5D4CD', color: 'var(--app-bar-text, #1A1B1C)', borderRadius: 5, background: 'var(--app-bar-bg, #fff)', maxWidth: 130 }}
       >
         {!isTextLike && <option value="">—</option>}
         {/* 导入的 lsdx 可能带字体栈（如 `Arial, 宋体`），系统字体清单里没有，保留当前值避免下拉显示空白 */}
-        {isTextLike && fontFamily && !fonts.includes(fontFamily) && <option value={fontFamily}>{fontFamily}</option>}
+        {isTextLike && !selectedPrinterFont && fontFamily && !fonts.includes(fontFamily) && <option value={fontFamily}>{fontFamily}</option>}
         {fonts.map((f) => (
           <option key={f} value={f}>
             {f}
           </option>
         ))}
+        {/* 最下方根据当前选定打印机追加固件字库；选中后写 printerFont 并同步模拟显示字体。 */}
+        {isTextLike && (printerFonts.length > 0 || selectedPrinterFont) && (
+          <optgroup label={localizeToolbarLabel('打印机字体', language)}>
+            {selectedPrinterFont && !printerFonts.some((f) => f.toLowerCase() === selectedPrinterFont.toLowerCase()) && (
+              <option value={`printer:${selectedPrinterFont}`}>{printerFontOptionLabel(selectedPrinterFont)}</option>
+            )}
+            {printerFonts.map((f) => (
+              <option key={f} value={`printer:${f}`}>
+                {printerFontOptionLabel(f)}
+              </option>
+            ))}
+          </optgroup>
+        )}
       </select>
       {/* 字号（磅，存储毫米）：档位只作候选，可输入任意磅值（导入的 lsdx 会是 13 / 7.88 这类值） */}
       <FontSizeInput
@@ -251,6 +285,35 @@ export default function FormatBar({ obj, onPatch, onGroup, onUngroup, onProps, c
       <Btn title="属性" testId="format-props" onClick={onProps} iconColor={I.ICON_COLORS.help}>
         <I.IProps />
       </Btn>
+      {lockControl && (
+        <>
+          <Sep />
+          <button
+            type="button"
+            data-testid="formatbar-lock"
+            data-locked={lockControl.locked ? 'true' : 'false'}
+            aria-pressed={lockControl.locked}
+            disabled={lockControl.disabled}
+            title={`${localizeMenuLabel(lockControl.locked ? '解除锁定' : '位置锁定', language)} (Ctrl+L)`}
+            onClick={lockControl.onToggle}
+            style={{
+              width: 28,
+              height: 28,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              border: lockControl.locked ? '1px solid #9DC3E0' : '1px solid transparent',
+              borderRadius: 5,
+              background: lockControl.locked ? '#EAF3FB' : 'transparent',
+              cursor: lockControl.disabled ? 'not-allowed' : 'pointer',
+              padding: 0,
+              opacity: lockControl.disabled ? 0.45 : 1
+            }}
+          >
+            <I.ILock />
+          </button>
+        </>
+      )}
     </div>
   )
 }

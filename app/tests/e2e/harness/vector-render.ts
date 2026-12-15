@@ -109,6 +109,19 @@ export async function run() {
   check(!fragment.markup.includes('<image'), 'barcode SVG contains no raster image')
   check(fragment.width > 0 && fragment.height > 0, 'barcode SVG reports a natural size')
 
+  // 人读文字「撑满」：矢量片段按码区宽度铺开（逐字符补间距），非撑满保持自然宽度。
+  const justifiedFragment = await barcodeToSvgFragment('code128', 'SN-1001', 10, {
+    showText: true,
+    humanTextStyle: { fontFamily: 'Arial', fontSize: 2.8 },
+    barcodeOptions: { humanAlign: 'justify' }
+  })
+  const charXs = [...justifiedFragment.markup.matchAll(/<text x="([\d.]+)"/g)].map((match) => Number(match[1]))
+  check(
+    charXs.length > 1 && Math.abs(justifiedFragment.width - (justifiedFragment.symbolWidthPx ?? 0)) <= 1 &&
+      Math.max(...charXs) > justifiedFragment.width * 0.8,
+    'justified vector HRI stretches across the barcode width'
+  )
+
   const qr = await barcodeToSvgFragment('qrcode', 'MAXLABEL-QR', 10, { showText: false })
   check(qr.markup.includes('<path') || qr.markup.includes('<rect'), 'QR SVG contains vector geometry')
 
@@ -325,6 +338,14 @@ export async function run() {
   const fallback = await renderDriverPage(fallbackDoc, { dpi: 300 })
   check(fallback.kind === 'raster', 'unsupported image source falls back to a raster page')
   check(fallback.kind === 'raster' && fallback.dataUrl.startsWith('data:image/png;base64,'), 'raster fallback returns a PNG data URL')
+
+  // 撑满（或字间距）+ 下划线/删除线：SVG tspan 会把装饰线拆成一段段，整页必须回退位图。
+  const underlineDoc: LabelDoc = {
+    ...doc,
+    objects: [{ ...text, align: 'justify', underline: true, strikeout: true, textType: 'single', charSpacing: 1 }]
+  }
+  const underlinePage = await renderDriverPage(underlineDoc, { dpi: 203 })
+  check(underlinePage.kind === 'raster', 'justified decorated text falls back to a raster driver page')
 
   const blockBarcode: BarcodeObj = {
     ...barcode,

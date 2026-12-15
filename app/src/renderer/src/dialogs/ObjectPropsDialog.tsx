@@ -8,7 +8,9 @@ import { PT_TO_MM } from '../editor/FormatBar'
 import { useSystemFonts } from '../features/fonts/useSystemFonts'
 import { prepareQrIcon, qrIconSizePct } from '../editor/qrIcon'
 import { normalizeBarcodeValue, validateBarcodeContent } from '../../../shared/domain/barcodeCharset'
-import { TWO_DIMENSIONAL_SYMBOLOGIES } from '../../../shared/domain/objects'
+import { LINE_DASH_PRESETS, TWO_DIMENSIONAL_SYMBOLOGIES, isSingleLineText, lineDashPatternMm, resolveImageDataSourcePath } from '../../../shared/domain/objects'
+import { resolveSourceText } from '../../../shared/domain/datasource'
+import { sourcePreview } from './DataSourceEditor'
 import { SHAPE_CATEGORIES, SHAPE_LABELS, type RectShape } from '../../../shared/domain/shapes'
 
 /** 真机「文字属性 → 字体」页「大小(&P)」下拉的 31 项（round-57 用 Probe-ProbeCombos
@@ -521,7 +523,8 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
     setObj(next)
   }
   const type = obj.type
-  const tabs = propertyTabsFor(type)
+  const imageDataSourceTab = type === 'image' && (obj as ImageObj).imgType === 'datasource'
+  const tabs = propertyTabsFor(type, imageDataSourceTab)
 
   const legacyTab = initialTab === 'appearance'
     ? (type === 'text' ? 'font' : type === 'barcode' ? 'barcode' : type === 'image' ? 'image' : type === 'table' ? 'table' : 'shape')
@@ -619,6 +622,19 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
     void run()
     return () => { cancelled = true }
   }, [obj])
+  // 「原始尺寸」锁定原图大小：解码拿原图尺寸后（或在属性里切到原始尺寸时）把对象宽高还原成原图尺寸。
+  useEffect(() => {
+    if (obj.type !== 'image' || !imageNaturalMm) return
+    const img = obj as ImageObj
+    if ((img.imageFit ?? 'fit') !== 'original') return
+    const naturalW = round2(imageNaturalMm.width)
+    const naturalH = round2(imageNaturalMm.height)
+    if (img.w === naturalW && img.h === naturalH) return
+    setW(String(naturalW))
+    setH(String(naturalH))
+    onPatch({ w: naturalW, h: naturalH } as never)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [imageNaturalMm, obj])
   /** 「字体」页首行「字体类别」：系统 / TrueType 共用系统字体清单，打印机自建按驱动列字库。
    *  类别本身不落文档 —— 已绑定 printerFont 就是「打印机自建」，否则按「系统」显示。 */
   const [fontCategory, setFontCategory] = useState<FontCategory>(() =>
@@ -715,12 +731,14 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
     const accessControl = { ...rfidAccess, [key]: value }
     onPatch({ accessControl, lock: accessControl.epc !== 'none', lockOp: accessControl.epc === 'none' ? undefined : accessControl.epc } as never)
   }
-  const source = (obj as { source?: import('../types').DataSource }).source
+  const source = (obj as { source?: import('../types').DataSource }).source ??
+    (imageDataSourceTab ? { kind: 'constant', value: '' } as import('../types').DataSource : undefined)
   const cc = (obj as { colorChange?: ColorChangeConfig }).colorChange
   const patchCc = (p: Partial<ColorChangeConfig>) => {
     onPatch({ colorChange: { mode: 'fixed', tableSource: 'private', privateTable: [], changeMode: 'solid', blockRows: 1, blockCols: 1, variableName: '', inputValue: '', ...cc, ...p } } as never)
   }
   const imageObj = type === 'image' ? (obj as ImageObj) : null
+  const imageOriginalSize = imageObj !== null && (imageObj.imageFit ?? 'fit') === 'original'
   /** 进入宽/高输入框时的长宽比。联动不能用实时值：连续输入「24」时，第一位刚把
    *  高度改成 1.33，第二位若按 24/1.33 再算就会把高度锁死。 */
   const imageSizeRatioRef = useRef<number | null>(null)
@@ -732,9 +750,12 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
   /** 保持长宽比时改一维、另一维按比例跟随；「比例缩放」的绘制尺寸只认百分比，
    *  还要把毫米换算回原图百分比，否则确定后画布上的图片大小不会变。 */
   const patchImageSize = (axis: 'w' | 'h', raw: string) => {
+    if (imageObj && (imageObj.imageFit ?? 'fit') === 'original') return
     const next = parseFloat(raw)
     const ratio = imageSizeRatioRef.current
-    if (!imageObj || imageObj.keepAspect === false || !(next > 0) || !ratio) {
+    // 保持边框尺寸时边框可单独拉伸一边；内部图片保持比例与否由渲染按 keepAspect 处理。
+    const linkAspect = imageObj !== null && imageObj.keepAspect !== false && (imageObj.imageFit ?? 'fit') !== 'fitBox'
+    if (!imageObj || !linkAspect || !(next > 0) || !ratio) {
       if (axis === 'w') setW(raw)
       else setH(raw)
       return
@@ -753,6 +774,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
   /** 反过来：改百分比时把毫米草稿同步成实际绘制尺寸，提交后模型宽高与画布一致。 */
   const patchImagePercent = (axis: 'w' | 'h', value: number) => {
     if (!imageObj) return
+    if ((imageObj.imageFit ?? 'fit') === 'original') return
     if (imageObj.keepAspect === false) {
       onPatch(axis === 'w' ? { widthPercent: value } as never : { heightPercent: value } as never)
       return
@@ -762,6 +784,38 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
     setW(String(round2(imageNaturalMm.width * value / 100)))
     setH(String(round2(imageNaturalMm.height * value / 100)))
   }
+  /** 切换图片来源：数据源图片出现数据源页，文件地址改由数据源决定。
+   *  从链接图片切过来时把原路径迁到常量数据源里，避免刚切过去就找不到图。 */
+  const changeImageType = (next: NonNullable<ImageObj['imgType']>) => {
+    if (!imageObj) return
+    const patch: Partial<ImageObj> = { imgType: next }
+    if (next === 'datasource') {
+      if (!imageObj.source) {
+        const linkPath = (imageObj.linkPath ?? '').trim()
+        if (linkPath && /\.(png|jpe?g|gif|bmp|webp|tiff?)$/i.test(linkPath)) {
+          patch.source = { kind: 'constant', value: linkPath }
+          patch.linkPath = undefined
+        } else {
+          patch.source = { kind: 'constant', value: '' }
+        }
+      }
+      onPatch(patch as never)
+      setTab('datasource')
+      return
+    }
+    if (next === 'link' && !imageObj.linkPath && imageObj.source?.kind === 'constant' && imageObj.source.value) {
+      patch.linkPath = imageObj.source.value
+    }
+    onPatch(patch as never)
+    if (tab === 'datasource') setTab('image')
+  }
+  const imageDataSourceText = imageObj?.imgType === 'datasource' && imageObj.source
+    ? (() => {
+        const value = imageObj.source.kind === 'script' ? '' : resolveSourceText(imageObj.source)
+        const shown = value || sourcePreview(imageObj.source)
+        return resolveImageDataSourcePath(imageObj.linkPath, shown)
+      })()
+    : ''
   /** 图片来源组的「浏览…」：按当前类型选择文件（嵌入/链接）或目录（数据源图片）。 */
   const browseImage = async () => {
     const kind = imageObj?.imgType ?? 'embed'
@@ -802,7 +856,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
   const positionLocked = obj.locked === true
   /** 真机 round-57：条码属性「水平(W)/垂直(T)」有 3 项（左齐/居中/右齐、顶部/居中/底部），
    *  文字属性则是空且禁用；矩形等几何对象未取证，先按「跟着真机已确认的两类走」处理。 */
-  const alignOptionsAvailable = obj.type !== 'text'
+  const alignOptionsAvailable = obj.type !== 'text' && obj.type !== 'line'
   // 帮助 color_main.html：图片只有单色的黑白图片支持可变颜色。
   // 数据源图片运行期才确定内容（原版 中按单色位图处理）→ 沿用放行策略；
   // 嵌入/链接图片按 detectMonochrome 的真实像素判定结果决定是否允许。
@@ -879,6 +933,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
               keyboardLabels={docKeyboardLabels}
               lengthLimit={(obj as { lengthLimit?: import("../../../shared/domain/datasource").LengthLimit }).lengthLimit}
               substr={(obj as { substr?: import("../../../shared/domain/datasource").Substr }).substr}
+              singleLine={type === 'text' && isSingleLineText(obj as TextObj)}
               onPatch={onPatch}
             />
           ) : (
@@ -1338,7 +1393,51 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                 <input type="number" step={0.1} min={0} value={lineObj.strokeWidth} onChange={(e) => onPatch({ strokeWidth: parseFloat(e.target.value) || 0 })} style={numStyle} />
               </FormField>
               <FormField label="长度（mm）">
-                <input data-testid="line-length" type="number" step={0.1} min={0.1} value={lineObj.w} onChange={(e) => onPatch({ w: Math.max(0.1, parseFloat(e.target.value) || lineObj.w) } as never)} style={numStyle} />
+                <input
+                  data-testid="line-length"
+                  type="number"
+                  step={0.1}
+                  min={0.1}
+                  value={w}
+                  onChange={(e) => {
+                    setW(e.target.value)
+                    onPatch({ w: Math.max(0.1, parseFloat(e.target.value) || lineObj.w) } as never)
+                  }}
+                  style={numStyle}
+                />
+              </FormField>
+              <FormField label="线型">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <select
+                    data-testid="line-dash"
+                    value={lineObj.dash ?? 'solid'}
+                    onChange={(e) => {
+                      const value = e.target.value as NonNullable<LineObj['dash']>
+                      onPatch({ dash: value === 'solid' ? undefined : value } as never)
+                    }}
+                    style={{ ...selStyle, width: 'auto', flex: 1, minWidth: 0 }}
+                  >
+                    {LINE_DASH_PRESETS.map((option) => <option key={option.value} value={option.value}>{L(option.label)}</option>)}
+                  </select>
+                  <svg
+                    data-testid="line-dash-preview"
+                    width={120}
+                    height={28}
+                    viewBox="0 0 120 28"
+                    aria-label={L('线型示意图')}
+                    style={{ flex: '0 0 auto', border: '1px solid #D5D4CD', borderRadius: 4, background: '#fff' }}
+                  >
+                    <line
+                      x1={6}
+                      y1={14}
+                      x2={114}
+                      y2={14}
+                      stroke={lineObj.stroke || '#000000'}
+                      strokeWidth={Math.max(1.5, Math.min(4, lineObj.strokeWidth * 3))}
+                      strokeDasharray={lineDashPatternMm(lineObj.dash)?.map((value) => value * 6).join(' ')}
+                    />
+                  </svg>
+                </div>
               </FormField>
             </>
           )}
@@ -2114,23 +2213,45 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                 <legend style={BARCODE_LEGEND_STYLE}><LText text="图片来源"/></legend>
                 <div style={{ display: 'grid', gridTemplateColumns: '72px minmax(0, 1fr) auto', gap: '8px 10px', alignItems: 'center' }}>
                   <span style={{ fontSize: 12, color: '#4B5563' }}><MCaption text="类型(T):"/></span>
-                  <select data-testid="image-type" value={imageObj.imgType ?? 'embed'} onChange={(e) => onPatch({ imgType: e.target.value } as never)} style={{ ...selStyle, width: '100%', minWidth: 0 }}>
+                  <select
+                    data-testid="image-type"
+                    value={imageObj.imgType ?? 'embed'}
+                    onChange={(e) => changeImageType(e.target.value as NonNullable<ImageObj['imgType']>)}
+                    style={{ ...selStyle, width: '100%', minWidth: 0, ...(imageObj.imgType === 'datasource' ? { gridColumn: '2 / 4' } : {}) }}
+                  >
                     <option value="embed"><LText text="嵌入图片"/></option>
                     <option value="link"><LText text="链接式图片"/></option>
                     <option value="datasource"><LText text="数据源图片"/></option>
                   </select>
-                  <button type="button" data-testid="image-browse" onClick={() => void browseImage()} style={{ padding: '6px 12px', borderRadius: 6, border: '1px solid #D5D4CD', background: '#fff', cursor: 'pointer', fontSize: 13, whiteSpace: 'nowrap', fontFamily: 'inherit' }}>
-                    <LText text="浏览…"/>
-                  </button>
-                  <span style={{ fontSize: 12, color: '#4B5563' }}><MCaption text={imageObj.imgType === 'datasource' ? '图片目录:' : '文件名:'}/></span>
-                  <input
-                    data-testid="image-path"
-                    value={imageObj.imgType === 'embed' ? (imageObj.cloudImage || '（内嵌图片）') : (imageObj.linkPath ?? '')}
-                    readOnly={imageObj.imgType === 'embed'}
-                    onChange={(e) => { if (imageObj.imgType !== 'embed') onPatch({ linkPath: e.target.value } as never) }}
-                    placeholder={imageObj.imgType === 'datasource' ? 'C:\images' : 'C:\images\logo.png'}
-                    style={{ ...fullStyle, gridColumn: '2 / 4', ...(imageObj.imgType === 'embed' ? { background: '#F7F7F5', color: '#4B5563' } : {}) }}
-                  />
+                  {imageObj.imgType !== 'datasource' && (
+                    <button type="button" data-testid="image-browse" onClick={() => void browseImage()} style={{ padding: '6px 12px', borderRadius: 6, border: '1px solid #D5D4CD', background: '#fff', cursor: 'pointer', fontSize: 13, whiteSpace: 'nowrap', fontFamily: 'inherit' }}>
+                      <LText text="浏览…"/>
+                    </button>
+                  )}
+                  {imageObj.imgType === 'datasource' ? (
+                    <>
+                      <span style={{ fontSize: 12, color: '#4B5563' }}><MCaption text="图片地址:"/></span>
+                      <div
+                        data-testid="image-datasource-path"
+                        title={imageDataSourceText}
+                        style={{ ...fullStyle, gridColumn: '2 / 4', background: '#F7F7F5', color: '#4B5563', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', boxSizing: 'border-box' }}
+                      >
+                        {imageDataSourceText || <LText text="由数据源确定"/>}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <span style={{ fontSize: 12, color: '#4B5563' }}><MCaption text="文件名:"/></span>
+                      <input
+                        data-testid="image-path"
+                        value={imageObj.imgType === 'embed' ? (imageObj.cloudImage || '（内嵌图片）') : (imageObj.linkPath ?? '')}
+                        readOnly={imageObj.imgType === 'embed'}
+                        onChange={(e) => { if (imageObj.imgType !== 'embed') onPatch({ linkPath: e.target.value } as never) }}
+                        placeholder="C:\images\logo.png"
+                        style={{ ...fullStyle, gridColumn: '2 / 4', ...(imageObj.imgType === 'embed' ? { background: '#F7F7F5', color: '#4B5563' } : {}) }}
+                      />
+                    </>
+                  )}
                 </div>
                 {imageObj.imgType === 'embed' && (
                   <>
@@ -2153,7 +2274,18 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                   <legend style={BARCODE_LEGEND_STYLE}><LText text="图片尺寸"/></legend>
                   <div style={{ display: 'grid', gridTemplateColumns: '76px minmax(0, 1fr)', gap: '8px', alignItems: 'center' }}>
                     <span style={{ fontSize: 12, color: '#4B5563' }}><MCaption text="缩放方式(S):"/></span>
-                    <select data-testid="image-fit" value={imageObj.imageFit ?? 'fit'} onChange={(e) => onPatch({ imageFit: e.target.value as ImageObj['imageFit'] } as never)} style={{ ...selStyle, width: '100%', minWidth: 0 }}>
+                    <select data-testid="image-fit" value={imageObj.imageFit ?? 'fit'} onChange={(e) => {
+                      const nextFit = e.target.value as ImageObj['imageFit']
+                      if (nextFit === 'original' && imageNaturalMm) {
+                        const naturalW = round2(imageNaturalMm.width)
+                        const naturalH = round2(imageNaturalMm.height)
+                        setW(String(naturalW))
+                        setH(String(naturalH))
+                        onPatch({ imageFit: nextFit, w: naturalW, h: naturalH } as never)
+                        return
+                      }
+                      onPatch({ imageFit: nextFit } as never)
+                    }} style={{ ...selStyle, width: '100%', minWidth: 0 }}>
                       <option value="original"><LText text="原始尺寸"/></option>
                       <option value="scale"><LText text="比例缩放"/></option>
                       <option value="fit"><LText text="适合边框"/></option>
@@ -2165,14 +2297,14 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                     </label>
                     <span style={{ fontSize: 12, color: '#4B5563' }}><MCaption text="高度(H):"/></span>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                      <input data-testid="image-height-mm" type="number" step={0.1} value={h} onFocus={beginImageSizeEdit} onChange={(e) => patchImageSize('h', e.target.value)} style={{ ...numStyle, flex: 1, minWidth: 0 }} />
+                      <input data-testid="image-height-mm" type="number" step={0.1} value={h} disabled={imageOriginalSize} onFocus={beginImageSizeEdit} onChange={(e) => patchImageSize('h', e.target.value)} style={{ ...numStyle, flex: 1, minWidth: 0, ...(imageOriginalSize ? { background: '#F0EFEA', color: '#B0AFA9' } : {}) }} />
                       <span style={UNIT_TEXT_STYLE}><LText text="毫米"/></span>
                       <input data-testid="image-height-percent" type="number" min={1} max={1000} step={1} disabled={(imageObj.imageFit ?? 'fit') !== 'scale'} value={imageObj.heightPercent ?? imageObj.widthPercent ?? 100} onChange={(e) => patchImagePercent('h', Math.max(1, Math.min(1000, parseFloat(e.target.value) || 100)))} style={{ ...numStyle, width: 58 }} />
                       <span style={UNIT_TEXT_STYLE}>%</span>
                     </div>
                     <span style={{ fontSize: 12, color: '#4B5563' }}><MCaption text="宽度(W):"/></span>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                      <input data-testid="image-width-mm" type="number" step={0.1} value={w} onFocus={beginImageSizeEdit} onChange={(e) => patchImageSize('w', e.target.value)} style={{ ...numStyle, flex: 1, minWidth: 0 }} />
+                      <input data-testid="image-width-mm" type="number" step={0.1} value={w} disabled={imageOriginalSize} onFocus={beginImageSizeEdit} onChange={(e) => patchImageSize('w', e.target.value)} style={{ ...numStyle, flex: 1, minWidth: 0, ...(imageOriginalSize ? { background: '#F0EFEA', color: '#B0AFA9' } : {}) }} />
                       <span style={UNIT_TEXT_STYLE}><LText text="毫米"/></span>
                       <input data-testid="image-width-percent" type="number" min={1} max={1000} step={1} disabled={(imageObj.imageFit ?? 'fit') !== 'scale'} value={imageObj.widthPercent ?? 100} onChange={(e) => patchImagePercent('w', Math.max(1, Math.min(1000, parseFloat(e.target.value) || 100)))} style={{ ...numStyle, width: 58 }} />
                       <span style={UNIT_TEXT_STYLE}>%</span>
@@ -2427,7 +2559,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
             </div>
           </fieldset>
 
-          <fieldset data-testid="obj-group-align" style={BARCODE_GROUP_STYLE}>
+          <fieldset data-testid="obj-group-align" style={{ ...BARCODE_GROUP_STYLE, ...(type === 'line' ? { opacity: 0.55 } : {}) }}>
             <legend style={BARCODE_LEGEND_STYLE}><LText text="对齐"/></legend>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               {/* 真机 round-57 取证：条码对象这两个下拉有 3 项（左齐/居中/右齐、顶部/居中/底部），
@@ -2501,11 +2633,19 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
               「普通条码标签打印机无法选择彩色打印」，此时颜色模式**不提供**。此处曾按对象类型单条件
               （`colorGranularities.length > 0`）渲染，导致 USB 直连时
               仍能选颜色模式 —— 与 A-201 冲突，见 round-117 修复。 */}
-          <fieldset data-testid="obj-group-color" style={BARCODE_GROUP_STYLE}>
+          <fieldset data-testid="obj-group-color" style={{ ...BARCODE_GROUP_STYLE, ...(type === 'line' ? { opacity: 0.55 } : {}) }}>
             <legend style={BARCODE_LEGEND_STYLE}><LText text="颜色"/></legend>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               {colorChangeEnabled && <FormField label="颜色(&C):">
-                <select data-testid="color-change-mode" accessKey="c" data-access-suffix="(C)" disabled={!imageColorAllowed} value={ccMode} onChange={(e) => patchCc({ mode: e.target.value as ColorChangeConfig['mode'] })} style={selStyle}>
+                <select
+                  data-testid="color-change-mode"
+                  accessKey="c"
+                  data-access-suffix="(C)"
+                  disabled={!imageColorAllowed || type === 'line'}
+                  value={ccMode}
+                  onChange={(e) => patchCc({ mode: e.target.value as ColorChangeConfig['mode'] })}
+                  style={!imageColorAllowed || type === 'line' ? { ...selStyle, background: '#F0EFEA', color: '#B0AFA9' } : selStyle}
+                >
                   {COLOR_CHANGE_MODES.map((m) => (
                     <option key={m.value} value={m.value}><LText text={m.label}/></option>
                   ))}
@@ -2616,43 +2756,49 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
 
           {/* ⚠️ 复刻版扩展（真机「常规」页无此两项；真机靠画布拖拽改尺寸）——按验收方口径**明确标注**而非静默保留。
               保留理由：复刻版的数值改尺寸入口在其它页签并不完整（文字对象仅此处可精确输入宽高）。 */}
-          <div data-testid="obj-general-extension" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, borderTop: '1px dashed #D5D4CD', paddingTop: 10 }}>
-            <FormField label="宽度（毫米）">
-              <input
-                value={w}
-                onChange={(e) => {
-                  setW(e.target.value)
-                  // 文字宽度以对象框 w 为准：编辑宽度时清掉旧模板的 lineWidth，避免重绘仍按旧值折行。
-                  if (type === 'text' && (obj as TextObj).lineWidth !== undefined) onPatch({ lineWidth: undefined } as never)
-                  // 方形二维码不允许单独改宽高：改一边另一边跟随；二维码同时反算 X，让码区跟框走。
-                  if (type === 'barcode' && isSquareMatrixCode((obj as BarcodeObj).symbology, (obj as BarcodeObj).barcodeOptions)) {
-                    setH(e.target.value)
-                    syncQrXToFrame(parseFloat(e.target.value) || 0)
-                  } else if (type === 'barcode' && !isTwoDimensional((obj as BarcodeObj).symbology) && (obj as BarcodeObj).barcodeOptions?.xSizeFixed !== true) {
-                    // 一维码改宽 = 连续拉伸（打印转位图）；改高仍只改条高。
-                    onPatch({ barcodeStretch: true } as never)
-                  }
-                }}
-                style={numStyle}
-              />
-            </FormField>
-            {!(type === 'barcode' && (obj as BarcodeObj).symbology === 'pdf417') && (
-              <FormField label="高度（毫米）">
+          {type !== 'line' && (
+            <div data-testid="obj-general-extension" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, borderTop: '1px dashed #D5D4CD', paddingTop: 10 }}>
+              <FormField label="宽度（毫米）">
                 <input
-                  value={h}
+                  value={w}
+                  disabled={imageOriginalSize}
                   onChange={(e) => {
-                    setH(e.target.value)
+                    if (imageOriginalSize) return
+                    setW(e.target.value)
+                    // 文字宽度以对象框 w 为准：编辑宽度时清掉旧模板的 lineWidth，避免重绘仍按旧值折行。
+                    if (type === 'text' && (obj as TextObj).lineWidth !== undefined) onPatch({ lineWidth: undefined } as never)
+                    // 方形二维码不允许单独改宽高：改一边另一边跟随；二维码同时反算 X，让码区跟框走。
                     if (type === 'barcode' && isSquareMatrixCode((obj as BarcodeObj).symbology, (obj as BarcodeObj).barcodeOptions)) {
-                      setW(e.target.value)
+                      setH(e.target.value)
                       syncQrXToFrame(parseFloat(e.target.value) || 0)
+                    } else if (type === 'barcode' && !isTwoDimensional((obj as BarcodeObj).symbology) && (obj as BarcodeObj).barcodeOptions?.xSizeFixed !== true) {
+                      // 一维码改宽 = 连续拉伸（打印转位图）；改高仍只改条高。
+                      onPatch({ barcodeStretch: true } as never)
                     }
                   }}
-                  style={numStyle}
+                  style={{ ...numStyle, ...(imageOriginalSize ? { background: '#F0EFEA', color: '#B0AFA9' } : {}) }}
                 />
               </FormField>
-            )}
-          </div>
-          {(type === 'line' || type === 'rect' || type === 'ellipse') && (
+              {!(type === 'barcode' && (obj as BarcodeObj).symbology === 'pdf417') && (
+                <FormField label="高度（毫米）">
+                  <input
+                    value={h}
+                    disabled={imageOriginalSize}
+                    onChange={(e) => {
+                      if (imageOriginalSize) return
+                      setH(e.target.value)
+                      if (type === 'barcode' && isSquareMatrixCode((obj as BarcodeObj).symbology, (obj as BarcodeObj).barcodeOptions)) {
+                        setW(e.target.value)
+                        syncQrXToFrame(parseFloat(e.target.value) || 0)
+                      }
+                    }}
+                    style={{ ...numStyle, ...(imageOriginalSize ? { background: '#F0EFEA', color: '#B0AFA9' } : {}) }}
+                  />
+                </FormField>
+              )}
+            </div>
+          )}
+          {(type === 'rect' || type === 'ellipse') && (
             <FormField label="线宽（mm）">
               <input
                 type="number"
@@ -2664,7 +2810,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
               />
             </FormField>
           )}
-          {colorChangeEnabled && (
+          {colorChangeEnabled && type !== 'line' && (
             <div style={{ gridColumn: '1 / -1', borderTop: '1px solid #ECEBE6', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ fontSize: 13, fontWeight: 600, color: '#1A1B1C' }}><LText text="变色设置"/></div>
               {/* 「颜色变化模式」不在这里重复渲染：同一个 `colorChange.mode` 只由上面「常规」页的

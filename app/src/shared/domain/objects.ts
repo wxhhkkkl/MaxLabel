@@ -162,6 +162,16 @@ export interface TextObj extends BaseObj {
   subSources?: DataSource[]
 }
 
+/** 文字类型缺省为单行（与真机属性页默认一致）；单行不支持换行。 */
+export function isSingleLineText(text: Pick<TextObj, 'textType'>): boolean {
+  return text.textType === undefined || text.textType === 'single'
+}
+
+/** 单行文本值：去掉回车/换行符（含 <CR>/<LF> 解码后的字符），保证只占一行。 */
+export function singleLineTextValue(value: string): string {
+  return value.replace(/[\r\n]+/g, '')
+}
+
 export interface BarcodeOptions {
   gs1?: boolean
   /** 原版 exposes X size in mil; xSizeMm is retained as the print-unit mirror. */
@@ -334,11 +344,40 @@ export interface RectObj extends BaseObj {
   fillEnabled?: boolean
 }
 
+export type LineDashStyle = 'solid' | 'dash' | 'dot' | 'dashDot' | 'dashDotDot' | 'longDash'
+
+/** 直线/斜线可选的线型；patternMm 是「实线段, 空白段…」的毫米长度（实线为空）。 */
+export const LINE_DASH_PRESETS: ReadonlyArray<{
+  value: LineDashStyle
+  label: string
+  patternMm: readonly number[]
+}> = [
+  { value: 'solid', label: '实线', patternMm: [] },
+  { value: 'dash', label: '虚线', patternMm: [3, 2] },
+  { value: 'dot', label: '点线', patternMm: [0.5, 1.5] },
+  { value: 'dashDot', label: '点划线', patternMm: [3, 1.5, 0.5, 1.5] },
+  { value: 'dashDotDot', label: '双点划线', patternMm: [3, 1.5, 0.5, 1.5, 0.5, 1.5] },
+  { value: 'longDash', label: '长虚线', patternMm: [6, 2] }
+]
+
+export function isLineDashStyle(value: unknown): value is LineDashStyle {
+  return value === 'solid' || value === 'dash' || value === 'dot' || value === 'dashDot' || value === 'dashDotDot' || value === 'longDash'
+}
+
+/** 线型对应的虚线节距（毫米）；实线/未设置返回 undefined。 */
+export function lineDashPatternMm(dash: LineDashStyle | undefined): readonly number[] | undefined {
+  if (!dash || dash === 'solid') return undefined
+  const pattern = LINE_DASH_PRESETS.find((preset) => preset.value === dash)?.patternMm
+  return pattern && pattern.length ? pattern : undefined
+}
+
 export interface LineObj extends BaseObj {
   type: 'line'
   colorChange?: ColorChangeConfig
   stroke: string
   strokeWidth: number
+  /** 线型：缺省为实线。 */
+  dash?: LineDashStyle
 }
 
 export interface EllipseObj extends BaseObj {
@@ -378,6 +417,8 @@ export interface ImageObj extends BaseObj {
    *  skip=忽略该对象不输出；placeholder=画占位框。 */
   missingImage?: 'error' | 'skip' | 'placeholder'
   source?: DataSource
+  /** 数据源图片的附加子串（与文字/条码子串一致，按顺序连接成图片路径）。 */
+  subSources?: DataSource[]
   imageFit?: 'original' | 'scale' | 'fit' | 'fitBox'
   keepAspect?: boolean
   imageAlign?: 'center' | 'topLeft' | 'topCenter' | 'topRight' | 'middleRight' | 'bottomRight' | 'bottomCenter' | 'bottomLeft' | 'middleLeft'
@@ -392,6 +433,15 @@ export interface ImageObj extends BaseObj {
 }
 
 export interface GroupObj extends BaseObj { type: 'group'; children: LabelObject[] }
+
+/** 数据源图片的文件地址：数据源给出完整路径时直接使用；给出文件名时拼到图片目录后。 */
+export function resolveImageDataSourcePath(directory: string | undefined, name: string): string {
+  const value = name.trim()
+  if (!value) return ''
+  if (/^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(value)) return value
+  const dir = (directory ?? '').trim().replace(/[\\/]+$/, '')
+  return dir ? `${dir}/${value}` : value
+}
 
 export type LabelObject = TextObj | BarcodeObj | RfidObj | RectObj | LineObj | EllipseObj | TableObj | ImageObj | GroupObj
 
@@ -479,22 +529,47 @@ export function replaceDatasetReferences(objects: LabelObject[], datasetName: st
  * 导入 lsdx 时保留的绑定（如 Database1 / 商品名称）在数据集引进来之前是悬空的；
  * 新数据集里有同名字段就改绑过去，用户不必逐个对象重选。已经绑在有效数据集上的对象不动。
  */
+/** 原版 LabelShop 对没有列名的数据库字段使用「字段 1 / 字段 2 …」默认名。 */
+function unnamedDatabaseColumnIndex(field: string): number | null {
+  const match = /^(?:字段|field)\s*(\d+)$/i.exec(field.trim())
+  if (!match) return null
+  const index = Number.parseInt(match[1], 10) - 1
+  return Number.isInteger(index) && index >= 0 ? index : null
+}
+
+/** 无首行列名的文件数据集由 normalizeDataset / fileToDataset 自动命名为「列1 / 列2 …」。 */
+function looksHeaderlessGeneratedColumns(columns: readonly string[]): boolean {
+  return columns.length > 0 && columns.every((column, index) => column === `列${index + 1}`)
+}
+
 export function rebindMissingSources(
   objects: LabelObject[],
   datasetName: string,
   columns: readonly string[],
-  existingDatasets: readonly string[]
+  existingDatasets: readonly string[],
+  hasHeader?: boolean
 ): LabelObject[] {
   const fields = new Set(columns)
   const living = new Set(existingDatasets)
+  // 模版默认列无名字（如 .lsdx 的「字段 1」），新数据集也排除了首行列名时，
+  // 按列序号把模板绑定接到新数据集对应列上。
+  const headerless = hasHeader === false || (hasHeader === undefined && looksHeaderlessGeneratedColumns(columns))
+  const resolveField = (field: string | undefined): string | undefined => {
+    if (!field) return undefined
+    if (fields.has(field)) return field
+    if (!headerless) return undefined
+    const index = unnamedDatabaseColumnIndex(field)
+    return index !== null ? columns[index] : undefined
+  }
   let changed = false
   const rebind = (source: unknown): unknown => {
     if (!source || typeof source !== 'object') return source
     const value = source as { kind?: string; dataset?: string; field?: string }
     if (value.kind !== 'database' || !value.dataset || value.dataset === datasetName || living.has(value.dataset)) return source
-    if (!value.field || !fields.has(value.field)) return source
+    const field = resolveField(value.field)
+    if (!field) return source
     changed = true
-    return { ...value, dataset: datasetName }
+    return { ...value, dataset: datasetName, field }
   }
   const walk = (items: LabelObject[]): LabelObject[] => items.map((object) => {
     let next = object as LabelObject

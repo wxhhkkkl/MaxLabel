@@ -92,7 +92,7 @@ export function useDataManagement({ doc, active, tabsRef, dbSecretOperationsRef,
       const datasets = nextDoc.datasets ?? {}
       const names = Object.keys(datasets)
       let objects = current.objects
-      for (const [name, dataset] of Object.entries(datasets)) objects = rebindMissingSources(objects, name, dataset.columns, names)
+      for (const [name, dataset] of Object.entries(datasets)) objects = rebindMissingSources(objects, name, dataset.columns, names, dataset.sourceFormat?.hasHeader)
       return objects === current.objects ? { ...current, datasets } : { ...current, datasets, objects }
     }
     const rebound = rebindAll(nextDoc)
@@ -119,7 +119,7 @@ export function useDataManagement({ doc, active, tabsRef, dbSecretOperationsRef,
         while (previous.datasets?.[name]) name = `${normalized.name}(${suffix++})`
         const datasets = { ...(previous.datasets ?? {}), [name]: { ...normalized, name } }
         // 新数据集里有同名字段时，把导入 lsdx 留下的悬空绑定直接接上（不用逐个对象重选）。
-        const objects = rebindMissingSources(previous.objects, name, normalized.columns, Object.keys(previous.datasets ?? {}))
+        const objects = rebindMissingSources(previous.objects, name, normalized.columns, Object.keys(previous.datasets ?? {}), normalized.sourceFormat?.hasHeader)
         return { ...previous, datasets, objects }
       })
       resetRecord()
@@ -157,7 +157,7 @@ export function useDataManagement({ doc, active, tabsRef, dbSecretOperationsRef,
     try {
       const normalized = normalizeDataset(data, data.name)
       applyDocument((previous) => {
-        const objects = rebindMissingSources(previous.objects, normalized.name, normalized.columns, [])
+        const objects = rebindMissingSources(previous.objects, normalized.name, normalized.columns, [], normalized.sourceFormat?.hasHeader)
         return {
           ...previous,
           datasets: { [normalized.name]: { ...normalized } },

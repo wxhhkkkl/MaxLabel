@@ -2,6 +2,7 @@ import type bwipjs from 'bwip-js'
 import { BARCODE_HRI_LINE_HEIGHT, barcodeHumanTextBlockMm, type BarcodeObj } from '../../../shared/domain/objects'
 import { code39HasMod43Check, displayBarcodeText, eanCheckDigit, normalizeBarcodeValue, readableBarcodeText, splitEanAddon, usesTwentyFiveOptions } from '../../../shared/domain/barcodeCharset'
 import { PDF417_DEFAULT_ROW_HEIGHT, pdf417AutoColumns } from '../../../shared/print/pdf417'
+import { fitBarcodeHumanText } from '../../../shared/print/barcodeHri'
 import { pdf417RawCodewords } from './pdf417Compaction'
 import { dmVersionToSize, isSquareMatrixCode, isTwoDimensional } from './barcodeTypes'
 import { barcodeHasQrIcon, loadIconImage, qrIconGeometry } from './qrIcon'
@@ -116,7 +117,7 @@ export function oneDimHumanTextOrigin(
       ? bar.x + bar.w - codeWidthMm
       : bar.x + (bar.w - codeWidthMm) / 2
   const humanAlign = bo?.humanAlign
-  const xMm = humanAlign === 'left'
+  const xMm = humanAlign === 'left' || humanAlign === 'justify'
     ? codeLeftMm
     : humanAlign === 'right'
       ? codeLeftMm + codeWidthMm - textWidthMm
@@ -356,12 +357,21 @@ function drawHumanTextLayout(canvas: HTMLCanvasElement, text: string, pixelsPerM
   const font = `${style.italic ? 'italic ' : ''}${style.bold ? 'bold ' : ''}${fontSize}px ${JSON.stringify(style.fontFamily ?? 'Arial')}`
   measure.font = font
   const chars = Array.from(text)
-  const spacing = (style.charSpacing ?? 0) * pixelsPerMm
-  const widthScale = Math.max(0.1, style.fontWidthScale ?? 1)
-  const textWidth = Math.max(1, measure.measureText(text).width + Math.max(0, chars.length - 1) * spacing)
+  const justify = options?.humanAlign === 'justify'
+  const fit = fitBarcodeHumanText({
+    glyphWidthPx: measure.measureText(text).width,
+    charCount: chars.length,
+    spacingPx: (style.charSpacing ?? 0) * pixelsPerMm,
+    widthScale: Math.max(0.1, style.fontWidthScale ?? 1),
+    frameWidthPx: canvas.width,
+    justify
+  })
+  const spacing = fit.spacingPx
+  const widthScale = fit.widthScale
+  const textWidth = fit.textWidthPx
   const textHeight = Math.ceil(fontSize * BARCODE_HRI_LINE_HEIGHT)
   const gap = Math.max(0, Math.round((options?.humanOffsetMm ?? 0) * pixelsPerMm))
-  const width = Math.ceil(Math.max(canvas.width, textWidth * widthScale))
+  const width = Math.ceil(Math.max(canvas.width, textWidth * widthScale) - (justify ? 1e-4 : 0))
   const height = canvas.height + textHeight + gap
   if (!Number.isFinite(width) || !Number.isFinite(height) || width > MAX_TEXT_CANVAS_SIDE || height > MAX_TEXT_CANVAS_SIDE || width * height > MAX_TEXT_CANVAS_PIXELS) {
     throw new Error('条码文字图片尺寸超限，请减小字号、字宽、间距或导出分辨率')
@@ -374,7 +384,7 @@ function drawHumanTextLayout(canvas: HTMLCanvasElement, text: string, pixelsPerM
   const barX = Math.round((output.width - canvas.width) / 2)
   const barY = above ? textHeight + gap : 0
   context.drawImage(canvas, barX, barY)
-  const left = options?.humanAlign === 'left' ? 0 : options?.humanAlign === 'right' ? output.width - textWidth * widthScale : (output.width - textWidth * widthScale) / 2
+  const left = options?.humanAlign === 'left' || justify ? 0 : options?.humanAlign === 'right' ? output.width - textWidth * widthScale : (output.width - textWidth * widthScale) / 2
   context.translate(left, above ? 0 : canvas.height + gap)
   context.scale(widthScale, 1)
   if (style.reverse) { context.fillStyle = color; context.fillRect(0, 0, textWidth, textHeight) }
@@ -398,7 +408,7 @@ function drawHumanTextLayout(canvas: HTMLCanvasElement, text: string, pixelsPerM
     barY,
     textLeft: Math.max(0, left),
     textTop: above ? 0 : canvas.height + gap,
-    textWidth: Math.max(1, Math.ceil(textWidth * widthScale)),
+    textWidth: Math.max(1, Math.ceil(textWidth * widthScale - (justify ? 1e-4 : 0))),
     textHeight
   }
 }

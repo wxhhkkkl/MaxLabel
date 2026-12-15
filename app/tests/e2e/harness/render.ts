@@ -188,6 +188,22 @@ export async function run() {
   )
   const normal = await renderLabel(doc, { dpi: 203 })
   check(same(await renderLabel({ ...doc, objects: [{ ...text, note: '仅编辑用说明' }] }, { dpi: 203 }), normal), 'object notes are editor-only and never printed')
+  // 直线线型：虚线渲染出间断，墨点明显少于实线且不为空。
+  {
+    const lineDoc = (dash?: 'dash') => ({
+      version: 1, name: 'line', widthMm: 60, heightMm: 20,
+      objects: [{ id: 'l', type: 'line' as const, x: 5, y: 10, w: 50, h: 0, rotation: 0, stroke: '#000000', strokeWidth: 0.6, ...(dash ? { dash } : {}) }]
+    }) as LabelDoc
+    const ink = (canvas: HTMLCanvasElement) => {
+      const p = pixels(canvas)
+      let count = 0
+      for (let i = 0; i < p.length; i += 4) if (p[i] < 128) count++
+      return count
+    }
+    const solidInk = ink(await renderLabel(lineDoc(), { dpi: 203 }))
+    const dashedInk = ink(await renderLabel(lineDoc('dash'), { dpi: 203 }))
+    check(solidInk > 0 && dashedInk > 0 && dashedInk < solidInk * 0.85, 'dashed line renders gaps in the shared renderer')
+  }
   const clipLayout = { rows: 1, cols: 2, rowGapMm: 0, colGapMm: 0 }
   const clipDoc: LabelDoc = { ...doc, objects: [{
     ...text, x: 58, w: 15, fontSize: 5, source: { kind: 'constant', value: 'WWWW' }
@@ -445,6 +461,23 @@ export async function run() {
   const exactHri = (exactPrepared.primitives.find((primitive) => primitive.kind === 'barcode') as typeof preparedBarcode)?.humanTextBitmap
   check(Boolean(exactHri && Math.abs((exactHri.originXMm ?? NaN) - exactBarcode.x) < 0.02), 'left-aligned HRI starts at the barcode area left edge')
   check(Boolean(exactHri && Math.abs((exactHri.originYMm ?? NaN) - (exactBarcode.y + exactBarcode.h - exactBlock + 1)) < 0.02), 'HRI starts at native bar bottom + vertical offset')
+  // 撑满：HRI 按码区宽度铺满；居中保持文字自然宽度。
+  {
+    const withAlign = (humanAlign: 'center' | 'justify') => ({
+      ...exactBarcode,
+      barcodeOptions: { ...exactBarcode.barcodeOptions, humanAlign }
+    })
+    const justified = await renderBarcodeCanvasAtDpi(withAlign('justify') as never, 'ABC12345', 203)
+    const centered = await renderBarcodeCanvasAtDpi(withAlign('center') as never, 'ABC12345', 203)
+    check(
+      Boolean(justified.humanTextPx && Math.abs(justified.humanTextPx.width - justified.symbolWidthPx) <= 1),
+      `justified HRI spans the barcode width (text=${justified.humanTextPx?.width} symbol=${justified.symbolWidthPx})`
+    )
+    check(
+      Boolean(centered.humanTextPx && centered.humanTextPx.width < justified.symbolWidthPx - 1),
+      'centered HRI keeps its natural width'
+    )
+  }
   // 用户横向连续拉伸后，整条码走对象位图（原生 BARCODE 无法表达小数码宽）。
   const stretchBarcode = { ...exactBarcode, barcodeStretch: true }
   const stretchPrepared = await prepareBitmapsForScene(resolvePrintScene({ ...doc, objects: [stretchBarcode] }, ctx), printer)

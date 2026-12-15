@@ -59,6 +59,8 @@ interface Props {
   viewportHeightPx?: number
   /** 上报实际渲染后超出标签范围的对象（打印前提醒用）。 */
   onOutOfBoundsChange?: (boxes: Array<{ id: string; x: number; y: number; w: number; h: number }>) => void
+  /** 程序化请求重建后恢复整组选中（解除组合后选中原组合成员）；token 变化才生效。 */
+  selectionRequest?: { ids: string[]; token: number } | null
 }
 
 const scale = PX_PER_MM
@@ -137,7 +139,7 @@ function makeShapePreview(shape: RectShape, left: number, top: number, width: nu
   })
 }
 
-export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, onMouseMove, onCanvasReady, showGrid = false, allowScript = false, recordIndex = 0, datasetName = '', keyboardValues = {}, tool = 'select', createShape, onCreateAt, onCreateRect, onContextMenu, onDoubleClick, onBlankDoubleClick, onToolObjClick, onCtrlDragDuplicate, labelRotation = 0, labelShape = 'rect', showOutsideLabel = false, viewportWidthPx = 0, viewportHeightPx = 0, onOutOfBoundsChange }: Props) {
+export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, onMouseMove, onCanvasReady, showGrid = false, allowScript = false, recordIndex = 0, datasetName = '', keyboardValues = {}, tool = 'select', createShape, onCreateAt, onCreateRect, onContextMenu, onDoubleClick, onBlankDoubleClick, onToolObjClick, onCtrlDragDuplicate, labelRotation = 0, labelShape = 'rect', showOutsideLabel = false, viewportWidthPx = 0, viewportHeightPx = 0, onOutOfBoundsChange, selectionRequest }: Props) {
   const canvasElRef = useRef<HTMLCanvasElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const clipId = `paper-clip-${useId().replace(/:/g, '')}`
@@ -148,6 +150,9 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
   onOutOfBoundsChangeRef.current = onOutOfBoundsChange
   const docRef = useRef(doc)
   const selectedRef = useRef<string | null>(selectedId)
+  const selectionRequestRef = useRef(selectionRequest)
+  selectionRequestRef.current = selectionRequest
+  const selectionRequestConsumedRef = useRef<number>(0)
   // 最近一次「由画布上报给模型」的选中 id。用于区分选中变更的来源：
   // 来自画布（点选/Shift 多选/框选）时不回灌 Fabric，来自图层窗体/菜单/标签页时才同步 Fabric。
   const lastFabricSelectRef = useRef<string | null>(null)
@@ -251,6 +256,57 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
     fc.requestRenderAll()
   }
 
+  /** 锁定元素右上角的锁标记：仅编辑画布可见，不进入打印场景；只在锁定元素被选中时显示。 */
+  const syncLockOverlays = (fc: fabric.Canvas) => {
+    for (const overlay of fc.getObjects().filter((object) => (object as fabric.Object & { dataId?: string }).dataId === '__lock__')) {
+      fc.remove(overlay)
+    }
+    const locks: Array<{ id: string; left: number; top: number }> = []
+    const active = new Set(fc.getActiveObjects())
+    if (!active.size) {
+      rootRef.current?.removeAttribute('data-object-locks')
+      fc.requestRenderAll()
+      return
+    }
+    const seenRoots = new Set<fabric.Object>()
+    for (const object of docRef.current.objects) {
+      if (!isObjectLocked(docRef.current, object) || !isObjectVisible(docRef.current, object)) continue
+      const found = findFabricObjectById(fc.getObjects(), object.id)
+      if (!found || seenRoots.has(found.root) || !active.has(found.root)) continue
+      seenRoots.add(found.root)
+      const rect = found.root.getBoundingRect()
+      const badge = new fabric.Text('🔒', {
+        left: rect.left + rect.width,
+        top: rect.top,
+        originX: 'right',
+        originY: 'top',
+        fontSize: 8,
+        fontFamily: 'Segoe UI Emoji, Microsoft YaHei',
+        fill: '#1A1B1C',
+        backgroundColor: 'rgba(255,255,255,0.88)',
+        padding: 0,
+        selectable: false,
+        evented: false,
+        objectCaching: false
+      })
+      ;(badge as fabric.Text & { dataId?: string }).dataId = '__lock__'
+      fc.add(badge)
+      locks.push({
+        id: String((found.root as fabric.Object & { dataId?: string }).dataId ?? object.id),
+        left: rect.left + rect.width,
+        top: rect.top
+      })
+    }
+    if (locks.length) rootRef.current?.setAttribute('data-object-locks', JSON.stringify(locks))
+    else rootRef.current?.removeAttribute('data-object-locks')
+    fc.requestRenderAll()
+  }
+
+  const syncCanvasOverlays = (fc: fabric.Canvas) => {
+    syncNoteOverlays(fc)
+    syncLockOverlays(fc)
+  }
+
   /**
    * 按 id 把整组选中装回 Fabric。文档重建（对齐/尺寸/间距/旋转等命令都会重建）
    * 只回填主对象的话，多选会降成单选，后续对齐按钮立刻置灰。
@@ -286,7 +342,7 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
         return { id: String((object as fabric.Object & { dataId?: string }).dataId), left: rect.left, top: rect.top, width: rect.width, height: rect.height }
       })
     }))
-    syncNoteOverlays(fc)
+    syncCanvasOverlays(fc)
     fc.requestRenderAll()
   }
 
@@ -647,6 +703,11 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
       const objs = docRef.current.objects.map((o) => {
         const fo = fc.getObjects().find((x) => (x as any).dataId === o.id)
         if (!fo) return o
+        // 位置锁定的对象不接受鼠标拖动/缩放回写；整组拖动时被带动的锁定成员也复位。
+        if (isObjectLocked(docRef.current, o)) {
+          staleBoxRef.current.add(o.id)
+          return o
+        }
         const next = syncFromFabric(o, fo, scale)
         if (Math.abs(next.w - o.w) > 1e-6 || Math.abs(next.h - o.h) > 1e-6) staleBoxRef.current.add(o.id)
         return next
@@ -700,7 +761,7 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
         }
       })
       publishSelectionState(sel)
-      syncNoteOverlays(canvas)
+      syncCanvasOverlays(canvas)
     }
     const resetSelectionHandles = () => {
       const fc = canvasRef.current
@@ -1120,7 +1181,7 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
       rootRef.current?.removeAttribute('data-active-fabric-selection')
       lastFabricSelectRef.current = null
       selectRef.current(null)
-      syncNoteOverlays(canvas)
+      syncCanvasOverlays(canvas)
     })
 
     // Double-clicking should use the logical object frame, not only the
@@ -1478,7 +1539,7 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
         rootRef.current?.setAttribute('data-rendered-object-types', fc.getObjects().filter(realId).map((obj) => obj.type).join(','))
         // 重画会换掉 fabric 对象，整组选中要按 id 找回来，否则松手就掉选。
         if (keepSelection.length) restoreFabricSelection(fc, keepSelection)
-        syncNoteOverlays(fc)
+        syncCanvasOverlays(fc)
         fc.requestRenderAll()
       }
       publishOutOfBounds()
@@ -1501,7 +1562,15 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
     // 对象就掉选，属性面板与格式栏立刻变空」。这是 B-05 所见即所得编辑闭环的硬伤。
     // 因此：重建窗口内屏蔽该事件，并在 clear() 之前先把选中 id 取出来。
     // 先按 id 记下整组选中：clear() 之后 fabric 的活动对象就不存在了。
-    const keepSelection = selectionIdsToRestore(activeSelectionIds(fc.getActiveObjects()), selectedRef.current)
+    const pendingSelection = selectionRequestRef.current && selectionRequestRef.current.token !== selectionRequestConsumedRef.current
+      ? selectionRequestRef.current
+      : null
+    const requestedSelection = pendingSelection
+      ? [...new Set(pendingSelection.ids.filter((id) => id !== '' && !id.startsWith('__')))]
+      : []
+    const keepSelection = requestedSelection.length
+      ? requestedSelection
+      : selectionIdsToRestore(activeSelectionIds(fc.getActiveObjects()), selectedRef.current)
     rebuildingRef.current = true
     try {
       fc.clear()
@@ -1552,7 +1621,8 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
         // but restoreFabricSelection() still focuses the owning root.
         restoreFabricSelection(fc, keepSelection)
       }
-      syncNoteOverlays(fc)
+      if (pendingSelection) selectionRequestConsumedRef.current = pendingSelection.token
+      syncCanvasOverlays(fc)
       fc.requestRenderAll()
       publishOutOfBounds()
     }
@@ -1589,7 +1659,7 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
       }
     }
     // 选中对象不显示附加说明；即使选中集变化但 selectedId 没变（例如 Shift 加选）也要刷新。
-    syncNoteOverlays(fc)
+    syncCanvasOverlays(fc)
   }, [selectedId, doc])
 
   useEffect(() => {

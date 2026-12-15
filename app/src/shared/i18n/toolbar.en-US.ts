@@ -118,6 +118,7 @@ export const TOOLBAR_EN_US: Record<string, string> = {
   '默认': 'Default',
   '图层未锁定': 'Layer unlocked',
   '图层已锁定': 'Layer locked',
+  '打印机字体': 'Printer fonts',
   '上移图层': 'Move layer up',
   '下移图层': 'Move layer down',
   '隐藏': 'Hide',

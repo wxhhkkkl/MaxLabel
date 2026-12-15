@@ -1,5 +1,5 @@
 import { defaultPrinterConfig, type DbConnectionConfig, type PrinterConfig } from './printer'
-import { COLOR_CHANGE_MODES } from './objects'
+import { COLOR_CHANGE_MODES, isLineDashStyle } from './objects'
 import { isRectShape } from './shapes'
 import type { BarcodeOptions, ColorChangeConfig, LabelObject } from './objects'
 import type { DataSource, Dataset, KeyboardSource, WeighProtocol, WeighUnit } from './datasource'
@@ -522,7 +522,8 @@ function normalizeObject(value: unknown, path: string, ids: Set<string>, nextId:
     return { ...base, fill: normalizeColor(value.fill, 'transparent', `${path}.fill`), stroke: normalizeColor(value.stroke, '#000000', `${path}.stroke`), strokeWidth: boundedNumber(value.strokeWidth, 0.2, 0, 100, `${path}.strokeWidth`), shape, ...(value.cornerRadius === undefined ? {} : { cornerRadius: boundedNumber(value.cornerRadius, 0, 0, 100000, `${path}.cornerRadius`) }), ...(value.fillEnabled === undefined ? {} : { fillEnabled: value.fillEnabled === true }), ...(colorChange ? { colorChange } : {}) } as LabelObject
   }
   if (value.type === 'line') {
-    return { ...base, stroke: normalizeColor(value.stroke, '#000000', `${path}.stroke`), strokeWidth: boundedNumber(value.strokeWidth, 0.2, 0, 100, `${path}.strokeWidth`) } as LabelObject
+    const dash = isLineDashStyle(value.dash) && value.dash !== 'solid' ? value.dash : undefined
+    return { ...base, stroke: normalizeColor(value.stroke, '#000000', `${path}.stroke`), strokeWidth: boundedNumber(value.strokeWidth, 0.2, 0, 100, `${path}.strokeWidth`), ...(dash ? { dash } : {}) } as LabelObject
   }
   if (value.type === 'table') {
     const rows = Math.floor(boundedNumber(value.rows, 1, 1, 100, `${path}.rows`))
@@ -547,7 +548,7 @@ function normalizeObject(value: unknown, path: string, ids: Set<string>, nextId:
     const imgType = value.imgType === 'link' || value.imgType === 'datasource' ? value.imgType : 'embed'
     const imageFit = value.imageFit === 'original' || value.imageFit === 'scale' || value.imageFit === 'fitBox' ? value.imageFit : 'fit'
     const imageAlign = ['center', 'topLeft', 'topCenter', 'topRight', 'middleRight', 'bottomRight', 'bottomCenter', 'bottomLeft', 'middleLeft'].includes(String(value.imageAlign)) ? value.imageAlign : 'center'
-    return { ...base, src: boundedString(value.src, '', 64 * 1024 * 1024, `${path}.src`), imgType, imageFit, ...(value.keepAspect === undefined ? {} : { keepAspect: value.keepAspect === true }), ...(imageAlign ? { imageAlign } : {}), ...(value.widthPercent === undefined ? {} : { widthPercent: boundedNumber(value.widthPercent, 100, 1, 1000, `${path}.widthPercent`) }), ...(value.heightPercent === undefined ? {} : { heightPercent: boundedNumber(value.heightPercent, 100, 1, 1000, `${path}.heightPercent`) }), ...(value.linkPath === undefined ? {} : { linkPath: boundedString(value.linkPath, '', 4096, `${path}.linkPath`) }), ...(typeof value.cloudImage === 'string' && value.cloudImage ? { cloudImage: boundedString(value.cloudImage, '', 255, `${path}.cloudImage`) } : {}), ...(value.source === undefined ? {} : { source }), ...(value.monoMode === 'threshold' || value.monoMode === 'dither' ? { monoMode: value.monoMode } : {}) } as LabelObject
+    return { ...base, src: boundedString(value.src, '', 64 * 1024 * 1024, `${path}.src`), imgType, imageFit, ...(value.keepAspect === undefined ? {} : { keepAspect: value.keepAspect === true }), ...(imageAlign ? { imageAlign } : {}), ...(value.widthPercent === undefined ? {} : { widthPercent: boundedNumber(value.widthPercent, 100, 1, 1000, `${path}.widthPercent`) }), ...(value.heightPercent === undefined ? {} : { heightPercent: boundedNumber(value.heightPercent, 100, 1, 1000, `${path}.heightPercent`) }), ...(value.linkPath === undefined ? {} : { linkPath: boundedString(value.linkPath, '', 4096, `${path}.linkPath`) }), ...(typeof value.cloudImage === 'string' && value.cloudImage ? { cloudImage: boundedString(value.cloudImage, '', 255, `${path}.cloudImage`) } : {}), ...(value.source === undefined ? {} : { source }), ...(subSources ? { subSources } : {}), ...(value.monoMode === 'threshold' || value.monoMode === 'dither' ? { monoMode: value.monoMode } : {}) } as LabelObject
   }
   return base as LabelObject
 }

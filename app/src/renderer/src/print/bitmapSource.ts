@@ -11,6 +11,7 @@ import { isSmallPrintText, nativeTextAppliesSmall } from '../../../shared/print/
 import { attachSceneBitmaps, attachSceneHumanTextBitmaps, attachScenePageBitmap, isPrimitiveFullyWithinLabel, labelCellContaining, materializeScenePrimitive, qrOutsideLabelWarning, type ResolvedPrintJob, type ResolvedPrintPrimitive, type ResolvedPrintScene, type SceneHumanTextBitmap } from '../../../shared/print/scene'
 import { insidePrintableArea, primitiveIsolatable, primitiveNeedsRasterization, printerCapabilities, sceneHasRepeatedObjectInstances, sceneNeedsPageBitmap, textNeedsBitmap } from '../../../shared/print/capabilities'
 import { centeredObjectBounds, rotatedObjectBounds } from '../../../shared/print/bounds'
+import { decoratedSpacedTextNeedsRaster } from '../../../shared/print/textStyle'
 import { paperPath } from '../../../shared/domain/paper'
 
 const bitmapCache = new Map<string, MonoBitmap>()
@@ -362,7 +363,9 @@ export async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi:
   if (primitive.kind === 'text') {
     // 中文/小字号文本走 GDI 位图；不适用时自动回退下面的浏览器渲染。
     const text = withPrinterDisplayFont(primitive.object, printer)
-    const native = await rasterizeTextMonoForPrint(text, primitive.value, dpi, onQualityWarning)
+    const native = decoratedSpacedTextNeedsRaster(primitive.object as TextObj)
+      ? null
+      : await rasterizeTextMonoForPrint(text, primitive.value, dpi, onQualityWarning)
     if (native) return clipMonoBitmap(native, clip, dpi)
   }
   if (object.type === 'barcode' && TWO_DIMENSIONAL_SYMBOLOGIES.has(object.symbology) &&

@@ -7,11 +7,19 @@ describe('对象旋转包围盒', () => {
     expect(rotatedObjectBounds({ x: 10, y: 20, w: 30, h: 10, rotation: 0 }, 0.4)).toEqual({ x: 9.6, y: 19.6, w: 30.8, h: 10.8 })
   })
 
-  it('绕左上角旋转 90°：宽高互换，落在枢轴左侧', () => {
+  it('绕对象框中心旋转 90°：宽高互换并保持中心不变（文字对齐也不改变旋转中心）', () => {
     const bounds = rotatedObjectBounds({ x: 10, y: 20, w: 30, h: 10, rotation: 90, align: 'left', verticalAlign: 'top' }, 0)
-    expect(bounds.x).toBeCloseTo(0, 6)
-    expect(bounds.y).toBeCloseTo(20, 6)
+    expect(bounds.x).toBeCloseTo(20, 6)
+    expect(bounds.y).toBeCloseTo(10, 6)
     expect(bounds.w).toBeCloseTo(10, 6)
+    expect(bounds.h).toBeCloseTo(30, 6)
+  })
+
+  it('旋转 180°：包围盒仍在原对象框处（不会跑到左上角外）', () => {
+    const bounds = rotatedObjectBounds({ x: 5, y: 5, w: 50, h: 30, rotation: 180 }, 0)
+    expect(bounds.x).toBeCloseTo(5, 6)
+    expect(bounds.y).toBeCloseTo(5, 6)
+    expect(bounds.w).toBeCloseTo(50, 6)
     expect(bounds.h).toBeCloseTo(30, 6)
   })
 

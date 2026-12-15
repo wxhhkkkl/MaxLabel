@@ -15,6 +15,7 @@ import {
   toBwipOptions,
   type BarcodeTextStyle
 } from '../editor/barcode'
+import { fitBarcodeHumanText } from '../../../shared/print/barcodeHri'
 
 export interface VectorBarcodeOptions {
   barcodeOptions?: BarcodeOptions
@@ -70,6 +71,7 @@ interface HumanTextMetrics {
   text: string
   font: string
   fontSizePx: number
+  glyphWidthPx: number
   textWidth: number
   textHeight: number
   gap: number
@@ -89,11 +91,13 @@ function measureHumanText(symbology: string, rbText: string, style: BarcodeTextS
   measure.font = font
   const chars = Array.from(text)
   const spacing = (style.charSpacing ?? 0) * BARCODE_PIXELS_PER_MM
-  const textWidth = Math.max(1, measure.measureText(text).width + Math.max(0, chars.length - 1) * spacing)
+  const glyphWidthPx = measure.measureText(text).width
+  const textWidth = Math.max(1, glyphWidthPx + Math.max(0, chars.length - 1) * spacing)
   return {
     text,
     font,
     fontSizePx,
+    glyphWidthPx,
     textWidth,
     textHeight: Math.ceil(fontSizePx * BARCODE_HRI_LINE_HEIGHT),
     gap: Math.max(0, Math.round((options.barcodeOptions?.humanOffsetMm ?? 0) * BARCODE_PIXELS_PER_MM)),
@@ -179,13 +183,27 @@ export async function barcodeToSvgFragment(
   const barInner = innerSvg(namespaced)
   const color = options.color ?? '#000000'
   const transparent = options.backgroundTransparent === true
-  const textWidth = metrics ? metrics.textWidth * metrics.widthScale : 0
   const textExtra = metrics ? metrics.textHeight + metrics.gap : 0
   // 用户拉伸手柄时，外层 SVG 把码区精确缩放成对象框宽度；人读文字不跟着横向变形。
   const renderBarWidth = options.barcodeStretch && options.widthMm
     ? Math.max(1, Math.round(options.widthMm * BARCODE_PIXELS_PER_MM))
     : bar.width
-  const width = Math.ceil(Math.max(renderBarWidth, textWidth))
+  const justify = options.barcodeOptions?.humanAlign === 'justify'
+  if (metrics) {
+    const fit = fitBarcodeHumanText({
+      glyphWidthPx: metrics.glyphWidthPx,
+      charCount: metrics.chars.length,
+      spacingPx: metrics.spacing,
+      widthScale: metrics.widthScale,
+      frameWidthPx: renderBarWidth,
+      justify
+    })
+    metrics.spacing = fit.spacingPx
+    metrics.widthScale = fit.widthScale
+    metrics.textWidth = fit.textWidthPx
+  }
+  const textWidth = metrics ? metrics.textWidth * metrics.widthScale : 0
+  const width = Math.ceil(Math.max(renderBarWidth, textWidth) - (justify ? 1e-4 : 0))
   const height = Math.ceil(bar.height + textExtra)
   // 这里输出的是 SVG 片段，不是位图画布：大条码的 viewBox 可以到 7k×5k，
   // 面积大不代表分配了内存。只保留单边上限，避免真正异常的坐标/字号。
@@ -195,7 +213,7 @@ export async function barcodeToSvgFragment(
   const barX = (width - renderBarWidth) / 2
   const barY = metrics?.above ? textExtra : 0
   const textLeft = metrics
-    ? options.barcodeOptions?.humanAlign === 'left'
+    ? options.barcodeOptions?.humanAlign === 'left' || justify
       ? 0
       : options.barcodeOptions?.humanAlign === 'right'
         ? width - textWidth

@@ -131,3 +131,59 @@ test('多行文本框拉宽后保存、重开宽度仍然保留', async () => {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined)
   }
 })
+
+test('常用属性面板修改多行文本宽度时按新宽度重新折行', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'maxlabel-multiline-side-'))
+  const path = join(dir, 'multiline-side.msdx')
+  await writeFile(path, JSON.stringify({
+    format: 'maxlabel-msdx',
+    version: 3,
+    app: 'MaxLabel',
+    doc: {
+      version: 3,
+      name: '多行侧栏宽度',
+      widthMm: 80,
+      heightMm: 60,
+      objects: [{
+        id: 'multi',
+        type: 'text',
+        x: 10,
+        y: 10,
+        w: 50,
+        h: 24,
+        rotation: 0,
+        fontFamily: '微软雅黑',
+        fontSize: 4,
+        bold: false,
+        align: 'left',
+        color: '#000000',
+        textType: 'multi',
+        lineWidth: 40,
+        source: { kind: 'constant', value: '这是一段较长的多行文本内容，用来检查宽度设置后页面会不会变化。' }
+      }]
+    }
+  }, null, 2), 'utf8')
+
+  const launched = await launchApp({ MAXLABEL_OPEN_PATH: path })
+  const w = launched.window
+  try {
+    await openFixture(w)
+    await w.locator('[data-menu-title="查看(V)"]').click()
+    await w.locator('[data-menu-item="常用属性"]').click()
+    await w.locator('[data-object-id="multi"]').click()
+    await expect(w.locator('[data-testid="property-panel"]')).toBeVisible({ timeout: 10_000 })
+    await w.locator('[data-testid="property-panel-tab-general"]').click()
+    // 旧模板 lineWidth=40 先按 40mm 折行。
+    expect(Math.abs((await visualWidth(w)) - 400)).toBeLessThan(10)
+
+    const widthInput = w.locator('[data-testid="property-panel"] input[type="number"]').nth(2)
+    await widthInput.fill('20')
+    await w.waitForTimeout(600)
+    expect(await modelWidth(w)).toBeCloseTo(20, 1)
+    // 编辑宽度后旧 lineWidth 被清掉，重新按 20mm 折行（不是仍按 40mm）。
+    expect(Math.abs((await visualWidth(w)) - 200)).toBeLessThan(10)
+  } finally {
+    await launched.close()
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+  }
+})

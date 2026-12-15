@@ -1,7 +1,7 @@
 import * as fabric from 'fabric'
 import type { BarcodeObj, DataCtx, ImageObj, LabelObject } from '../types'
 import { resolveObjectText, resolveObjectColor, resolveColorChangePlan } from '../types'
-import { verticalText } from '../../../shared/domain/objects'
+import { isSingleLineText, lineDashPatternMm, resolveImageDataSourcePath, singleLineTextValue, verticalText } from '../../../shared/domain/objects'
 import { shapeIsOpen, shapePath } from '../../../shared/domain/shapes'
 import { tableColXs, tableRowYs, tableSegmentHidden } from '../../../shared/table'
 import { BARCODE_PIXELS_PER_MM, barcodeImageWithMeta, cachedQrModules, humanTextBlockMm, renderBarcodeCanvasAtDpi } from '../editor/barcode'
@@ -17,6 +17,7 @@ import type { PrinterConfig } from '../../../shared/domain/printer'
 import { printerBrandOf } from '../features/shell/installedPrinters'
 import { buildFragmentOps, drawFragmentOps, type FragmentOp } from './svgFragmentDraw'
 import { lineHeightFactorForText } from './textMetrics'
+import { imageDrawSize } from './imageFit'
 
 export interface ObjectRenderOptions {
   ctx?: DataCtx
@@ -104,6 +105,26 @@ const baseTextboxRenderChars = (fabric.Textbox.prototype as unknown as FabricTex
  *   字符盒上的间距根本不会参与绘制（现场截图：撑满后行尾仍留一大截空白）。
  * 只在 textAlign 为 justify 时生效，其它对齐方式保持 fabric 原行为。
  */
+/**
+ * 单行文本的水平对齐：对象框（模型框）位置与宽度固定，文字在框内按 align 对齐；
+ * 内容比框宽时对象框向两侧等量扩到内容宽度（框位置不随对齐方式变化），
+ * 画布、SVG 与打印都按「模型框」作为文字对齐区域（与 LabelShop 一致）。
+ */
+class SingleLineFrameText extends fabric.Text {
+  /** 模型框宽度（局部文本单位，未乘 scaleX）。 */
+  frameWidthLocal = 0
+  frameAlign: 'left' | 'center' | 'right' = 'left'
+  _getLineLeftOffset(lineIndex: number): number {
+    const lineWidth = this.getLineWidth(lineIndex)
+    const frameWidth = this.frameWidthLocal > 0 ? this.frameWidthLocal : lineWidth
+    const boxWidth = Number(this.width ?? frameWidth)
+    const frameLeft = (boxWidth - frameWidth) / 2
+    if (this.frameAlign === 'center') return frameLeft + (frameWidth - lineWidth) / 2
+    if (this.frameAlign === 'right') return frameLeft + frameWidth - lineWidth
+    return frameLeft
+  }
+}
+
 class JustifyTextbox extends fabric.Textbox {
   enlargeSpaces(): void {
     const self = this as unknown as FabricTextInternals
@@ -350,7 +371,7 @@ export async function resolveImageSource(o: ImageObj, ctx?: DataCtx, resolveImag
   if (o.imgType === 'datasource') {
     const name = o.source ? resolveObjectText({ ...o, source: o.source }, ctx) : ''
     if (!name) return ''
-    path = path ? path.replace(/[\\\\/]+$/, '') + '/' + name : name
+    path = resolveImageDataSourcePath(path, name)
   }
   if (!path) return ''
   if (resolveImage) return resolveImage(path)
@@ -539,7 +560,8 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
     angle: o.rotation,
     originX: 'left' as const,
     originY: 'top' as const,
-    evented: !locked,
+    // 锁定只禁止移动/缩放/旋转，仍可点击选中（方便查看属性或解锁）。
+    evented: true,
     hasControls: !locked,
     lockMovementX: locked,
     lockMovementY: locked,
@@ -551,7 +573,8 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
   }
   switch (o.type) {
     case 'text': {
-      const textContent = resolveObjectText(o, ctx)
+      const rawTextContent = resolveObjectText(o, ctx)
+      const textContent = isSingleLineText(o) ? singleLineTextValue(rawTextContent) : rawTextContent
       // 打印机内建字库没有真实字形：按「打印机字体 → 模拟显示字体」映射显示，
       // 点阵字库再按格高/16 放大（打印时字库有最小尺寸，编辑器要显示同样的量级）。
       // withPrinterDisplayFont 已经同时替换字体与点阵字库的显示字号（与打印整数倍率一致）。
@@ -566,6 +589,35 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
       // 逐字符变色：文字对象使用 fabric 富文本 styles 着色（帮助 color_main.html）
       const colorPlan = resolveColorChangePlan(o, ctx, o.color, options.colorTable, textContent)
       const charColors = !o.reverse && colorPlan.kind === 'chars' ? colorPlan.colors : null
+      const align = (o.align as string) || 'left'
+      const vAlign = ((o as { verticalAlign?: string }).verticalAlign) || 'top'
+      const usesTextbox = !o.vertical && (o.textType === 'multi' || o.lineWidth !== undefined)
+      // 单行文本（含内容里带换行的情况）：对象框宽度 = 模型框宽度，文字在框内对齐。
+      // 多行 Textbox 的框宽本来就是行宽度，交给 fabric 自己折行/对齐。
+      const singleLineFrame = !usesTextbox && !o.vertical
+      // 单行「撑满」：「两端」用字间距撑满框宽，一侧停靠时按位置摆放、超宽才压缩。
+      const singleLineJustify = o.align === 'justify' && singleLineFrame
+      // 编辑器里单行非撑满：对象框按模型框居中固定，文字在模型框内对齐；
+      // 输出（打印位图）保持原来的内容框 + 对齐锚点，与 GDI/指令打印逐像素一致。
+      const frameAlignedSingle = singleLineFrame && !singleLineJustify && !options.output
+      const textDock = (o.textDock ?? 'both') as 'both' | 'left' | 'right' | 'center'
+      /** 单行非撑满：对象框按内容扩到至少模型框宽，但始终以模型框中心为中心（位置不随对齐变化），
+       *  文字在模型框范围内左/中/右对齐。 */
+      const applySingleLineFrame = (target: fabric.Text) => {
+        const scaleX = Math.max(0.01, Math.abs(Number(target.scaleX ?? 1)))
+        const contentWidthPx = Number(target.width ?? 0) * scaleX
+        const frameWidthPx = Math.max(1, o.w * sc)
+        const boxWidthPx = Math.max(frameWidthPx, contentWidthPx)
+        if (target instanceof SingleLineFrameText) {
+          target.frameWidthLocal = frameWidthPx / scaleX
+          target.frameAlign = align === 'center' ? 'center' : align === 'right' ? 'right' : 'left'
+        }
+        target.set({
+          width: boxWidthPx / scaleX,
+          left: (o.x + o.w / 2) * sc - boxWidthPx / 2
+        })
+        target.setCoords()
+      }
       // 编辑画布按 GDI 小字的折行与行距排版，屏幕字形仍由浏览器绘制。
       // 屏幕上字保持平滑，位置、折行、字宽与打印逐行一致；字形由浏览器渲染（比打印的
       // 1-bit 点阵更顺滑，但同一字体、同一字号）。
@@ -574,13 +626,14 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
         const layout = await layoutTextForEditor(textObject, displayText, dpi)
         if (layout) {
           const mmPerPx = 25.4 / dpi
-          const align = (o.align as string) || 'left'
-          const vAlign = ((o as { verticalAlign?: string }).verticalAlign) || 'top'
-          const originX = align === 'center' ? 'center' as const : align === 'right' ? 'right' as const : 'left' as const
+          const frameSingle = frameAlignedSingle
+          const alignForDraw = frameSingle ? 'left' : align
+          const originX = alignForDraw === 'center' ? 'center' as const : alignForDraw === 'right' ? 'right' as const : 'left' as const
           const originY = vAlign === 'middle' ? 'center' as const : vAlign === 'bottom' ? 'bottom' as const : 'top' as const
-          const left = align === 'center' ? (o.x + o.w / 2) * sc : align === 'right' ? (o.x + o.w) * sc : o.x * sc
+          const left = alignForDraw === 'center' ? (o.x + o.w / 2) * sc : alignForDraw === 'right' ? (o.x + o.w) * sc : o.x * sc
           const top = vAlign === 'middle' ? (o.y + o.h / 2) * sc : vAlign === 'bottom' ? (o.y + o.h) * sc : o.y * sc
-          const matched = new fabric.Text(layout.lines.join('\n'), {
+          const NativeTextCtor = frameSingle ? SingleLineFrameText : fabric.Text
+          const matched = new NativeTextCtor(layout.lines.join('\n'), {
             ...common,
             left,
             top,
@@ -599,9 +652,10 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
             charSpacing,
             scaleX: (o.fontWidthScale ?? 1) * simulatorScaleX,
             fill: colorPlan.colors[0],
-            textAlign: (align === 'justify' ? 'left' : align) as 'left' | 'center' | 'right',
+            textAlign: (alignForDraw === 'justify' ? 'left' : alignForDraw) as 'left' | 'center' | 'right',
             backgroundColor: ''
           })
+          if (frameSingle) applySingleLineFrame(matched)
           matched.setCoords()
           return matched
         }
@@ -627,17 +681,7 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
         if (!items.length) return null
         return new fabric.Group(items, common)
       }
-      const align = (o.align as string) || 'left'
-      const vAlign = ((o as { verticalAlign?: string }).verticalAlign) || 'top'
-      const usesTextbox = !o.vertical && (o.textType === 'multi' || o.lineWidth !== undefined)
-      // 单行文本（含内容里带换行的情况）：画布框宽度 = 对象框宽度，文字用 textAlign 在
-      // 框内对齐。否则对齐方式一换，fabric 会按「文字内容宽度」重算框，蓝色选择框忽大忽小。
-      // 多行 Textbox 的框宽本来就是行宽度，交给 fabric 自己折行/对齐。
-      const singleLineFrame = !usesTextbox && !o.vertical
-      // 单行「撑满」：「两端」用字间距撑满框宽，一侧停靠时按位置摆放、超宽才压缩。
-      const singleLineJustify = o.align === 'justify' && singleLineFrame
-      const textDock = (o.textDock ?? 'both') as 'both' | 'left' | 'right' | 'center'
-      const positionAlign = singleLineJustify ? 'left' : align
+      const positionAlign = singleLineJustify || frameAlignedSingle ? 'left' : align
       const originX = positionAlign === 'center' ? 'center' as const : positionAlign === 'right' ? 'right' as const : 'left' as const
       const originY = singleLineJustify ? 'top' as const : vAlign === 'middle' ? 'center' as const : vAlign === 'bottom' ? 'bottom' as const : 'top' as const
       const left = positionAlign === 'center' ? (o.x + o.w / 2) * sc : positionAlign === 'right' ? (o.x + o.w) * sc : o.x * sc
@@ -660,9 +704,11 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
         scaleX: (o.fontWidthScale ?? 1) * simulatorScaleX,
         charSpacing,
         fill: o.reverse ? '#ffffff' : colorPlan.colors[0],
-        textAlign: singleLineJustify
-          ? (textDock === 'both' ? 'left' as const : textDock)
-          : o.align === 'justify' && o.textDock && o.textDock !== 'both' ? o.textDock : o.align,
+        textAlign: frameAlignedSingle
+          ? 'left' as const
+          : singleLineJustify
+            ? (textDock === 'both' ? 'left' as const : textDock)
+            : o.align === 'justify' && o.textDock && o.textDock !== 'both' ? o.textDock : o.align,
         lineHeight: o.lineSpacingMm !== undefined
           ? lineHeightFactorForText(textObject.fontFamily, textObject.fontSize, o.lineSpacingMm, o.bold === true, o.italic === true)
           : (o.lineSpacing ?? (o.vertical ? 1 : 1.16)),
@@ -688,9 +734,8 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
           textOptions.scaleX = fitted.scaleX
           textOptions.charSpacing = fitted.charSpacingPermille
         }
-        // 输出（打印位图）保持按内容宽度算框，和 GDI/整页预览同口径；编辑器里画布框
-        // 至少等于对象框，切换对齐时蓝框才不会忽大忽小（文字溢出时仍按内容扩框）。
-        if (singleLineJustify || !options.output) frameBoxWidth = frameWidthPx
+        // 撑满：框宽就是模型框；编辑器里蓝框不变，打印位图与预览同口径。
+        if (singleLineJustify) frameBoxWidth = frameWidthPx
       }
       // 竖排每行就是一列：必须用不折行的 Text，否则框宽会把转置后的行再折一次，
       // 列就散了（现场看到的"首字顶头、列错位"）
@@ -708,14 +753,17 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
             // 中文没有空格，fabric 默认的按词折行会把整行当成长单词而放弃折行。
             splitByGrapheme: wrapsByGrapheme(displayText)
           } as never)
-        : new fabric.Text(displayText, textOptions as never)
-      if (frameBoxWidth !== null) {
-        // fabric.Text 默认按内容宽度算框。编辑器里把框宽撑到**至少对象框宽度**：
-        // 文字比框窄时蓝框 = 对象框（切换对齐不变化）；文字溢出时仍按内容扩框，
-        // 保留原来的溢出可见/双击命中。高度保持文字内容高度（不在底部留白）。
+        : frameAlignedSingle
+          ? new SingleLineFrameText(displayText, textOptions as never)
+          : new fabric.Text(displayText, textOptions as never)
+      if (frameAlignedSingle) {
+        applySingleLineFrame(t as fabric.Text)
+      } else if (frameBoxWidth !== null) {
+        // 单行撑满/fabric.Text 默认按内容宽度算框：把框宽撑到对象框宽度，
+        // 蓝框保持对象框大小，高度保持文字内容高度（不在底部留白）。
         const scaleX = Math.max(0.01, Math.abs(t.scaleX ?? 1))
         const contentWidthPx = (t.width ?? 0) * scaleX
-        const boxWidthPx = singleLineJustify ? frameBoxWidth : Math.max(frameBoxWidth, contentWidthPx)
+        const boxWidthPx = Math.max(frameBoxWidth, contentWidthPx)
         t.set({ width: boxWidthPx / scaleX })
         t.setCoords()
       }
@@ -791,10 +839,16 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
       )
     }
     case 'line': {
+      const dash = lineDashPatternMm(o.dash)
       return Promise.resolve(
         new fabric.Line(
           [o.x * sc, o.y * sc, (o.x + o.w) * sc, (o.y + o.h) * sc],
-          { ...common, stroke: resolveObjectColor(o, ctx, o.stroke, options.colorTable), strokeWidth: o.strokeWidth * sc }
+          {
+            ...common,
+            stroke: resolveObjectColor(o, ctx, o.stroke, options.colorTable),
+            strokeWidth: o.strokeWidth * sc,
+            ...(dash ? { strokeDashArray: dash.map((value) => value * sc) } : {})
+          }
         )
       )
     }
@@ -1020,26 +1074,42 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
         const naturalW = Math.max(1, img.width) * sc / (96 / 25.4)
         const naturalH = Math.max(1, img.height) * sc / (96 / 25.4)
         const fit = o.imageFit ?? 'fit'
-        const widthPercent = Math.max(1, o.widthPercent ?? 100) / 100
-        const heightPercent = Math.max(1, o.heightPercent ?? o.widthPercent ?? 100) / 100
-        let drawW = naturalW
-        let drawH = naturalH
-        if (fit === 'scale') { drawW *= widthPercent; drawH *= heightPercent }
-        else if (fit === 'fit' || fit === 'fitBox') {
-          if (o.keepAspect !== false) {
-            const ratio = Math.min(frameW / naturalW, frameH / naturalH)
-            drawW = naturalW * ratio
-            drawH = naturalH * ratio
-          } else { drawW = frameW; drawH = frameH }
-        }
+        const widthPercent = Math.max(1, o.widthPercent ?? 100)
+        const heightPercent = Math.max(1, o.heightPercent ?? o.widthPercent ?? 100)
         const keepAspect = o.keepAspect !== false
-        if (keepAspect && fit === 'original') {
-          const ratio = Math.min(1, frameW / drawW, frameH / drawH)
-          drawW *= ratio; drawH *= ratio
-        }
         const align = o.imageAlign ?? 'center'
         const ax = align.includes('Right') || align === 'topRight' || align === 'bottomRight' ? 1 : align.includes('Left') || align === 'topLeft' || align === 'bottomLeft' ? 0 : 0.5
         const ay = align.startsWith('top') ? 0 : align.startsWith('bottom') ? 1 : 0.5
+        // 编辑画布里的「保持边框尺寸」：对象框就是可拖动的边框，内部图片按 keepAspect
+        // 保持比例缩放或铺满。缩放过程中 Fabric 只改对象 scale，因此按实时边框尺寸重新计算内部绘制尺寸。
+        if (!options.output && fit === 'fitBox') {
+          ;(img as unknown as { _renderFill: (ctx: CanvasRenderingContext2D) => void })._renderFill = function renderFitBox(this: fabric.FabricImage, ctx: CanvasRenderingContext2D) {
+            const el = (this as unknown as { _element?: CanvasImageSource })._element
+            if (!el) return
+            const sx = Math.max(0.001, Math.abs(Number(this.scaleX ?? 1)))
+            const sy = Math.max(0.001, Math.abs(Number(this.scaleY ?? 1)))
+            const draw = imageDrawSize(this.width * sx, this.height * sy, naturalW, naturalH, 'fitBox', keepAspect)
+            const localW = draw.widthPx / sx
+            const localH = draw.heightPx / sy
+            const offX = (this.width - localW) * ax
+            const offY = (this.height - localH) * ay
+            ctx.drawImage(el, -this.width / 2 + offX, -this.height / 2 + offY, localW, localH)
+          }
+          img.set({
+            ...common,
+            width: frameW,
+            height: frameH,
+            scaleX: 1,
+            scaleY: 1,
+            // 常规页「背景 → 不透明」：透明 PNG 的透明像素填白，避免露出下层内容。
+            ...(o.backgroundTransparent === false ? { backgroundColor: '#ffffff' } : {})
+          })
+          img.setCoords()
+          return img as fabric.Object
+        }
+        const draw = imageDrawSize(frameW, frameH, naturalW, naturalH, fit, keepAspect, widthPercent, heightPercent)
+        const drawW = draw.widthPx
+        const drawH = draw.heightPx
         const left = o.x * sc + (frameW - drawW) * ax
         const top = o.y * sc + (frameH - drawH) * ay
         img.set({
@@ -1048,6 +1118,8 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
           top,
           scaleX: drawW / img.width,
           scaleY: drawH / img.height,
+          // 「原始尺寸」锁定原图大小：画布手柄也不能缩放（属性页宽高输入同样禁用）。
+          ...(fit === 'original' ? { lockScalingX: true, lockScalingY: true } : {}),
           // 常规页「背景 → 不透明」：透明 PNG 的透明像素填白，避免露出下层内容。
           ...(o.backgroundTransparent === false ? { backgroundColor: '#ffffff' } : {})
         })

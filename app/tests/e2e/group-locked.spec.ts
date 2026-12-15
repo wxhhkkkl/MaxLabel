@@ -67,6 +67,72 @@ test('锁定的对象可以组合，组合后可移动，并可整体再锁定',
   }
 })
 
+test('第三行工具栏末尾的锁定按钮：锁定后元素不能鼠标拖动，右上角显示锁标记，解锁后标记消失', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    await createLabel(w)
+    const canvas = w.locator('canvas').first()
+    await w.locator('[data-tool="text"]').click()
+    await canvas.click({ position: { x: 300, y: 280 }, force: true })
+    const objectRow = w.locator('[data-testid="layer-object-row"]').first()
+    await expect(objectRow).toBeVisible({ timeout: 10_000 })
+
+    const lockButton = w.locator('[data-testid="formatbar-lock"]')
+    await expect(lockButton).toBeVisible()
+    // 按钮位于第三行工具栏（格式栏）的最末尾。
+    await expect(w.locator('[data-testid="format-bar"]').locator('button').last()).toHaveAttribute('data-testid', 'formatbar-lock')
+    await expect(lockButton).toHaveAttribute('data-locked', 'false')
+    await lockButton.click()
+    await expect(w.locator('[data-testid="status-bar"]')).toHaveAttribute('title', /已切换位置锁定/)
+    await expect(lockButton).toHaveAttribute('data-locked', 'true')
+    // 只保留图标：按钮内没有“位置锁定/解除锁定”文字，状态通过图标高亮与 title 表达。
+    await expect(lockButton).toHaveText('')
+    await expect(lockButton).toHaveAttribute('title', /解除锁定/)
+
+    // 锁标记出现在元素右上角。
+    const locked = await snapshot(w)
+    const lockId = locked.ids[0]
+    const target = locked.boxes[0]
+    const locks = JSON.parse((await w.locator('[data-object-locks]').getAttribute('data-object-locks')) ?? '[]') as Array<{ id: string; left: number; top: number }>
+    expect(locks).toHaveLength(1)
+    expect(locks[0].id).toBe(lockId)
+    expect(locks[0].left).toBeCloseTo(target.left + target.width, 1)
+    expect(locks[0].top).toBeCloseTo(target.top, 1)
+
+    // 取消选中后锁标记隐藏；锁定元素仍可点击选中，选中后锁标记重新出现。
+    await canvas.click({ position: { x: 620, y: 120 }, force: true })
+    await expect(w.locator('[data-object-locks]')).toHaveCount(0)
+    const box = (await canvas.boundingBox())!
+    const startX = box.x + (target.left + target.width / 2) * locked.zoom
+    const startY = box.y + (target.top + target.height / 2) * locked.zoom
+    await w.mouse.click(startX, startY)
+    await expect.poll(async () => (await snapshot(w)).ids[0]).toBe(lockId)
+    await expect(w.locator('[data-object-locks]')).toHaveCount(1)
+    await expect(lockButton).toHaveAttribute('data-locked', 'true')
+
+    // 鼠标拖动锁定元素：模型位置不变。
+    const xBefore = Number(await objectRow.getAttribute('data-object-x'))
+    const yBefore = Number(await objectRow.getAttribute('data-object-y'))
+    await w.mouse.move(startX, startY)
+    await w.mouse.down()
+    await w.mouse.move(startX + 80, startY + 50, { steps: 5 })
+    await w.mouse.up()
+    await w.waitForTimeout(200)
+    expect(Number(await objectRow.getAttribute('data-object-x'))).toBeCloseTo(xBefore, 2)
+    expect(Number(await objectRow.getAttribute('data-object-y'))).toBeCloseTo(yBefore, 2)
+
+    // 拖动后锁定对象仍在选中态，可用菜单栏按钮解锁，锁标记随之消失。
+    await expect(lockButton).toHaveAttribute('data-locked', 'true')
+    await lockButton.click()
+    await expect(w.locator('[data-testid="status-bar"]')).toHaveAttribute('title', /已切换位置锁定/)
+    await expect(lockButton).toHaveAttribute('data-locked', 'false')
+    await expect(w.locator('[data-object-locks]')).toHaveCount(0)
+  } finally {
+    await launched.close()
+  }
+})
+
 test('位置锁定后右键菜单显示「解除锁定」，解除后恢复「位置锁定」', async () => {
   const launched = await launchApp()
   const w = launched.window

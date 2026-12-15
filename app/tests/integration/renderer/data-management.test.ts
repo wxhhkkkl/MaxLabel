@@ -236,6 +236,27 @@ describe('database auto-refresh', () => {
 })
 
 describe('dataset column normalization and field rename', () => {
+  it('imports a headerless dataset and binds unnamed template columns by position', () => {
+    const objects = [{
+      id: 't', type: 'text' as const, x: 0, y: 0, w: 10, h: 5, rotation: 0,
+      fontFamily: 'Arial', fontSize: 3, bold: false, align: 'left' as const, color: '#000',
+      source: { kind: 'database' as const, dataset: 'Database78', field: '字段 1', sampleValue: '旧值' }
+    }]
+    const headerless = { name: '新数据', columns: ['列1', '列2'], rows: [['甲', '乙']], sourceFormat: { delimiter: ',' as const, hasHeader: false } }
+    const imported = fixture({ objects })
+    imported.management.handleDataImport(headerless)
+    expect((imported.read().objects[0] as { source: unknown }).source).toMatchObject({ dataset: '新数据', field: '列1' })
+
+    const replaced = fixture({ objects })
+    replaced.management.handleDataReplaceAll(headerless)
+    expect((replaced.read().objects[0] as { source: unknown }).source).toMatchObject({ dataset: '新数据', field: '列1' })
+
+    // 新数据集带表头（列名不同）时不能按位置硬绑。
+    const headed = fixture({ objects })
+    headed.management.handleDataReplaceAll({ name: '带表头', columns: ['名称', '等级'], rows: [['甲', '乙']], sourceFormat: { delimiter: ',', hasHeader: true } })
+    expect((headed.read().objects[0] as { source: unknown }).source).toMatchObject({ dataset: 'Database78', field: '字段 1' })
+  })
+
   it('guarantees globally unique, independently addressable and idempotent columns', () => {
     for (const columns of [['id', 'id', 'id_2'], ['id', 'id', 'id_2', 'id_3', 'id'], [' id ', 'id', 'id_2'], ['', '列1', '列1_2']]) {
       const dataset = normalizeDataset({ name: 'db', columns, rows: [columns.map((_, index) => String(index))] }, 'db')

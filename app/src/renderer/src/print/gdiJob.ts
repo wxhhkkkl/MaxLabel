@@ -5,6 +5,8 @@
 
 import type { PrinterConfig } from '../../../shared/domain/printer'
 import type { EllipseObj, LineObj, RectObj, TextObj } from '../../../shared/domain/objects'
+import { lineDashPatternMm } from '../../../shared/domain/objects'
+import { decoratedSpacedTextNeedsRaster } from '../../../shared/print/textStyle'
 import type { MonoBitmap } from '../../../shared/domain/units'
 import type { GdiOp, GdiPrintJob, GdiPrintPage, GdiRectOp } from '../../../shared/print/gdiPrint'
 import { gdiFontFamily, nativeTextEligible } from '../../../shared/print/nativeText'
@@ -75,12 +77,34 @@ async function bitmapOp(primitive: ResolvedPrintPrimitive, scene: ResolvedPrintS
   return imageOpFromBitmap(mono, dpi, { x: object.x, y: object.y })
 }
 
+/**
+ * 模型里的对象旋转绕「模型框中心」；GDI+ 的 RotateTransform 绕 translate 后的绘制原点
+ * （文字框左上角）旋转。先把文字锚点绕模型框中心转到旋转后的位置，主进程仍按
+ * (xMm, yMm) + rotation 绘制，才能与预览/其它打印路径同位置（否则 180° 输出文字跑出框）。
+ */
+function rotatedTextAnchor(text: Pick<TextObj, 'x' | 'y' | 'w' | 'h' | 'rotation'>): { x: number; y: number } {
+  const angle = ((text.rotation % 360) + 360) % 360
+  if (angle === 0) return { x: text.x, y: text.y }
+  const radians = (angle * Math.PI) / 180
+  const cos = Math.cos(radians)
+  const sin = Math.sin(radians)
+  const centerX = text.x + text.w / 2
+  const centerY = text.y + text.h / 2
+  const localX = text.x - centerX
+  const localY = text.y - centerY
+  return {
+    x: centerX + localX * cos - localY * sin,
+    y: centerY + localX * sin + localY * cos
+  }
+}
+
 function textOp(text: TextObj, value: string): GdiOp {
+  const anchor = rotatedTextAnchor(text)
   return {
     kind: 'text',
     text: value,
-    xMm: text.x,
-    yMm: text.y,
+    xMm: anchor.x,
+    yMm: anchor.y,
     wMm: Math.max(0.1, text.w),
     hMm: Math.max(0.1, text.h),
     fontFamily: gdiFontFamily(text.fontFamily, value),
@@ -92,7 +116,8 @@ function textOp(text: TextObj, value: string): GdiOp {
     align: text.align === 'center' ? 'center' : text.align === 'right' ? 'right' : 'left',
     rotation: text.rotation,
     color: text.color,
-    wrap: text.textType === 'multi' || text.lineWidth !== undefined || value.includes('\n')
+    wrap: text.textType === 'multi' || text.lineWidth !== undefined || value.includes('\n'),
+    ...(text.charSpacing && text.charSpacing > 0 ? { charSpacingMm: text.charSpacing } : {})
   }
 }
 
@@ -119,6 +144,7 @@ export function rectOp(rect: RectObj): GdiRectOp | null {
 
 function lineOp(line: LineObj): GdiOp | null {
   if (Math.abs(line.rotation % 360) > 0.001 || !isBlack(line.stroke)) return null
+  const dash = lineDashPatternMm(line.dash)
   return {
     kind: 'line',
     x1Mm: line.x,
@@ -126,7 +152,8 @@ function lineOp(line: LineObj): GdiOp | null {
     x2Mm: line.x + line.w,
     y2Mm: line.y + line.h,
     strokeWidthMm: Math.max(0.01, line.strokeWidth),
-    color: line.stroke
+    color: line.stroke,
+    ...(dash ? { dashMm: [...dash] } : {})
   }
 }
 
@@ -155,7 +182,7 @@ async function buildPageOps(scene: ResolvedPrintScene, dpi: number, printer: Pri
     if (primitive.kind === 'rfid') continue
     if (primitive.kind === 'text') {
       const text = primitive.object as TextObj
-      if (!('bitmap' in primitive && primitive.bitmap) && primitive.value !== '' && nativeTextEligible(text)) {
+      if (!('bitmap' in primitive && primitive.bitmap) && primitive.value !== '' && nativeTextEligible(text) && !decoratedSpacedTextNeedsRaster(text)) {
         ops.push(textOp(withPrinterDisplayFont(text, printer), primitive.value))
         continue
       }

@@ -42,6 +42,18 @@ interface Deps {
 export function useDocumentCommands({ active, doc, selectedObj, selectedIds, patchTab, applyDocument, activeLayerId, setActiveLayer, setStatus, tr, language }: Deps) {
   const clipboardRef = useRef<LabelObject[]>([])
   const clipboardReadVersion = useRef(0)
+  /** 连续粘贴同一份剪贴板时，每个副本比上一个再错开 1mm；剪贴板内容变化或重新复制时重置。 */
+  const pasteOffsetRef = useRef<{ signature: string; count: number }>({ signature: '', count: 0 })
+  const nextPasteOffset = (sources: LabelObject[]): number => {
+    const signature = sources
+      .map((object) => `${object.type}:${object.id}:${object.x}:${object.y}`)
+      .join('|')
+    if (pasteOffsetRef.current.signature !== signature) {
+      pasteOffsetRef.current = { signature, count: 0 }
+    }
+    pasteOffsetRef.current.count += 1
+    return pasteOffsetRef.current.count
+  }
   const [canPaste, setCanPaste] = useState(false)
 
   const selectedObjects = (): LabelObject[] => {
@@ -172,6 +184,7 @@ export function useDocumentCommands({ active, doc, selectedObj, selectedIds, pat
     if (!objects.length) return
     clipboardReadVersion.current++
     clipboardRef.current = structuredClone(objects)
+    pasteOffsetRef.current = { signature: '', count: 0 }
     setCanPaste(true)
     // Keep an app-local copy for deterministic same-session pastes and mirror
     // it to the system clipboard so Ctrl+C/Ctrl+V also works across templates
@@ -192,7 +205,8 @@ export function useDocumentCommands({ active, doc, selectedObj, selectedIds, pat
       setStatus(tr('status.layerReadOnly'))
       return
     }
-    const copies = sources.map((source) => assignLayerDeep(cloneWithFreshIds(source), layerId))
+    const offset = nextPasteOffset(sources)
+    const copies = sources.map((source) => assignLayerDeep(cloneWithFreshIds(source, offset), layerId))
     applyDocument((current) => ({ ...current, objects: [...current.objects, ...copies] }))
     patchTab(active, (tab) => ({ ...tab, selectedId: copies[copies.length - 1].id }))
     setStatus(copies.length > 1 ? tr('status.objectsPasted', { count: copies.length }) : tr('status.objectPasted'))
@@ -231,6 +245,7 @@ export function useDocumentCommands({ active, doc, selectedObj, selectedIds, pat
     if (!objects.length) return
     clipboardReadVersion.current++
     clipboardRef.current = structuredClone(objects)
+    pasteOffsetRef.current = { signature: '', count: 0 }
     setCanPaste(true)
     void writeObjectClipboard(objects).catch(() => {})
     const ids = new Set(objects.map((object) => object.id))
