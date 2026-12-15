@@ -818,6 +818,8 @@ export const PROPERTY_EN_US: Record<string, string> = {
   '数字（补零）': 'Numeric (zero-padded)',
   '数据库字段': 'Database field',
   '数据源图片': 'Data-source image',
+  '图片地址:': 'Image address:',
+  '由数据源确定': 'Determined by data source',
   '嵌入图片': 'Embedded image',
   '链接式图片': 'Linked image',
   '文件名:': 'File name:',
