@@ -1,3 +1,4 @@
+import { runWindowsPrint } from '../windowsPrintWorker'
 import { sendTcp } from './tcpSend'
 import { execFile } from 'child_process'
 import { randomUUID } from 'crypto'
@@ -352,7 +353,7 @@ export async function listWindowsUsbPrinterPorts(): Promise<string[]> {
  *
  * 真机靠「内置驱动」直接写 USBPRINT；Windows 不把 `USB001` 暴露成可写设备路径
  * （实测 `\\.\USB001`、`\\.\USBPRINT\…` 都打不开），所以复刻版走**打印后台（spooler）raw 写入**：
- * 先按端口名找到打印队列（`Get-Printer` 里 `PortName` 匹配的那个），再用 winspool 的
+ * 先按端口名找到打印队列（EnumPrinters），再用 winspool 的
  * `OpenPrinter/StartDocPrinter(DATATYPE=RAW)/WritePrinter` 把指令原样发给队列。
  * 机器上没有对应队列时（例如没装厂商驱动）返回明确提示，让用户装官方驱动或改用串口/文件。
  */
@@ -365,50 +366,10 @@ async function writeRawToWindowsQueue(portName: string, data: Buffer, signal?: A
   if (!isRawPrinterPortName(portName)) return { ok: false, status: 'failed', message: `打印队列端口名无效：${portName}（应为 USB001 或厂商 USB 端口，如 BYUSBC_BTP-L630_1）` }
   const temporaryFile = join(tmpdir(), `maxlabel-usb-${randomUUID()}.bin`)
   await writeFile(temporaryFile, data)
-  const ps = (value: string) => value.replace(/'/g, "''")
-  const script = [
-    "$ErrorActionPreference='Stop'",
-    `$portName = '${ps(portName.toUpperCase())}'`,
-    `$file = '${ps(temporaryFile)}'`,
-    "$queue = @(Get-Printer | Where-Object { $_.PortName -eq $portName } | Select-Object -First 1)",
-    "if (-not $queue) { Write-Output ('NOQUEUE:' + $portName); exit 0 }",
-    "$queueName = $queue[0].Name",
-    "Add-Type -TypeDefinition @'",
-    "using System;",
-    "using System.Runtime.InteropServices;",
-    "public class MaxLabelRawPrint {",
-    "  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public class DOCINFO { [MarshalAs(UnmanagedType.LPWStr)] public string pDocName; [MarshalAs(UnmanagedType.LPWStr)] public string pOutputFile; [MarshalAs(UnmanagedType.LPWStr)] public string pDataType; }",
-    "  [DllImport(\"winspool.drv\", CharSet=CharSet.Unicode, SetLastError=true)] public static extern bool OpenPrinter(string name, out IntPtr h, IntPtr def);",
-    "  [DllImport(\"winspool.drv\", SetLastError=true)] public static extern bool ClosePrinter(IntPtr h);",
-    "  [DllImport(\"winspool.drv\", CharSet=CharSet.Unicode, SetLastError=true)] public static extern int StartDocPrinter(IntPtr h, int level, [In] DOCINFO di);",
-    "  [DllImport(\"winspool.drv\", SetLastError=true)] public static extern bool EndDocPrinter(IntPtr h);",
-    "  [DllImport(\"winspool.drv\", SetLastError=true)] public static extern bool StartPagePrinter(IntPtr h);",
-    "  [DllImport(\"winspool.drv\", SetLastError=true)] public static extern bool EndPagePrinter(IntPtr h);",
-    "  [DllImport(\"winspool.drv\", SetLastError=true)] public static extern bool WritePrinter(IntPtr h, IntPtr buf, int count, out int written);",
-    "}",
-    "'@",
-    "$h = [IntPtr]::Zero",
-    "if (-not [MaxLabelRawPrint]::OpenPrinter($queueName, [ref]$h, [IntPtr]::Zero)) { Write-Output ('OPENFAIL:' + $queueName); exit 1 }",
-    "$di = New-Object MaxLabelRawPrint+DOCINFO",
-    "$di.pDocName = 'MaxLabel'; $di.pDataType = 'RAW'",
-    "if ([MaxLabelRawPrint]::StartDocPrinter($h, 1, $di) -eq 0) { [void][MaxLabelRawPrint]::ClosePrinter($h); throw 'StartDocPrinter failed' }",
-    "if (-not [MaxLabelRawPrint]::StartPagePrinter($h)) { [void][MaxLabelRawPrint]::EndDocPrinter($h); [void][MaxLabelRawPrint]::ClosePrinter($h); throw 'StartPagePrinter failed' }",
-    "$bytes = [System.IO.File]::ReadAllBytes($file)",
-    "$buf = [System.Runtime.InteropServices.Marshal]::AllocHGlobal($bytes.Length)",
-    "[System.Runtime.InteropServices.Marshal]::Copy($bytes, 0, $buf, $bytes.Length)",
-    "$written = 0",
-    "$ok = [MaxLabelRawPrint]::WritePrinter($h, $buf, $bytes.Length, [ref]$written)",
-    "[System.Runtime.InteropServices.Marshal]::FreeHGlobal($buf)",
-    "$endPageOk = [MaxLabelRawPrint]::EndPagePrinter($h)",
-    "$endDocOk = [MaxLabelRawPrint]::EndDocPrinter($h)",
-    "[void][MaxLabelRawPrint]::ClosePrinter($h)",
-    "if (-not $ok -or -not $endPageOk -or -not $endDocOk -or $written -ne $bytes.Length) { Write-Output ('INCOMPLETE:' + $queueName + ':' + $written); exit 0 }",
-    "Write-Output ('OK:' + $queueName + ':' + $written)"
-  ].join('\n')
   try {
     if (signal?.aborted) return { ok: false, status: 'canceled', canceled: true, message: '已取消打印' }
-    const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { timeout: 30000, windowsHide: true, maxBuffer: 1024 * 1024, signal })
-    const text = stdout.trim()
+    const text = await runWindowsPrint('raw', temporaryFile, portName, signal)
+    if (text.startsWith('OPENFAIL:')) return { ok: false, status: 'failed', message: text }
     if (text.startsWith('NOQUEUE:')) {
       return {
         ok: false,

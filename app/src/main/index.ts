@@ -1,3 +1,4 @@
+import { closeWindowsPrint } from './printing/windowsPrintWorker'
 import { app, shell, BrowserWindow, ipcMain, dialog, clipboard, nativeImage, ClipboardItem } from 'electron'
 import { join } from 'path'
 import { writeBarcodeExport } from './barcodeExport'
@@ -164,6 +165,8 @@ app.whenReady().then(async () => {
   console.error('应用启动失败', error)
   app.quit()
 })
+
+app.on('will-quit', closeWindowsPrint)
 
 app.on('window-all-closed', () => {
   closeCloudWindow()

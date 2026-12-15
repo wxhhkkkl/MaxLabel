@@ -16,6 +16,16 @@ vi.mock('child_process', () => {
   return { execFile }
 })
 
+vi.mock('@main/printing/windowsPrintWorker', () => ({
+  runWindowsPrint: async () => {
+    const state = globalThis as { __transportResult?: string; __transportError?: Error }
+    if (state.__transportError) throw state.__transportError
+    return state.__transportResult ?? ''
+  }
+}))
+
+import { rawScript } from '@main/printing/rawScript'
+
 vi.mock('fs/promises', () => ({
   open: vi.fn(async () => ({ writeFile: vi.fn(async () => undefined), close: vi.fn(async () => undefined) })),
   writeFile: vi.fn(async () => undefined),
@@ -87,8 +97,8 @@ describe('USB / serial / LPT transport', () => {
     globalState.__transportResult = 'OK:Queue:with:colon:4'
     const accepted = await sendCommand(Buffer.from('test'), { type: 'usb', encoding: 'utf8', usbPort: 'USB001' })
     expect(accepted.ok).toBe(true)
-    expect(globalState.__transportScript).toMatch(/StartDocPrinter\(.*-eq 0/)
-    expect(globalState.__transportScript).toMatch(/if \(-not \$ok -or -not \$endPageOk -or -not \$endDocOk/)
+    expect(rawScript).toMatch(/StartDocPrinter\(.*-eq 0/)
+    expect(rawScript).toMatch(/if \(-not \$ok -or -not \$endPageOk -or -not \$endDocOk/)
   })
 
   it('validates serial and LPT configuration', async () => {

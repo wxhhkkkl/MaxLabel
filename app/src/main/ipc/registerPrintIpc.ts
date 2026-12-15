@@ -1,3 +1,4 @@
+import { warmWindowsPrint } from '../printing/windowsPrintWorker'
 import { app, BrowserWindow, dialog, ipcMain as electronIpcMain, type WebContents } from 'electron'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'crypto'
@@ -286,6 +287,7 @@ export function registerPrintIpc(getWindow: () => BrowserWindow | null): void {
     finally { if (activePrintJobs.get(jobId) === active) activePrintJobs.delete(jobId) }
   })
   ipcMain.handle('printers:list', async (event) => {
+    warmWindowsPrint()
     // 只并发跑两条：Electron 的打印队列（快）和 Win32_Printer 的端口/默认打印机。
     // 「没有队列的 USB 设备」最终会被渲染层过滤掉，正常路径不再为它多起一个 PowerShell
     // （Get-PnpDevice 单次约 1s，还会和其它 PowerShell 抢 CPU）；只有系统队列枚举失败时
