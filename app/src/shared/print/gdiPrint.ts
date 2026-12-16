@@ -1,6 +1,6 @@
 // ---------- 原生 GDI 打印作业（Windows 驱动端口） ----------
 //
-// 渲染层把标签页拆成绘图操作，主进程用 Windows 打印栈（PrintDocument/GDI+）
+// 渲染层把标签页拆成绘图操作，主进程用 Windows 打印栈（Win32/GDI+）
 // 直接画到打印机 DC，不再经过 Chromium 的图片页。坐标单位统一毫米，由主进程
 // 按目标打印机 DPI 换算成设备像素。
 
@@ -99,5 +99,8 @@ export interface GdiPrintJob {
 export interface GdiPrintResult {
   ok: boolean
   message?: string
+  status?: import('../ipcContract').PrintTransportStatus
+  canceled?: boolean
+  retryWithChromium?: boolean
   printedPages?: number
 }

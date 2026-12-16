@@ -13,6 +13,9 @@ vi.mock('@main/printing/commandTransport', async (original) => ({
   sendCommand
 }))
 
+const { printGdiJob } = vi.hoisted(() => ({ printGdiJob: vi.fn() }))
+vi.mock('@main/printing/gdiPrint', () => ({ printGdiJob }))
+
 import { registerPrintIpc } from '@main/ipc/registerPrintIpc'
 import { localizeIpcMessage } from '@shared/i18n/translate'
 
@@ -41,6 +44,20 @@ function handle<T>(channel: string, ...args: unknown[]): Promise<T> {
 }
 
 describe('print IPC failure messages', () => {
+  it('retains uncertain GDI receipts and rejects a duplicate submission', async () => {
+    const id = 'native-uncertain'
+    const receipt = { title: 'native', total: 2, index: 1, first: 1, last: 2 }
+    printGdiJob.mockResolvedValueOnce({ ok: false, status: 'unknown' })
+    await expect(handle('print:gdi', {}, id, receipt)).resolves.toMatchObject({ status: 'unknown' })
+    await expect(handle('print:gdi', {}, id, receipt)).resolves.toMatchObject({ ok: false })
+    expect(printGdiJob).toHaveBeenCalledOnce()
+    await handle('print:recovery', { jobId: id, discard: false })
+    expect((await handle<PrintRecoveryResult>('print:recovery')).jobs).toContainEqual(expect.objectContaining({
+      jobId: id, sentPhysicalCount: 0, uncertain: { first: 1, last: 2 }
+    }))
+    await handle('print:recovery', [id])
+  })
+
   it('keeps the specific error instead of collapsing to the generic 打印失败', async () => {
     const result = await handle<{ ok: boolean; message?: string; messageKey?: string }>('print:command', {})
     expect(result.ok).toBe(false)

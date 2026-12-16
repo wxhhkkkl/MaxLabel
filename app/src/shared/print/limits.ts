@@ -1,6 +1,7 @@
 /** Shared resource limits used by renderer and main-process IPC validation. */
 export const MAX_PREVIEW_PAGES = 200
 export const MAX_PREVIEW_DATA_BYTES = 128 * 1024 * 1024
+export const MAX_GDI_OPS_PER_JOB = 20_000
 export const MAX_DRIVER_DATA_BYTES = 128 * 1024 * 1024
 /** The number of pages the driver window expands into the print document. */
 export const MAX_DRIVER_PAGES = 10000

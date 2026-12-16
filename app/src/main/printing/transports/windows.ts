@@ -1,4 +1,5 @@
 import { runWindowsPrint } from '../windowsPrintWorker'
+import { encodeRaw } from '../printPacket'
 import { sendTcp } from './tcpSend'
 import { execFile } from 'child_process'
 import { randomUUID } from 'crypto'
@@ -364,32 +365,11 @@ async function writeRawToWindowsQueue(portName: string, data: Buffer, signal?: A
     return { ok: false, status: 'failed', message: 'USB 打印端口未选择：请到「打印机设置 → 端口」选择 USB 打印机端口（例如 USB001）' }
   }
   if (!isRawPrinterPortName(portName)) return { ok: false, status: 'failed', message: `打印队列端口名无效：${portName}（应为 USB001 或厂商 USB 端口，如 BYUSBC_BTP-L630_1）` }
-  const temporaryFile = join(tmpdir(), `maxlabel-usb-${randomUUID()}.bin`)
-  await writeFile(temporaryFile, data)
-  try {
-    if (signal?.aborted) return { ok: false, status: 'canceled', canceled: true, message: '已取消打印' }
-    const text = await runWindowsPrint('raw', temporaryFile, portName, signal)
-    if (text.startsWith('OPENFAIL:')) return { ok: false, status: 'failed', message: text }
-    if (text.startsWith('NOQUEUE:')) {
-      return {
-        ok: false,
-        status: 'failed',
-        message: `${portName} 上没有找到 Windows 打印队列：请先安装该打印机的官方驱动（或把端口改为串口/指令文件）`
-      }
-    }
-    if (text.startsWith('OK:')) {
-      const match = /^OK:(.+):(\d+)$/.exec(text)
-      const written = match ? Number(match[2]) : NaN
-      if (written !== data.byteLength) return { ok: false, status: 'unknown', bytesWritten: Number.isFinite(written) ? written : 0, message: 'USB 指令未完整发送，不能确认整批标签已提交' }
-      return { ok: true, status: 'accepted', bytesWritten: written, message: `已通过打印队列 ${match![1]} 发送 ${written} 字节（RAW）` }
-    }
-    if (text.startsWith('INCOMPLETE:')) return { ok: false, status: 'unknown', message: 'USB 指令未完整发送：' + text.slice(0, 300) }
-    return { ok: false, status: 'unknown', message: `USB 打印未确认完成：${text.slice(0, 300) || '无输出'}` }
-  } catch (error) {
-    return interruptedWindowsWrite(error, 'USB', signal)
-  } finally {
-    await rm(temporaryFile, { force: true }).catch(() => {})
+  const result = await runWindowsPrint('raw', encodeRaw(portName, data), data.length, signal)
+  if (result.ok && result.bytesWritten !== data.length) {
+    return { ok: false, status: 'unknown', message: 'USB 指令未完整发送，请核对打印机输出' }
   }
+  return result
 }
 
 export async function sendCommand(data: Buffer, port: PortConfig, signal?: AbortSignal): Promise<PrintTransportResult> {

@@ -7,3 +7,4 @@ playwright-report/
 *.log
 *.tsbuildinfo
 .DS_Store
+native/bin/

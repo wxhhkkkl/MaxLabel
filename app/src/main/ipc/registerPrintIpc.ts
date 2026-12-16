@@ -1,4 +1,3 @@
-import { warmWindowsPrint } from '../printing/windowsPrintWorker'
 import { app, BrowserWindow, dialog, ipcMain as electronIpcMain, type WebContents } from 'electron'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'crypto'
@@ -108,7 +107,7 @@ export function registerPrintIpc(getWindow: () => BrowserWindow | null): void {
   const ipcMain = {
     handle(channel: string, handler: Parameters<typeof electronIpcMain.handle>[1]) {
       const stagedChannel = channel === IPC_CHANNELS.printStage
-      const submits = channel === IPC_CHANNELS.printLabel || channel === IPC_CHANNELS.printCommand
+      const submits = channel === IPC_CHANNELS.printLabel || channel === IPC_CHANNELS.printCommand || channel === IPC_CHANNELS.printGdi
       if (!stagedChannel && !submits) return secureHandle(channel, handler)
       return secureHandle(channel, async (event, ...args) => {
         const rawId: unknown = args[stagedChannel ? 0 : 1]
@@ -287,7 +286,6 @@ export function registerPrintIpc(getWindow: () => BrowserWindow | null): void {
     finally { if (activePrintJobs.get(jobId) === active) activePrintJobs.delete(jobId) }
   })
   ipcMain.handle('printers:list', async (event) => {
-    warmWindowsPrint()
     // 只并发跑两条：Electron 的打印队列（快）和 Win32_Printer 的端口/默认打印机。
     // 「没有队列的 USB 设备」最终会被渲染层过滤掉，正常路径不再为它多起一个 PowerShell
     // （Get-PnpDevice 单次约 1s，还会和其它 PowerShell 抢 CPU）；只有系统队列枚举失败时
@@ -477,8 +475,24 @@ export function registerPrintIpc(getWindow: () => BrowserWindow | null): void {
       return { ok: false, status: 'failed', message: String((error as { message?: string }).message ?? error) }
     } finally { if (activePrintJobs.get(jobId) === active) activePrintJobs.delete(jobId) }
   })
-  ipcMain.handle(IPC_CHANNELS.printGdi, async (_event, rawPayload: unknown) => {
-    return printGdiJob(rawPayload as import('../../shared/print/gdiPrint').GdiPrintJob)
+  ipcMain.handle(IPC_CHANNELS.printGdi, async (_event, rawPayload: unknown, rawJobId?: unknown, rawReceipt?: unknown) => {
+    const jobId = jobIdOrCreate(rawJobId)
+    const receipt = validateBatchReceipt(rawReceipt)
+    if (activePrintJobs.has(jobId) || staging.has(jobId)) {
+      return { ok: false, status: 'failed', message: '打印任务正在处理，已拒绝重复提交' }
+    }
+    const controller = new AbortController()
+    const active = { controller, cancel: () => controller.abort() }
+    activePrintJobs.set(jobId, active)
+    try {
+      const record = receipt ? await receipts().begin(jobId, receipt) : undefined
+      const result = await printGdiJob(rawPayload as import('../../shared/print/gdiPrint').GdiPrintJob, controller.signal)
+      return await (record?.(result) ?? result)
+    } catch (error) {
+      return { ok: false, status: 'unknown', message: String(error) }
+    } finally {
+      if (activePrintJobs.get(jobId) === active) activePrintJobs.delete(jobId)
+    }
   })
   ipcMain.handle('printer:query', async (_event, rawPayload: unknown) => {
     let payload: ReturnType<typeof validateCommandPayload>

@@ -2,75 +2,80 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { spawn } from 'node:child_process'
-import { runWindowsPrint } from '@main/printing/windowsPrintWorker'
+import { closeWindowsPrint, configureWindowsPrint, runWindowsPrint } from '@main/printing/windowsPrintWorker'
 
 vi.mock('node:child_process', () => ({ spawn: vi.fn() }))
 
-function fakeWorker() {
+vi.mock('node:fs/promises', () => ({ stat: async () => null, appendFile: vi.fn() }))
+
+function helper() {
+  configureWindowsPrint('mock', 'mock')
   const child = Object.assign(new EventEmitter(), {
     stdout: new PassThrough(), stderr: new PassThrough(), stdin: new PassThrough(),
     exitCode: null, kill: vi.fn()
   })
-  const requests: Array<{ path: string }> = []
-  child.stdin.on('data', chunk => requests.push(JSON.parse(Buffer.from(chunk.toString(), 'base64').toString())))
+  const sent: Buffer[] = []
+  child.stdin.on('data', chunk => sent.push(chunk))
   vi.mocked(spawn).mockReturnValueOnce(child as never)
-  return {
-    child, requests,
-    reply(value: string) { child.stdout.write(Buffer.from('OK:' + value).toString('base64') + '\r\n') }
-  }
+  return { child, sent, reply: (line: string) => child.stdout.write(line + '\r\n') }
 }
 
-describe('Windows printing process', () => {
+describe('native print submission boundary', () => {
   afterEach(() => {
+    closeWindowsPrint()
     vi.useRealTimers()
     vi.clearAllMocks()
   })
 
-  it('serializes jobs, preserves Unicode and skips a canceled queued request', async () => {
-    const first = fakeWorker()
-    const cancel = new AbortController()
-    const a = runWindowsPrint('gdi', '标签.json')
-    const b = runWindowsPrint('raw', 'cancel.bin', 'USB001', cancel.signal)
-    const c = runWindowsPrint('raw', 'next.bin', 'USB001')
-    cancel.abort()
-    await Promise.resolve()
-    expect(first.requests.map(r => r.path)).toEqual(['标签.json'])
-    first.reply('OK:1')
-    await expect(a).resolves.toBe('OK:1')
-    await expect(b).rejects.toMatchObject({ stdout: 'BEFORE_WRITE:' })
-    await vi.waitFor(() => expect(first.requests).toHaveLength(2))
-    expect(first.requests[1].path).toBe('next.bin')
-    first.reply('OK:打印机:4')
-    await expect(c).resolves.toBe('OK:打印机:4')
-    expect(spawn).toHaveBeenCalledTimes(1)
-    first.child.emit('close')
+  it('requires permission before a successful submission', async () => {
+    const { reply, sent } = helper()
+    const job = runWindowsPrint('gdi', Buffer.from('job'), 2)
+    reply('STEP CreateDC')
+    expect(sent).toHaveLength(1)
+    reply('READY')
+    expect(sent[1]).toEqual(Buffer.from([1]))
+    reply('STEP EndDoc')
+    reply('OK 2')
+    await expect(job).resolves.toMatchObject({ ok: true, status: 'accepted' })
   })
 
-  it('does not replay an interrupted write and starts a new process for the next job', async () => {
-    const first = fakeWorker()
-    const second = fakeWorker()
-    const signal = new AbortController()
-    const a = runWindowsPrint('raw', 'a', 'USB001', signal.signal)
-    const b = runWindowsPrint('gdi', 'b')
-    await Promise.resolve()
-    signal.abort()
-    await expect(a).rejects.toThrow('中断')
-    expect(first.child.kill).toHaveBeenCalledOnce()
-    await vi.waitFor(() => expect(second.requests.map(r => r.path)).toEqual(['b']))
-    first.child.emit('close')
-    second.reply('OK:1')
-    await expect(b).resolves.toBe('OK:1')
-    second.child.emit('close')
-  })
-
-  it('terminates stalled requests without retrying', async () => {
+  it.each([false, true])('distinguishes timeouts before and after authorization (%s)', async authorized => {
     vi.useFakeTimers()
-    const first = fakeWorker()
-    const pending = expect(runWindowsPrint('raw', 'stalled')).rejects.toThrow('超时')
-    await vi.advanceTimersByTimeAsync(30001)
-    await pending
-    expect(first.requests).toHaveLength(1)
+    const { child, reply, sent } = helper()
+    const job = runWindowsPrint('gdi', Buffer.from('job'), 1)
+    if (authorized) reply('READY')
+    reply(authorized ? 'STEP StartDoc' : 'STEP ApplyPaper')
+    await vi.advanceTimersByTimeAsync(authorized ? 30001 : 8001)
+    await expect(job).resolves.toMatchObject({
+      ok: false, status: authorized ? 'unknown' : 'failed',
+      message: expect.stringContaining(authorized ? 'StartDoc' : 'ApplyPaper')
+    })
+    reply('READY')
+    expect(sent).toHaveLength(authorized ? 2 : 1)
+    expect(child.kill).toHaveBeenCalledOnce()
     expect(spawn).toHaveBeenCalledOnce()
-    expect(first.child.kill).toHaveBeenCalledOnce()
+  })
+
+  it('does not accept incomplete RAW writes or replay a crashed print', async () => {
+    const a = helper()
+    const partial = runWindowsPrint('raw', Buffer.from('test'), 4)
+    a.reply('READY')
+    a.reply('OK 3')
+    await expect(partial).resolves.toMatchObject({ ok: false, status: 'unknown' })
+    const b = helper()
+    const crashed = runWindowsPrint('gdi', Buffer.from('job'), 1)
+    b.reply('READY')
+    b.child.emit('close', 1)
+    await expect(crashed).resolves.toMatchObject({ status: 'unknown' })
+    expect(spawn).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([false, true])('cancels without reprinting (%s)', async authorized => {
+    const { reply } = helper()
+    const controller = new AbortController()
+    const job = runWindowsPrint('raw', Buffer.from('data'), 4, controller.signal)
+    if (authorized) reply('READY')
+    controller.abort()
+    await expect(job).resolves.toMatchObject({ status: authorized ? 'unknown' : 'canceled' })
   })
 })

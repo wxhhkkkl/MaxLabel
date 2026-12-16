@@ -1,5 +1,7 @@
-const MAX_IMAGE_BYTES = 32 * 1024 * 1024
+import type { LabelDoc, LabelObject } from '../types'
 import { MAX_IMAGE_DECOMPRESSED_BYTES, MAX_IMAGE_PIXELS } from '../../../shared/print/limits'
+
+const MAX_IMAGE_BYTES = 32 * 1024 * 1024
 const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp'])
 
 /** Read an embedded image only after validating both compressed and decoded size. */
@@ -13,21 +15,66 @@ export async function readValidatedImageFile(file: File): Promise<string> {
     reader.onerror = () => reject(new Error('无法读取图片文件'))
     reader.readAsDataURL(file)
   })
-  await validateImageDataUrl(src)
-  return src
+  return prepareEmbeddedImage(src)
 }
 
 export async function validateImageDataUrl(src: string): Promise<void> {
-  await new Promise<void>((resolve, reject) => {
+  await validatedImage(src)
+}
+
+async function validatedImage(src: string): Promise<HTMLImageElement> {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
     const probe = new Image()
     probe.onload = () => {
       if (probe.naturalWidth <= 0 || probe.naturalHeight <= 0) reject(new Error('图片尺寸无效'))
       else if (probe.naturalWidth * probe.naturalHeight > MAX_IMAGE_PIXELS) reject(new Error('图片像素尺寸过大（最大 4000 万像素）'))
-      else resolve()
+      else resolve(probe)
     }
     probe.onerror = () => reject(new Error('图片内容无法解码'))
     probe.src = src
   })
+}
+
+// Only replace the embedded bytes. Keep original pixel dimensions and placement.
+export function smallerPng(image: CanvasImageSource, width: number, height: number, originalLength: number): string | undefined {
+  if (!width || !height || width * height > MAX_IMAGE_PIXELS) return
+  const canvas = document.createElement('canvas')
+  try {
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    ctx.drawImage(image, 0, 0)
+    const png = canvas.toDataURL('image/png')
+    if (png.startsWith('data:image/png;base64,') && png.length < originalLength) return png
+  } catch {
+    // Low memory or unsupported canvas size. Keep the validated original.
+  } finally {
+    canvas.width = canvas.height = 0
+  }
+}
+
+const isBmp = (src: string) => /^data:image\/(?:x-ms-)?bmp;base64,/i.test(src)
+
+export async function prepareEmbeddedImage(src: string): Promise<string> {
+  const image = await validatedImage(src)
+  if (!isBmp(src)) return src
+  return smallerPng(image, image.naturalWidth, image.naturalHeight, src.length) ?? src
+}
+
+/** Called on a newly parsed document, before opening its first editor tab. */
+export async function optimizeDocumentImages(doc: LabelDoc): Promise<void> {
+  const cache = new Map<string, string>()
+  async function visit(objects: LabelObject[]) {
+    for (const object of objects) {
+      if (object.type === 'group') await visit(object.children)
+      if (object.type !== 'image' || (object.imgType && object.imgType !== 'embed') || object.cloudImage || !isBmp(object.src)) continue
+      const src = object.src
+      if (!cache.has(src)) cache.set(src, await prepareEmbeddedImage(src).catch(() => src))
+      object.src = cache.get(src)!
+    }
+  }
+  await visit(doc.objects)
 }
 
 async function decodeImage(src: string): Promise<HTMLImageElement> {

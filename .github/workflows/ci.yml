@@ -24,7 +24,10 @@ jobs:
           path: ~/AppData/Local/electron/Cache
           key: electron-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}
           restore-keys: electron-${{ runner.os }}-
+      - run: python -m pip install ziglang==0.13.0
       - run: npm ci
+      - run: npm run build:print -- ia32
+      - run: npm run build:print -- x64
       - run: npm run typecheck
       - run: npm run typecheck:test
       - name: Fast test gate (2 minute budget)
