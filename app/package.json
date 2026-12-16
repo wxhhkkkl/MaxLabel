@@ -1,6 +1,6 @@
 {
   "name": "maxlabel",
-  "version": "1.4.5",
+  "version": "1.4.6",
   "description": "MaxLabel —— 桌面端条码标签设计打印软件（LabelShop 操作兼容）",
   "main": "./out/main/index.js",
   "author": "MaxLabel",
@@ -79,7 +79,12 @@
     "asar": true,
     "npmRebuild": true,
     "win": {
-      "extraResources": [{ "from": "native/bin/${arch}/MaxLabelPrint.exe", "to": "MaxLabelPrint.exe" }],
+      "extraResources": [
+        {
+          "from": "native/bin/${arch}/MaxLabelPrint.exe",
+          "to": "MaxLabelPrint.exe"
+        }
+      ],
       "icon": "build/icon.png",
       "target": [
         {
