@@ -48,7 +48,7 @@ npx electron-builder --win nsis --ia32 --publish never --config.forceCodeSigning
 
 产物：
 
-- `app/release-win7/MaxLabel-Win7-Setup-1.4.5.exe`（ia32）
+- `app/release-win7/MaxLabel-Win7-Setup-1.4.6.exe`（ia32）
 - `app/release-win7/latest.yml`（对应 `/updates/win7/`）
 - `app/release-win7/win-ia32-unpacked/`（可独立启动）
 
