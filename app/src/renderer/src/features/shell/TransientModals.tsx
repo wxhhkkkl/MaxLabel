@@ -43,9 +43,10 @@ export function EnterpriseRenewNotice({ onClose }: { onClose: () => void }) {
 export function PrintOutOfBoundsNotice({ count, onCancel, onContinue }: {
   count: number
   onCancel: () => void
-  onContinue: () => void
+  onContinue: (neverRemind: boolean) => void
 }) {
   const { t } = useI18n()
+  const [neverRemind, setNeverRemind] = useState(false)
   return (
     <div
       data-testid="print-out-of-bounds-notice"
@@ -56,11 +57,15 @@ export function PrintOutOfBoundsNotice({ count, onCancel, onContinue }: {
       <div style={{ background: '#fff', padding: 20, borderRadius: 12, width: 420, maxWidth: '92vw', boxShadow: '0 8px 40px rgba(0,0,0,0.3)' }} onClick={(event) => event.stopPropagation()}>
         <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}>{t('print.outOfBoundsTitle')}</div>
         <p style={{ margin: '0 0 18px', fontSize: 13, lineHeight: 1.7, color: '#333' }}>{t('print.outOfBoundsMessage', { count })}</p>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16, fontSize: 13, color: '#333', cursor: 'pointer' }}>
+          <input data-testid="print-out-of-bounds-never" type="checkbox" checked={neverRemind} onChange={(event) => setNeverRemind(event.target.checked)} style={{ width: 16, height: 16, margin: 0, cursor: 'pointer' }} />
+          <span>{t('print.outOfBoundsDoNotRemind')}</span>
+        </label>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <button type="button" data-testid="print-out-of-bounds-cancel" onClick={onCancel} style={{ padding: '7px 16px', borderRadius: 5, border: '1px solid #D5D4CD', background: '#fff', cursor: 'pointer', fontSize: 13, fontFamily: 'inherit' }}>
             {t('common.cancel')}
           </button>
-          <button type="button" data-testid="print-out-of-bounds-continue" onClick={onContinue} style={{ padding: '7px 16px', borderRadius: 5, border: '1px solid #2E6E93', background: '#2E6E93', color: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 600, fontFamily: 'inherit' }}>
+          <button type="button" data-testid="print-out-of-bounds-continue" onClick={() => onContinue(neverRemind)} style={{ padding: '7px 16px', borderRadius: 5, border: '1px solid #2E6E93', background: '#2E6E93', color: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 600, fontFamily: 'inherit' }}>
             {t('print.outOfBoundsContinue')}
           </button>
         </div>

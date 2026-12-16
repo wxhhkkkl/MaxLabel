@@ -1735,16 +1735,24 @@ export default function App() {
 
   /** 打印前统一入口：有元素越出标签时先提醒，确认后才真正开始打印。 */
   const requestPrint = (test: boolean, countOverride?: number, values: Record<string, string> = keyboardValues) => {
-    if (outOfBoundsCount > 0) {
+    if (outOfBoundsCount > 0 && !options.skipOutOfBoundsWarning) {
       setPrintWarning({ test, count: countOverride, values })
       return
     }
     void doPrint(test, values, countOverride)
   }
 
-  const confirmPrintWarning = () => {
+  const confirmPrintWarning = (neverRemind: boolean) => {
     const pending = printWarning
     setPrintWarning(null)
+    if (neverRemind) {
+      setOptions((prev) => {
+        if (prev.skipOutOfBoundsWarning) return prev
+        const next = { ...prev, skipOutOfBoundsWarning: true }
+        saveOptions(next)
+        return next
+      })
+    }
     if (pending) void doPrint(pending.test, pending.values, pending.count)
   }
 

@@ -1,12 +1,29 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC_CHANNELS, type CommandPayload, type MallLoginPayload, type MaxLabelAPI, type PrinterQueryPayload, type ShareFolderMemberPermission } from '../shared/ipcContract'
 
+let previewPageListener: ((request: { id: string; index: number }) => void) | undefined
+ipcRenderer.on(IPC_CHANNELS.previewPageRequest, (_event, raw: unknown) => {
+  if (!raw || typeof raw !== 'object') return
+  const request = raw as { id?: unknown; index?: unknown }
+  if (typeof request.id !== 'string' || !request.id || typeof request.index !== 'number' || !Number.isInteger(request.index) || request.index < 0) return
+  previewPageListener?.({ id: request.id, index: request.index })
+})
+
 const api: MaxLabelAPI = {
   printLabel: (payload, jobId, receipt) =>
     ipcRenderer.invoke(IPC_CHANNELS.printLabel, payload, jobId, receipt),
   nativeTextRasterize: (payload) => ipcRenderer.invoke(IPC_CHANNELS.nativeTextRasterize, payload),
-  previewOpen: (payload: { dataUrl?: string; pages?: string[]; widthMm: number; heightMm: number; truncated?: boolean; language?: 'zh-CN' | 'en-US' }) =>
+  previewOpen: (payload: { dataUrl?: string; pages?: string[]; pageCount?: number; widthMm: number; heightMm: number; truncated?: boolean; language?: 'zh-CN' | 'en-US' }) =>
     ipcRenderer.invoke(IPC_CHANNELS.previewOpen, payload),
+  onPreviewPageRequest: (callback) => {
+    previewPageListener = callback
+    return () => { if (previewPageListener === callback) previewPageListener = undefined }
+  },
+  respondPreviewPage: (requestId, ok, value) => {
+    if (typeof requestId === 'string' && requestId && typeof ok === 'boolean' && typeof value === 'string') {
+      ipcRenderer.send(IPC_CHANNELS.previewPageResponse, { id: requestId, ok, value })
+    }
+  },
   printCommand: (payload, jobId, receipt) => ipcRenderer.invoke(IPC_CHANNELS.printCommand, payload, jobId, receipt),
   printGdiNative: (payload, jobId, receipt) => ipcRenderer.invoke(IPC_CHANNELS.printGdi, payload, jobId, receipt),
   stagePrintCommand: (jobId, batch) => ipcRenderer.invoke(IPC_CHANNELS.printStage, jobId, batch),

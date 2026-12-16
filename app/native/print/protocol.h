@@ -4,6 +4,7 @@
 #define NOMINMAX
 #define UNICODE
 #include <windows.h>
+#include <objbase.h>
 #include <gdiplus.h>
 #include <math.h>
 #include <shellapi.h>

@@ -446,6 +446,52 @@ export async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi:
 }
 
 /**
+ * 图片对象的彩色 PNG（仅原生 GDI 彩色打印机使用）。
+ * 与 objectToMonoBitmap 共用包围盒、可打印区遮罩和裁剪范围，尺寸必须与单色位图一致；
+ * 透明/纸张区域在 renderLabel 中已经合成到白底。
+ */
+export async function objectToColorPng(
+  primitive: ResolvedPrintPrimitive,
+  dpi: number,
+  scene: ResolvedPrintScene,
+  onQualityWarning?: (message: string) => void,
+  printer?: PrinterConfig
+): Promise<{ dataUrl: string; width: number; height: number; originXMm: number; originYMm: number } | null> {
+  if (primitive.kind !== 'image') return null
+  const object = materializeScenePrimitive(primitive)
+  const clip = primitive.clipCell
+    ? { x: primitive.clipCell.x, y: primitive.clipCell.y, w: primitive.clipCell.widthMm, h: primitive.clipCell.heightMm }
+    : { x: 0, y: 0, w: scene.widthMm, h: scene.heightMm }
+  const padding = Math.max(BITMAP_PADDING_MM, strokeWidthOf(object))
+  const bounds = await objectBitmapBoundsMm(object, padding, primitive.context, printer)
+  const local = { ...object, x: object.x - bounds.x, y: object.y - bounds.y }
+  const canvas = await renderLabel({
+    version: 1, name: 'bitmap', widthMm: bounds.w, heightMm: bounds.h, objects: [local],
+    colorIndexTable: scene.colorIndexTable ? [...scene.colorIndexTable] : undefined
+  }, { dpi, ctx: primitive.context, printer, monochromeImages: false, onQualityWarning })
+  applyPrintableMask(canvas, bounds, dpi, scene)
+  const dpm = dpi / 25.4
+  const ox = bounds.x
+  const oy = bounds.y
+  const left = Math.max(0, Math.round((clip.x - ox) * dpm))
+  const top = Math.max(0, Math.round((clip.y - oy) * dpm))
+  const right = Math.min(canvas.width, Math.round((clip.x + clip.w - ox) * dpm))
+  const bottom = Math.min(canvas.height, Math.round((clip.y + clip.h - oy) * dpm))
+  if (right - left < 1 || bottom - top < 1) return null
+  const width = right - left
+  const height = bottom - top
+  const cropped = document.createElement('canvas')
+  cropped.width = width
+  cropped.height = height
+  const context = cropped.getContext('2d')
+  if (!context) return null
+  context.drawImage(canvas, left, top, width, height, 0, 0, width, height)
+  const dataUrl = cropped.toDataURL('image/png')
+  if (!dataUrl.startsWith('data:image/png;base64,')) return null
+  return { dataUrl, width, height, originXMm: ox + left / dpm, originYMm: oy + top / dpm }
+}
+
+/**
  * 条码人读文字位图：用画布同款字体渲染并裁出文字区域。
  *
  * 原生 TSPL 的 `TEXT` 只能按打印机固件字宽估算位置；汉印/TSC 等机型字宽不同，

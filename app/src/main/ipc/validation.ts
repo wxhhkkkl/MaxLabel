@@ -413,18 +413,25 @@ export function validateCommandPayload(payload: unknown): CommandPayload {
   return { segments: safeSegments, text, encoding, port: validatePort(value.port) }
 }
 
-export function validatePreviewPayload(payload: unknown): { dataUrl?: string; pages?: string[]; widthMm: number; heightMm: number; truncated?: boolean; language?: 'zh-CN' | 'en-US' } {
+export function validatePreviewPayload(payload: unknown): { dataUrl?: string; pages?: string[]; pageCount?: number; widthMm: number; heightMm: number; truncated?: boolean; language?: 'zh-CN' | 'en-US' } {
   if (!payload || typeof payload !== 'object') throw new Error('预览参数无效')
   const value = payload as Record<string, unknown>
   if (Array.isArray(value.pages) && value.pages.length > MAX_PREVIEW_PAGES) throw new Error(`预览页数超过 ${MAX_PREVIEW_PAGES} 页限制`)
   const pages = Array.isArray(value.pages) ? value.pages.map((item) => validateDataUrl(item, '预览图片')) : undefined
   const dataUrl = value.dataUrl === undefined ? undefined : validateDataUrl(value.dataUrl, '预览图片')
-  if (!pages?.length && !dataUrl) throw new Error('预览图片为空')
+  let pageCount: number | undefined
+  if (value.pageCount !== undefined) {
+    if (typeof value.pageCount !== 'number' || !Number.isInteger(value.pageCount) || value.pageCount < 1 || value.pageCount > MAX_PREVIEW_PAGES) throw new Error('预览页数无效')
+    pageCount = value.pageCount
+    if ((pages?.length ?? 0) > pageCount) throw new Error('预览页数无效')
+  }
+  if (!pages?.length && !dataUrl && pageCount === undefined) throw new Error('预览图片为空')
   const totalBytes = (pages ?? []).reduce((sum, page) => sum + Buffer.byteLength(page), dataUrl ? Buffer.byteLength(dataUrl) : 0)
   if (totalBytes > MAX_PREVIEW_DATA_BYTES) throw new Error(`预览数据超过 ${Math.round(MAX_PREVIEW_DATA_BYTES / 1024 / 1024)} MB 限制`)
   return {
     dataUrl,
     pages,
+    ...(pageCount === undefined ? {} : { pageCount }),
     widthMm: finiteInRange(value.widthMm, '预览宽度', 0.1, 2000),
     heightMm: finiteInRange(value.heightMm, '预览高度', 0.1, 2000),
     ...(value.truncated === undefined ? {} : { truncated: value.truncated === true }),

@@ -4,6 +4,7 @@ import { pageCells, cellContext, pageSizeMm } from '../../../src/renderer/src/re
 import { renderLabel } from '../../../src/renderer/src/print/renderLabel'
 import { renderLabelSvg } from '../../../src/renderer/src/print/renderLabelSvg'
 import { prepareBitmapsForScene, textToMonoBitmap } from '../../../src/renderer/src/print/bitmapSource'
+import { buildGdiPrintJob } from '../../../src/renderer/src/print/gdiJob'
 import { rotatedObjectBounds } from '../../../src/shared/print/bounds'
 import { buildCommands } from '../../../src/shared/print/engine'
 import { primitiveNeedsRasterization } from '../../../src/shared/print/capabilities'
@@ -964,6 +965,42 @@ export async function run() {
     } finally {
       scope.maxlabel = original
     }
+  }
+  // ---- 原生 GDI：图片对象附带彩色 PNG，文字/条码仍是单色位图 ----
+  {
+    const imageCanvas = document.createElement('canvas')
+    imageCanvas.width = 8
+    imageCanvas.height = 8
+    const imageCtx = imageCanvas.getContext('2d')!
+    imageCtx.fillStyle = '#00ff00'
+    imageCtx.fillRect(0, 0, 8, 8)
+    const colorDoc: LabelDoc = {
+      version: 1, name: 'gdi color', widthMm: 20, heightMm: 10,
+      objects: [
+        { id: 'img', type: 'image', x: 1, y: 1, w: 8, h: 8, rotation: 0, backgroundTransparent: false, src: imageCanvas.toDataURL('image/png') },
+        { id: 'txt', type: 'text', x: 10, y: 2, w: 8, h: 4, rotation: 0, fontFamily: 'Arial', fontSize: 3,
+          bold: false, align: 'left', color: '#000000', textType: 'single', source: { kind: 'constant', value: 'A' } }
+      ]
+    }
+    const scene = resolvePrintScene(colorDoc, ctx)
+    const printer = { ...defaultPrinterConfig(), dpi: 203, printerName: 'Test' }
+    const job = await buildGdiPrintJob([{ scene, copies: 1 }], printer, { widthMm: 20, heightMm: 10 })
+    const imageOp = job.pages[0].ops.find((op) => op.kind === 'image') as { colorDataUrl?: string; dataUrl: string } | undefined
+    const textOp = job.pages[0].ops.find((op) => op.kind === 'text')
+    check(imageOp?.dataUrl.startsWith('data:image/bmp;base64,'), 'GDI image keeps its 1-bit fallback bitmap')
+    check(imageOp?.colorDataUrl?.startsWith('data:image/png;base64,'), 'GDI color image emits a color PNG')
+    const colorImage = new Image()
+    const colorLoaded = new Promise<void>((resolve, reject) => { colorImage.onload = () => resolve(); colorImage.onerror = () => reject(new Error('color PNG decode failed')) })
+    colorImage.src = imageOp?.colorDataUrl ?? ''
+    await colorLoaded
+    const probe = document.createElement('canvas')
+    probe.width = colorImage.naturalWidth
+    probe.height = colorImage.naturalHeight
+    const probeCtx = probe.getContext('2d')!
+    probeCtx.drawImage(colorImage, 0, 0)
+    const [r, g, b] = probeCtx.getImageData(4, 4, 1, 1).data
+    check(r === 0 && g === 255 && b === 0, `GDI color PNG preserves the original RGB pixels (${r},${g},${b} @ ${probe.width}x${probe.height})`)
+    check(textOp?.kind === 'text', 'GDI text stays native drawing')
   }
   let sizeRejected = false
   try { await barcodeToDataURL('code128', 'ABC12345', 12, { showText: true, humanTextStyle: { fontSize: 1000, fontWidthScale: 10 } }) }

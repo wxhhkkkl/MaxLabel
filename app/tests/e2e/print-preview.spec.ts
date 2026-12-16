@@ -28,6 +28,41 @@ test('opens the print preview window and renders one page', async () => {
   }
 })
 
+test('loads later preview pages on demand when navigating', async () => {
+  const fixture = await makeFixtureTemplate()
+  const launched = await launchApp({ MAXLABEL_OPEN_PATH: fixture.path })
+  try {
+    const w = launched.window
+    await openFixture(w)
+    await w.locator('[data-testid="toolbar"] [title="打印"]').click()
+    await w.locator('[data-testid="print-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="print-dialog-count"]').fill('3')
+    const opening = launched.app.waitForEvent('window', { timeout: 15_000 })
+    await w.locator('[data-testid="print-dialog-preview"]').click()
+    const preview = await opening
+    await preview.waitForLoadState('domcontentloaded')
+    await expect(preview.locator('#ppage')).toHaveText('1/3', { timeout: 15_000 })
+    const first = preview.locator('.page').nth(0).locator('img')
+    await expect.poll(() => first.evaluate((element) => (element as HTMLImageElement).naturalWidth), { timeout: 15_000 }).toBeGreaterThan(0)
+    const second = preview.locator('.page').nth(1).locator('img')
+    expect(await second.evaluate((element) => (element as HTMLImageElement).getAttribute('src'))).toBeNull()
+
+    await preview.locator('#pnext').click()
+    await expect(preview.locator('#ppage')).toHaveText('2/3')
+    await expect.poll(() => second.evaluate((element) => (element as HTMLImageElement).naturalWidth), { timeout: 15_000 }).toBeGreaterThan(0)
+    expect(await second.evaluate((element) => (element as HTMLImageElement).src)).toContain('p1.png')
+
+    await preview.locator('#pprev').click()
+    await expect(preview.locator('#ppage')).toHaveText('1/3')
+    const closed = preview.waitForEvent('close', { timeout: 10_000 })
+    await preview.locator('#pclose').click()
+    await closed
+  } finally {
+    await launched.close()
+    await rm(fixture.dir, { recursive: true, force: true }).catch(() => undefined)
+  }
+})
+
 test('omits objects marked 不打印输出 by default', async () => {
   const launched = await launchApp()
   const w = launched.window

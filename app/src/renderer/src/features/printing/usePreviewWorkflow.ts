@@ -5,7 +5,7 @@ import type { LabelDoc, PrinterConfig } from '../../../../shared/domain'
 import { translate } from '../../../../shared/i18n/translate'
 import type { Language } from '../../../../shared/i18n/types'
 import { localizeErrorText } from '../../../../shared/i18n/errors.en-US'
-import { renderPrintPreviewPages } from './printPreviewService'
+import { createPrintPreviewSession } from './printPreviewService'
 import { ScaleResolutionError, scaleErrorMessage } from '../scale/resolveWeights'
 
 interface PreviewWorkflowInput {
@@ -50,23 +50,37 @@ export function usePreviewWorkflow(beginAsyncOperation: () => AsyncOperation) {
     input.setBusy(true)
     const done = (async () => {
       try {
-        const preview = await renderPrintPreviewPages({ doc, tab, printer: input.printer, autoCount: input.autoCount, advanced: input.advanced, firstCopies: input.firstCopies, keyboardValues: input.keyboardValues, allowScript: input.allowScript, includeSuppressed: input.includeSuppressed, autoRotateOutput: input.autoRotateOutput, language: input.language, signal: controller.signal })
+        const session = await createPrintPreviewSession({ doc, tab, printer: input.printer, autoCount: input.autoCount, advanced: input.advanced, firstCopies: input.firstCopies, keyboardValues: input.keyboardValues, allowScript: input.allowScript, includeSuppressed: input.includeSuppressed, autoRotateOutput: input.autoRotateOutput, language: input.language, signal: controller.signal })
         if (!isFresh()) return
-        if (!preview.pages.length) {
+        if (!session.pageCount) {
           input.setStatus(tr('print.preview.noImage'))
           return
         }
+        const first = await session.renderPage(0)
+        if (!isFresh()) return
+        if (session.truncated) input.setStatus(tr('print.preview.truncated'))
+        // Preparation is complete. The IPC reply carries the user's choice when the window closes.
+        input.setBusy(false)
+        operation.cancel()
+        const canLazy = typeof window.maxlabel.onPreviewPageRequest === 'function' && typeof window.maxlabel.respondPreviewPage === 'function'
+        const pages = canLazy ? [first] : [first, ...(await Promise.all(Array.from({ length: session.pageCount - 1 }, (_, index) => session.renderPage(index + 1))))]
+        const unregister = canLazy
+          ? window.maxlabel.onPreviewPageRequest((request) => {
+            void session.renderPage(request.index).then(
+              (dataUrl) => window.maxlabel.respondPreviewPage(request.id, true, dataUrl),
+              (error) => window.maxlabel.respondPreviewPage(request.id, false, error instanceof Error ? error.message : String(error))
+            )
+          })
+          : undefined
         try {
-          if (preview.truncated) input.setStatus(tr('print.preview.truncated'))
-          // Preparation is complete. The IPC reply carries the user's choice when the window closes.
-          input.setBusy(false)
-          operation.cancel()
-          const result = await window.maxlabel.previewOpen({ pages: preview.pages, widthMm: preview.widthMm, heightMm: preview.heightMm, truncated: preview.truncated, language: input.language })
+          const result = await window.maxlabel.previewOpen({ pages, ...(canLazy ? { pageCount: session.pageCount } : {}), widthMm: session.widthMm, heightMm: session.heightMm, truncated: session.truncated, language: input.language })
           if (controller.signal.aborted) return
           if (result.printRequested) input.onPrintRequested()
-          if (!result.ok && input.tabsRef.current.find((item) => item.key === tab.key)?.revision === tab.revision) input.setPreviewUrl(preview.pages[0])
+          if (!result.ok && input.tabsRef.current.find((item) => item.key === tab.key)?.revision === tab.revision) input.setPreviewUrl(first)
         } catch {
-          if (!controller.signal.aborted && input.tabsRef.current.find((item) => item.key === tab.key)?.revision === tab.revision) input.setPreviewUrl(preview.pages[0])
+          if (!controller.signal.aborted && input.tabsRef.current.find((item) => item.key === tab.key)?.revision === tab.revision) input.setPreviewUrl(first)
+        } finally {
+          unregister?.()
         }
       } catch (error) {
         if (!operation.isCurrent()) return

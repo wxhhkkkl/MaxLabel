@@ -21,7 +21,7 @@ function encodedBytes(value: string): number {
   return new TextEncoder().encode(value).byteLength
 }
 
-export async function renderPrintPreviewPages(input: {
+export interface PrintPreviewInput {
   doc: LabelDoc
   tab: DocTab
   printer: PrinterConfig
@@ -35,7 +35,22 @@ export async function renderPrintPreviewPages(input: {
   autoRotateOutput: boolean
   language?: Language
   signal?: AbortSignal
-}): Promise<{ pages: string[]; widthMm: number; heightMm: number; truncated: boolean }> {
+}
+
+export interface PrintPreviewSession {
+  widthMm: number
+  heightMm: number
+  truncated: boolean
+  pageCount: number
+  /** 按需渲染一页（0 起始）；同一会话内缓存已生成的页面。 */
+  renderPage(index: number): Promise<string>
+}
+
+/**
+ * 准备预览会话：解析打印计划与场景，但不渲染任何页面图片；
+ * 预览窗口翻到哪一页才调用 renderPage 渲染哪一页。
+ */
+export async function createPrintPreviewSession(input: PrintPreviewInput): Promise<PrintPreviewSession> {
   const { tab, printer } = input
   // 预览不画打印专用边框：GDI 会按驱动实际可打印区域重新定位，预览无法准确表示；
   // 用户也不需要在这里看到输出装饰。
@@ -51,6 +66,13 @@ export async function renderPrintPreviewPages(input: {
   const datasetView = activeDatasetView(doc, tab.datasetName)
   const hasDb = datasetView.rows.length > 0
   const cellsPerPage = layoutCount(layout)
+  const emptySession = (truncated: boolean): PrintPreviewSession => {
+    const size = pageSizeMm(doc, layout)
+    return {
+      ...size, truncated, pageCount: 0,
+      renderPage: () => Promise.reject(new Error('预览页序号无效'))
+    }
+  }
   // A preview performs exactly one sample read; the value is reused for every
   // previewed label and never consumes the readings reserved for printing.
   const sampledScaleValues = !input.scaleValues && hasWeighSources(doc, input.includeSuppressed)
@@ -63,7 +85,7 @@ export async function renderPrintPreviewPages(input: {
       : Math.max(1, tab.count)
   const initialContext = createPrintContext({ doc, printer, copies: tab.copies, count: requestedCount, keyboardValues: input.keyboardValues, scaleValues: sampledScaleValues ?? input.scaleValues, recordIndex: tab.recordIdx, labelIndex: 1, datasetName: tab.datasetName, allowScript: input.allowScript })
   const beginContext = runGlobalScript(doc.globalScript, initialContext, 1)
-  if (input.allowScript && doc.globalScript && beginContext.totalLabels <= 0) return { pages: [], ...pageSizeMm(doc, layout), truncated: false }
+  if (input.allowScript && doc.globalScript && beginContext.totalLabels <= 0) return emptySession(false)
   const scriptTotal = beginContext.totalLabelsOverridden ? beginContext.totalLabels : undefined
   if (scriptTotal !== undefined) requestedCount = scriptTotal
   const fullPlan = buildCompactPrintPlan({
@@ -83,7 +105,7 @@ export async function renderPrintPreviewPages(input: {
   const plan = { ...fullPlan, pages: previewPages, physicalPageCount: previewPages.length, physicalLabelCount: previewPhysicalLabelCount }
   const truncated = fullPlan.physicalPageCount > previewPages.length
   const firstCell = plan.pages[0]?.cells[0]
-  if (!firstCell) return { pages: [], ...pageSizeMm(doc, layout), truncated }
+  if (!firstCell) return emptySession(truncated)
   const total = Math.max(1, fullPlan.logicalLabelCount)
   const scaleValues = sampledScaleValues
     ? Object.fromEntries(Object.entries(sampledScaleValues).map(([label, values]) => [label, Array.from({ length: total }, () => values[0] ?? '')]))
@@ -92,18 +114,38 @@ export async function renderPrintPreviewPages(input: {
   baseContext.totalLabels = fullPlan.physicalLabelCount
   const resolvedJob = resolvePrintJob(doc, baseContext, layout, plan, { includeSuppressed: input.includeSuppressed, finishScript: !truncated })
   const renderDpi = printerCapabilities(printer).coordinateDpi
-  const pages: string[] = []
-  let totalBytes = 0
-  for (const page of resolvedJob.pages) {
-    if (input.signal?.aborted) throw new Error('预览已取消')
-    // 预览不额外描标签轮廓，保持和实际内容一致的干净画面。
-    const dataUrl = await renderLabelDataUrl(doc, { dpi: renderDpi, printer, layout, scene: page.scene, includeSuppressed: input.includeSuppressed, outline: false, nativeText: nativeTextPrintEnabled() })
-    totalBytes += encodedBytes(dataUrl)
-    if (totalBytes > MAX_PREVIEW_DATA_BYTES) throw new Error(`预览数据超过 ${Math.round(MAX_PREVIEW_DATA_BYTES / 1024 / 1024)} MB，请缩小预览范围或降低打印分辨率`)
-    pages.push(dataUrl)
-  }
   const size = pageSizeMm(doc, layout)
-  return { pages, widthMm: size.widthMm, heightMm: size.heightMm, truncated }
+  const cache = new Map<number, string>()
+  let totalBytes = 0
+  let queue: Promise<unknown> = Promise.resolve()
+  const renderPage = (index: number): Promise<string> => {
+    if (!Number.isInteger(index) || index < 0 || index >= resolvedJob.pages.length) return Promise.reject(new Error('预览页序号无效'))
+    const cached = cache.get(index)
+    if (cached) return Promise.resolve(cached)
+    const task = queue.then(async () => {
+      const existing = cache.get(index)
+      if (existing) return existing
+      if (input.signal?.aborted) throw new Error('预览已取消')
+      // 预览不额外描标签轮廓，保持和实际内容一致的干净画面。
+      const dataUrl = await renderLabelDataUrl(doc, { dpi: renderDpi, printer, layout, scene: resolvedJob.pages[index].scene, includeSuppressed: input.includeSuppressed, outline: false, nativeText: nativeTextPrintEnabled() })
+      const bytes = encodedBytes(dataUrl)
+      if (totalBytes + bytes > MAX_PREVIEW_DATA_BYTES) throw new Error(`预览数据超过 ${Math.round(MAX_PREVIEW_DATA_BYTES / 1024 / 1024)} MB，请缩小预览范围或降低打印分辨率`)
+      totalBytes += bytes
+      cache.set(index, dataUrl)
+      return dataUrl
+    })
+    queue = task.then(() => undefined, () => undefined)
+    return task
+  }
+  return { ...size, truncated, pageCount: resolvedJob.pages.length, renderPage }
+}
+
+/** 预渲染全部预览页（兼容旧调用/测试）；正式预览窗口请使用 createPrintPreviewSession 按需取页。 */
+export async function renderPrintPreviewPages(input: PrintPreviewInput): Promise<{ pages: string[]; widthMm: number; heightMm: number; truncated: boolean }> {
+  const session = await createPrintPreviewSession(input)
+  const pages: string[] = []
+  for (let index = 0; index < session.pageCount; index++) pages.push(await session.renderPage(index))
+  return { pages, widthMm: session.widthMm, heightMm: session.heightMm, truncated: session.truncated }
 }
 
 export async function buildExportCommand(input: {

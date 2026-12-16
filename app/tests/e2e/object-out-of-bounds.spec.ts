@@ -67,3 +67,46 @@ test('新建文本框贴合文字，不再固定 40mm', async () => {
     await launched.close()
   }
 })
+
+test('勾选以后不再提醒后，后续打印跳过越界提示', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    await launched.app.evaluate(({ ipcMain }) => {
+      for (const channel of ['print-label', 'print:command', 'print:gdi']) {
+        ipcMain.removeHandler(channel)
+        ipcMain.handle(channel, () => ({ ok: true, status: 'accepted' }))
+      }
+    })
+    await w.locator('[data-testid="toolbar"] button[title="新建标签模版"]').click()
+    await w.locator('[data-testid="new-label-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="new-label-select"]').click()
+    await expect(w.locator('[data-testid="toolbar"]')).toBeVisible({ timeout: 10_000 })
+
+    await w.locator('[data-tool="text"]').click()
+    await w.locator('canvas').first().click({ position: { x: 300, y: 300 }, force: true })
+    await w.waitForTimeout(300)
+    await w.keyboard.press('Alt+Enter')
+    await w.locator('[data-testid="object-props-tab-general"]').click()
+    await w.locator('[data-testid="obj-x"]').fill('90')
+    await w.locator('[data-testid="object-props-ok"]').click()
+    await expect(w.locator('[data-testid="object-out-of-bounds"]')).toHaveCount(1)
+
+    await w.locator('[data-testid="print-submit"]').click()
+    await expect(w.locator('[data-testid="print-out-of-bounds-notice"]')).toBeVisible()
+    const never = w.locator('[data-testid="print-out-of-bounds-never"]')
+    await expect(never).not.toBeChecked()
+    await never.check()
+    await w.locator('[data-testid="print-out-of-bounds-continue"]').click()
+    await expect(w.locator('[data-testid="print-out-of-bounds-notice"]')).toHaveCount(0)
+    await expect.poll(() => w.evaluate(() => JSON.parse(localStorage.getItem('maxlabel.options') || '{}').skipOutOfBoundsWarning)).toBe(true)
+    await w.waitForTimeout(800)
+
+    // 再次打印同一越界模板：不再弹出提醒，直接进入打印流程。
+    await w.locator('[data-testid="print-submit"]').click()
+    await w.waitForTimeout(300)
+    await expect(w.locator('[data-testid="print-out-of-bounds-notice"]')).toHaveCount(0)
+  } finally {
+    await launched.close()
+  }
+})

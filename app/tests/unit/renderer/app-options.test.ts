@@ -35,6 +35,11 @@ describe('AppOptions normalisation and persistence', () => {
     expect(DEFAULTS.lastOpenTemplateSource).toBe('local')
     expect(normalizeAppOptions({ lastOpenTemplateSource: 'enterprise' }).lastOpenTemplateSource).toBe('enterprise')
     expect(normalizeAppOptions({ lastOpenTemplateSource: 'bogus' }).lastOpenTemplateSource).toBe('local')
+    // 「超出标签范围」提醒默认开启；勾选「以后不再提醒」后存为 true。
+    expect(DEFAULTS.skipOutOfBoundsWarning).toBe(false)
+    expect(normalizeAppOptions({}).skipOutOfBoundsWarning).toBe(false)
+    expect(normalizeAppOptions({ skipOutOfBoundsWarning: true }).skipOutOfBoundsWarning).toBe(true)
+    expect(normalizeAppOptions({ skipOutOfBoundsWarning: 'yes' }).skipOutOfBoundsWarning).toBe(false)
     // 「不打印输出」默认生效：新装不输出非打印对象，只有显式勾选「输出非打印对象」才覆盖。
     expect(DEFAULTS.printNonPrintable).toBe(false)
     expect(normalizeAppOptions({}).printNonPrintable).toBe(false)

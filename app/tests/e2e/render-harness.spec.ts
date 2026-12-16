@@ -23,6 +23,7 @@ test('renders pixels, paper shapes and bitmap-cache invalidation', async () => {
     expect(results.length).toBeGreaterThan(50)
     expect(results.some((line) => line.includes('bitmap cache'))).toBe(true)
     expect(results.some((line) => line.includes('pixel'))).toBe(true)
+    expect(results.filter((line) => line.includes('GDI color')).length).toBeGreaterThanOrEqual(2)
   } finally {
     await launched.close()
   }
