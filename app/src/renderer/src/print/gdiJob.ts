@@ -12,7 +12,7 @@ import type { GdiOp, GdiPrintJob, GdiPrintPage, GdiRectOp } from '../../../share
 import { gdiFontFamily, nativeTextEligible } from '../../../shared/print/nativeText'
 import { PRINT_BORDER_ID, PRINT_BORDER_INSET_MM } from '../../../shared/print/layout'
 import type { ResolvedPrintPrimitive, ResolvedPrintScene } from '../../../shared/print/scene'
-import { objectToMonoBitmap } from './bitmapSource'
+import { objectToColorPng, objectToMonoBitmap } from './bitmapSource'
 import { withPrinterDisplayFont } from '../rendering/fabricObjects'
 
 const MM_PER_INCH = 25.4
@@ -74,7 +74,16 @@ async function bitmapOp(primitive: ResolvedPrintPrimitive, scene: ResolvedPrintS
   const object = primitive.object
   const mono = ('bitmap' in primitive ? primitive.bitmap : undefined) ??
     await objectToMonoBitmap(primitive, dpi, scene, undefined, printer)
-  return imageOpFromBitmap(mono, dpi, { x: object.x, y: object.y })
+  const op = imageOpFromBitmap(mono, dpi, { x: object.x, y: object.y })
+  if (op.kind === 'image' && primitive.kind === 'image') {
+    try {
+      const color = await objectToColorPng(primitive, dpi, scene, undefined, printer)
+      if (color && color.dataUrl) op.colorDataUrl = color.dataUrl
+    } catch {
+      // 彩色渲染失败不影响单色位图打印。
+    }
+  }
+  return op
 }
 
 /**

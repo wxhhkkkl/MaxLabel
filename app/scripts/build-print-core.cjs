@@ -29,7 +29,7 @@ function build(arch) {
   // Link only Win7 system libraries. The default MinGW startup pulls in UCRT.
   zig('build-exe', ...target, '-OReleaseSmall', '-fstrip', '--subsystem', 'console',
     '-fentry=mainCRTStartup', obj, '-femit-bin=' + path.join(output, 'MaxLabelPrint.exe'),
-    '-lgdiplus', '-lwinspool', '-lgdi32', '-lkernel32', '-luser32', '-lshell32')
+    '-lgdiplus', '-lwinspool', '-lgdi32', '-lole32', '-lkernel32', '-luser32', '-lshell32')
 }
 
 if (require.main === module) {

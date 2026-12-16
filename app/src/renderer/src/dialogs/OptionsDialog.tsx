@@ -72,6 +72,8 @@ export interface AppOptions {
   showGrid: boolean
   /** 编辑区在标签四周留白，显示超出标签范围的对象（仅影响查看，不影响打印）。 */
   showOutsideLabel: boolean
+  /** 打印前不再提示超出标签范围的对象（弹窗勾选「以后不再提醒」后保存）。 */
+  skipOutOfBoundsWarning: boolean
   /** 打印时按物理纸张方向自动旋转输出内容。 */
   autoRotateOutput: boolean
   /** 真机「系统设置 → 常规」：新建对象后自动打开属性页（默认关闭）。 */
@@ -126,6 +128,7 @@ export const DEFAULTS: AppOptions = {
   showGrid: false,
   // 「显示标签外内容」默认勾选；旧配置显式保存的 false 仍按用户选择保留。
   showOutsideLabel: true,
+  skipOutOfBoundsWarning: false,
   autoRotateOutput: false,
   // 真机「系统设置 → 常规」的「新建对象后自动打开属性页」（默认未勾选，见 65-dlg-options.png）
   autoOpenObjectProps: false,
@@ -190,6 +193,7 @@ export function normalizeAppOptions(value: unknown): AppOptions {
     showGrid: raw.showGrid === true,
     // 新默认勾选；只有显式存过 false 才关闭（已安装用户的旧选择保持不变）。
     showOutsideLabel: raw.showOutsideLabel !== false,
+    skipOutOfBoundsWarning: raw.skipOutOfBoundsWarning === true,
     autoRotateOutput: raw.autoRotateOutput === true,
     autoOpenObjectProps: raw.autoOpenObjectProps === true,
     gdiText: raw.gdiText === true,

@@ -157,8 +157,8 @@ export const zhCN: MessageCatalog = {
   'print.previewNotSupported': 'MaxLabel 打印机内置驱动不支持打印预览',
 
   'print.status.preparing': '正在准备驱动打印（{page}/{total} 页）…',
-  'print.status.driverSubmitted': '驱动打印任务已提交（{count} 张）',
   'print.status.gdiFallback': '原生GDI打印失败（{message}），已自动改用 Chromium 驱动打印。',
+  'print.status.driverSubmitted': '驱动打印任务已提交（{count} 张）',
   'print.status.selectUsbPort': '无法确定 USB 打印端口。请在「打印机设置 → 端口」中选择对应设备。',
   'print.status.driverDialogUnverified': '系统打印任务已提交，实际打印范围和份数待核对。请核对出纸和流水号后再决定是否重打。',
   'print.status.sending': '正在发送打印任务（已发送 {sent}/{total} 张）…',
@@ -167,6 +167,7 @@ export const zhCN: MessageCatalog = {
   'print.outOfBoundsTitle': '有元素在标签外',
   'print.outOfBoundsMessage': '有 {count} 个元素超出标签范围，超出部分不会被打印。是否继续打印？',
   'print.outOfBoundsContinue': '继续打印',
+  'print.outOfBoundsDoNotRemind': '以后不再提醒',
   'print.status.noRecords': '没有可打印的数据库记录，请检查起始记录和查询结果',
   'print.status.scriptZero': '脚本设置的输出标签数量小于等于 0，未打印',
   'print.status.driverFailed': '驱动打印未完成：{message}',

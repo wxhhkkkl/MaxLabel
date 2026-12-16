@@ -157,8 +157,8 @@ export const enUS: MessageCatalog = {
   'print.previewNotSupported': 'Print preview is not supported by the built-in MaxLabel printer driver',
 
   'print.status.preparing': 'Preparing driver print ({page}/{total})…',
-  'print.status.driverSubmitted': 'Driver print job submitted ({count} labels)',
   'print.status.gdiFallback': 'Native GDI printing failed ({message}); retrying with Chromium driver printing.',
+  'print.status.driverSubmitted': 'Driver print job submitted ({count} labels)',
   'print.status.selectUsbPort': 'The USB print port could not be determined. Select the device under Printer Settings → Port.',
   'print.status.driverDialogUnverified': 'The system print dialog submitted the job. Check the output and serial numbers before reprinting. The page range and copy count need review.',
   'print.status.sending': 'Sending print job ({sent}/{total})…',
@@ -167,6 +167,7 @@ export const enUS: MessageCatalog = {
   'print.outOfBoundsTitle': 'Elements outside the label',
   'print.outOfBoundsMessage': '{count} element(s) extend beyond the label; the overflowing part will not be printed. Continue printing?',
   'print.outOfBoundsContinue': 'Continue printing',
+  'print.outOfBoundsDoNotRemind': "Don't remind me again",
   'print.status.noRecords': 'No printable database records; check the start record and query result',
   'print.status.scriptZero': 'Script set the output label count to zero or less; nothing printed',
   'print.status.driverFailed': 'Driver print incomplete: {message}',

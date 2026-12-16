@@ -10,7 +10,7 @@ export type { DongleState, Edition, EntitlementState, FeatureKey, FeatureSet } f
 /** Single source of truth for privileged IPC channel names. Keep channel
  * naming out of feature code so preload and main cannot silently drift. */
 export const IPC_CHANNELS = Object.freeze({
-  printLabel: 'print-label', previewOpen: 'preview:open', printCommand: 'print:command', printCommandFile: 'command:send-file', printGdi: 'print:gdi', printerQuery: 'printer:query', printerDriverSettings: 'printer:driver-settings', printCancel: 'print:cancel', printStage: 'print:stage', printRecovery: 'print:recovery',
+  printLabel: 'print-label', previewOpen: 'preview:open', previewPageRequest: 'preview:page-request', previewPageResponse: 'preview:page-response', printCommand: 'print:command', printCommandFile: 'command:send-file', printGdi: 'print:gdi', printerQuery: 'printer:query', printerDriverSettings: 'printer:driver-settings', printCancel: 'print:cancel', printStage: 'print:stage', printRecovery: 'print:recovery',
   nativeTextRasterize: 'native-text:rasterize',
   exportBarcodes: 'export:barcodes', barcodeCopy: 'barcode:copy', portsList: 'ports:list', printersList: 'printers:list', printersEnsureQueue: 'printers:ensure-queue', fontsList: 'fonts:list',
   cloudRegister: 'cloud:register', cloudLogin: 'cloud:login', cloudLogout: 'cloud:logout', cloudSave: 'cloud:save', cloudList: 'cloud:list', cloudLoad: 'cloud:load', cloudDelete: 'cloud:delete', cloudOpen: 'cloud:open', cloudDatabases: 'cloud:databases', cloudDatabaseTables: 'cloud:database-tables', cloudDatabaseRows: 'cloud:database-rows',
@@ -445,7 +445,10 @@ export interface MaxLabelAPI {
   printLabel(payload: DriverPrintPayload, jobId?: string, receipt?: PrintBatchReceipt): Promise<PrintTransportResult>
   /** 打印用 GDI 文本光栅化（Windows）；失败时渲染层回退浏览器渲染。 */
   nativeTextRasterize(payload: NativeTextRequest): Promise<NativeTextRasterResult>
-  previewOpen(payload: { dataUrl?: string; pages?: string[]; widthMm: number; heightMm: number; truncated?: boolean; language?: 'zh-CN' | 'en-US' }): Promise<{ ok: boolean; message?: string; printRequested?: boolean }>
+  previewOpen(payload: { dataUrl?: string; pages?: string[]; pageCount?: number; widthMm: number; heightMm: number; truncated?: boolean; language?: 'zh-CN' | 'en-US' }): Promise<{ ok: boolean; message?: string; printRequested?: boolean }>
+  /** 预览窗口按需取页：主进程发出页面请求，渲染层通过 respondPreviewPage 返回图片。 */
+  onPreviewPageRequest(callback: (request: { id: string; index: number }) => void): () => void
+  respondPreviewPage(requestId: string, ok: boolean, value: string): void
   printCommand(payload: CommandPayload, jobId?: string, receipt?: PrintBatchReceipt): Promise<PrintTransportResult>
   /** Windows 原生 GDI 打印：直接画到打印机 DC，不经过 Chromium 图片页。 */
   printGdiNative(payload: GdiPrintJob, jobId?: string, receipt?: PrintBatchReceipt): Promise<GdiPrintResult>

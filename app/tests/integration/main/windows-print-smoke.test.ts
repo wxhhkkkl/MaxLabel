@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { deflateSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { encodeGdi, encodeRaw } from '@main/printing/printPacket'
-import type { GdiOp, GdiPrintJob } from '@shared/print/gdiPrint'
+import type { GdiImageOp, GdiPrintJob } from '@shared/print/gdiPrint'
 
 const box = { xMm: 3, yMm: 3, wMm: 40, hMm: 10, color: '#000', strokeWidthMm: 0.3, filled: false }
 const job: GdiPrintJob = { printerName: '离屏测试', widthMm: 60, heightMm: 40, pages: [{ ops: [
@@ -15,7 +16,7 @@ const job: GdiPrintJob = { printerName: '离屏测试', widthMm: 60, heightMm: 4
   { ...box, kind: 'line', x1Mm: 2, y1Mm: 14, x2Mm: 46, y2Mm: 14, dashMm: [1, 2] }
 ] }] }
 
-function monochrome(): GdiOp {
+function monochrome(): GdiImageOp {
   const bmp = Buffer.alloc(66)
   bmp.write('BM')
   bmp.writeUInt32LE(62, 10)
@@ -26,10 +27,55 @@ function monochrome(): GdiOp {
   return { ...box, kind: 'image', wMm: 1, hMm: 0.125, dataUrl: 'data:image/bmp;base64,' + bmp.toString('base64') }
 }
 
+function crc32(data: Buffer): number {
+  let crc = 0xffffffff
+  for (const byte of data) {
+    crc ^= byte
+    for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1
+  }
+  return (crc ^ 0xffffffff) >>> 0
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const head = Buffer.alloc(4)
+  head.writeUInt32BE(data.length)
+  const name = Buffer.from(type, 'latin1')
+  const tail = Buffer.alloc(4)
+  tail.writeUInt32BE(crc32(Buffer.concat([name, data])))
+  return Buffer.concat([head, name, data, tail])
+}
+
+function colorPngDataUrl(width: number, height: number, rgb: [number, number, number]): string {
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
+  ihdr[8] = 8
+  ihdr[9] = 2
+  const row = Buffer.alloc(1 + width * 3)
+  for (let x = 0; x < width; x++) {
+    row[1 + x * 3] = rgb[0]
+    row[2 + x * 3] = rgb[1]
+    row[3 + x * 3] = rgb[2]
+  }
+  const raw = Buffer.concat(Array.from({ length: height }, () => row))
+  const png = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', deflateSync(raw)),
+    pngChunk('IEND', Buffer.alloc(0))
+  ])
+  return 'data:image/png;base64,' + png.toString('base64')
+}
+
 it('rejects invalid jobs before the helper is started', () => {
   expect(() => encodeGdi({ ...job, widthMm: NaN })).toThrow()
   expect(() => encodeGdi({ ...job, pages: [{ ops: [{ ...box, kind: 'image', dataUrl: 'bad' }] }] })).toThrow()
   expect(() => encodeRaw('USB001', Buffer.alloc(0))).toThrow()
+  const image = monochrome()
+  expect(() => encodeGdi({ ...job, pages: [{ ops: [{ ...image, colorDataUrl: colorPngDataUrl(8, 1, [0, 255, 0]) }] }] })).not.toThrow()
+  expect(() => encodeGdi({ ...job, pages: [{ ops: [{ ...image, colorDataUrl: colorPngDataUrl(16, 1, [0, 255, 0]) }] }] })).toThrow()
+  expect(() => encodeGdi({ ...job, pages: [{ ops: [{ ...image, colorDataUrl: 'data:image/jpeg;base64,AAAA' }] }] })).toThrow()
+  expect(() => encodeGdi({ ...job, pages: [{ ops: [{ ...image, colorDataUrl: 'data:image/png;base64,AAAA' }] }] })).toThrow()
 })
 
 describe.skipIf(process.platform !== 'win32')('Windows native print binaries', () => {
@@ -49,6 +95,42 @@ describe.skipIf(process.platform !== 'win32')('Windows native print binaries', (
       expect(rendered).toMatch(/PIXELS [1-9]\d+ \d+\s+PIXELS 4 \d+\s+OK 2/)
       expect(rendered).not.toContain('READY')
       expect(preview({ ...data, rotate180: true })).not.toBe(rendered)
+    })
+    it.skipIf(!existsSync(exe) && !process.env.CI)(arch + ' keeps fitting bold wrap text on one line and synthesizes missing bold faces', () => {
+      const textOp = (overrides: Record<string, unknown> = {}) => ({
+        kind: 'text', xMm: 2, yMm: 2, wMm: 40, hMm: 8, fontFamily: '宋体', text: '净含量：25千克',
+        fontSizePt: 15, rotation: 0, color: '#000000', bold: true, italic: false, underline: false,
+        strikeout: false, align: 'left', wrap: false, ...overrides
+      })
+      const previewText = (op: Record<string, unknown>) => preview({
+        printerName: 'Test', widthMm: 60, heightMm: 16, pages: [{ ops: [op as never] }]
+      })
+      const single = previewText(textOp())
+      expect(previewText(textOp({ wrap: true }))).toBe(single)
+      expect(previewText(textOp({ fontFamily: 'Arial', text: 'Bold Test 123' }))).not.toBe(
+        previewText(textOp({ fontFamily: 'Arial', text: 'Bold Test 123', bold: false }))
+      )
+      expect(previewText(textOp({ text: '本产品是一种取代脲类选择性的抑制杂草光合作用的旱地除草剂。', fontSizePt: 6, wMm: 20, wrap: true })))
+        .not.toBe(previewText(textOp({ text: '本产品是一种取代脲类选择性的抑制杂草光合作用的旱地除草剂。', fontSizePt: 6, wMm: 20, wrap: false })))
+    })
+    it.skipIf(!existsSync(exe) && !process.env.CI)(arch + ' renders RGB color image data in preview', () => {
+      const mono = monochrome()
+      const single = (colorDataUrl?: string) => ({
+        printerName: 'Test', widthMm: 1, heightMm: 0.125,
+        pages: [{ ops: [{ ...mono, xMm: 0, yMm: 0, wMm: 1, hMm: 0.125, ...(colorDataUrl ? { colorDataUrl } : {}) }] }]
+      })
+      const pixels = (out: string) => {
+        const match = /PIXELS (\d+) (\d+)/.exec(out)
+        expect(match).not.toBeNull()
+        return { ink: Number(match![1]), hash: Number(match![2]) }
+      }
+      const monoOut = pixels(preview(single()))
+      const red = pixels(preview(single(colorPngDataUrl(8, 1, [255, 0, 0]))))
+      const green = pixels(preview(single(colorPngDataUrl(8, 1, [0, 255, 0]))))
+      expect(red.ink).toBe(8)
+      expect(green.ink).toBe(0)
+      expect(red.hash).not.toBe(green.hash)
+      expect(green.hash).not.toBe(monoOut.hash)
     })
   }
 })
