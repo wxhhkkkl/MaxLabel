@@ -1,3 +1,4 @@
+import { closeWindowsPrint, configureWindowsPrint } from './printing/windowsPrintWorker'
 import { app, shell, BrowserWindow, ipcMain, dialog, clipboard, nativeImage } from 'electron'
 import { join } from 'path'
 import { writeBarcodeExport } from './barcodeExport'
@@ -143,6 +144,10 @@ secureHandle(
 
 // ---------- 应用生命周期 ----------
 app.whenReady().then(async () => {
+  if (process.platform === 'win32') {
+    const root = app.isPackaged ? process.resourcesPath : join(__dirname, '../../native/bin', 'ia32')
+    configureWindowsPrint(root, app.getPath('userData'))
+  }
   // 云服务部署在用户服务器上，客户端不本地拉起后端；
   // 打开云服务窗口/在线激活时按配置的服务器地址直连。
   mainWindow = createWindow()
@@ -167,6 +172,8 @@ app.whenReady().then(async () => {
   console.error('应用启动失败', error)
   app.quit()
 })
+
+app.on('will-quit', closeWindowsPrint)
 
 app.on('window-all-closed', () => {
   closeCloudWindow()

@@ -448,7 +448,7 @@ export interface MaxLabelAPI {
   previewOpen(payload: { dataUrl?: string; pages?: string[]; widthMm: number; heightMm: number; truncated?: boolean; language?: 'zh-CN' | 'en-US' }): Promise<{ ok: boolean; message?: string; printRequested?: boolean }>
   printCommand(payload: CommandPayload, jobId?: string, receipt?: PrintBatchReceipt): Promise<PrintTransportResult>
   /** Windows 原生 GDI 打印：直接画到打印机 DC，不经过 Chromium 图片页。 */
-  printGdiNative(payload: GdiPrintJob): Promise<GdiPrintResult>
+  printGdiNative(payload: GdiPrintJob, jobId?: string, receipt?: PrintBatchReceipt): Promise<GdiPrintResult>
   stagePrintCommand(jobId: string, batch?: { index: number; final: boolean; payload: CommandPayload }): Promise<void>
   printRecovery(action?: string[] | { jobId: string; discard: boolean }): Promise<PrintRecoveryResult>
   /** 打印机「工具」页：把磁盘上的文件（指令/固件）原样发给打印机。 */

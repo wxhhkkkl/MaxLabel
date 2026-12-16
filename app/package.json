@@ -9,6 +9,10 @@
     "node": ">=22.16.0"
   },
   "scripts": {
+    "setup:print": "python -m pip install --no-deps --target node_modules/.cache/print-tools ziglang==0.13.0",
+    "build:print": "node scripts/build-print-core.cjs",
+    "predev": "npm run build:print",
+    "prebuild": "npm run build:print",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",
@@ -72,9 +76,11 @@
       "provider": "generic",
       "url": "https://new.yuwangchenfa.com/updates/win7/"
     },
+    "beforePack": "./scripts/build-print-core.cjs",
     "asar": true,
     "npmRebuild": false,
     "win": {
+      "extraResources": [{ "from": "native/bin/${arch}/MaxLabelPrint.exe", "to": "MaxLabelPrint.exe" }],
       "icon": "build/icon.png",
       "target": [
         {

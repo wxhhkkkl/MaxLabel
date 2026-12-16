@@ -34,6 +34,7 @@ import TemplateSaveDialog, { type TemplateSaveChoice } from './dialogs/TemplateS
 import { useBarcodePreflightDialog } from './dialogs/BarcodePreflightDialog'
 import { FIXED_SERVER_URL, loadOptions, saveOptions, type AppOptions, type ToolbarGroupKey } from './dialogs/OptionsDialog'
 import { collectKeyboardLabels, mergeKeyboardOrder } from './dialogs/KeyInputOrderDialog'
+import { optimizeDocumentImages } from './print/imageValidation'
 import { importLsdx } from './io/lsdxImport'
 import { cloudContentKind, fromDocJson, looksLikeLsdx, toMsdx, toMsdxForLocalSave } from './io/msdx'
 import { resolveDocumentImagePaths } from './io/documentImagePaths'
@@ -146,6 +147,7 @@ function openCloud(language: Language, onError?: (message: string) => void): voi
  * 直连端口没有打印机名，不属于这条规则。
  */
 async function withAvailablePrinter(doc: LabelDoc): Promise<LabelDoc> {
+  await optimizeDocumentImages(doc)
   const name = doc.printer?.printerName?.trim()
   if (!doc.printer || !name) return doc
   let systemPrinters: Array<{ name?: string; displayName?: string }> = []

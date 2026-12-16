@@ -63,7 +63,7 @@ export const printJobJournal = {
     entries.push({ ...entry, sentLogicalCount: 0, sentPhysicalCount: 0, batchIndex: 0, serialCommitted: false, status: 'running', updatedAt: new Date().toISOString() })
     writeEntries(entries)
   },
-  progress(jobId: string, patch: Pick<PrintJournalEntry, 'sentLogicalCount' | 'sentPhysicalCount' | 'batchIndex'>): void {
+  progress(jobId: string, patch: Pick<PrintJournalEntry, 'sentLogicalCount' | 'sentPhysicalCount' | 'batchIndex'> & { batchCount?: number }): void {
     update(jobId, patch)
   },
   serialCommitted(jobId: string): void {

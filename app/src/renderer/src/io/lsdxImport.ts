@@ -27,7 +27,7 @@ import { MAX_IMAGE_DECOMPRESSED_BYTES, MAX_IMAGE_PIXELS } from '../../../shared/
 import { eanCheckDigit } from '../../../shared/domain/barcodeCharset'
 import { PX_PER_MM } from '../../../shared/domain/units'
 import { TWO_DIMENSIONAL_SYMBOLOGIES, barcodeHumanTextBlockMm, type BarcodeOptions } from '../../../shared/domain/objects'
-import { validateImageDataUrl } from '../print/imageValidation'
+import { smallerPng, validateImageDataUrl } from '../print/imageValidation'
 import { matchLsdxPrinterFont } from './lsdxPrinterFonts'
 import type { RectShape } from '../../../shared/domain/shapes'
 import { parseCloudImageReference } from '../../../shared/domain/cloudImages'
@@ -353,29 +353,21 @@ function bytesToDataUrl(b: Uint8Array): string {
   return 'data:' + imageMimeOf(b) + ';base64,' + btoa(bin)
 }
 
-/** 内嵌图片入文档：超过大小上限的原始 BMP 用浏览器解码并压成 PNG；其余保持原始字节不变。 */
+/** 内嵌图片入文档：原始 BMP 和超限图片 用浏览器解码并压成 PNG；其余保持原始字节不变。 */
 async function embeddedImageDataUrl(bytes: Uint8Array): Promise<string> {
-  if (bytes.byteLength > MAX_EMBEDDED_IMAGE_DATA_BYTES && typeof createImageBitmap === 'function' && typeof document !== 'undefined') {
+  const bmp = imageMimeOf(bytes) === 'image/bmp'
+  if ((bmp || bytes.byteLength > MAX_EMBEDDED_IMAGE_DATA_BYTES) && typeof createImageBitmap === 'function' && typeof document !== 'undefined') {
     try {
       const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
       const bitmap = await createImageBitmap(new Blob([buffer], { type: imageMimeOf(bytes) }))
       try {
-        if (bitmap.width > 0 && bitmap.height > 0 && bitmap.width * bitmap.height <= MAX_IMAGE_PIXELS) {
-          const canvas = document.createElement('canvas')
-          canvas.width = bitmap.width
-          canvas.height = bitmap.height
-          const ctx = canvas.getContext('2d')
-          if (ctx) {
-            ctx.drawImage(bitmap, 0, 0)
-            const png = canvas.toDataURL('image/png')
-            if (png.startsWith('data:image/png;base64,') && png.length < bytes.byteLength * 2) return png
-          }
-        }
+        const png = smallerPng(bitmap, bitmap.width, bitmap.height, Math.ceil(bytes.length / 3) * 4 + 22)
+        if (png) return png
       } finally {
-        bitmap.close?.()
+        bitmap.close()
       }
     } catch {
-      // 浏览器解码失败时退回原始字节，交给后面的 validateImageDataUrl 给出明确错误。
+      // Fall back to the original bytes and normal image validation.
     }
   }
   return bytesToDataUrl(bytes)

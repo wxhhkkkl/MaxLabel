@@ -135,7 +135,7 @@ import { localizePropertyLabel } from '../../../shared/i18n/property.en-US'
 import { useObjectGeometryDraft } from '../features/object-properties/useObjectGeometryDraft'
 import { qrCodeSideMm, qrCodeSideMmSync, qrXSizeForFrame, qrXSizeForFrameSync } from '../features/object-properties/qrFrame'
 import BarcodeSourcePage from '../features/object-properties/BarcodeSourcePage'
-import { inspectImage, validateImageDataUrl } from '../print/imageValidation'
+import { inspectImage, prepareEmbeddedImage } from '../print/imageValidation'
 import { IMAGE_FILE_FILTERS } from '../types'
 
 interface Props {
@@ -837,12 +837,9 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
         setImageMsg(read.message ?? '图片内容无法解码')
         return
       }
-      await validateImageDataUrl(read.dataUrl).catch((error) => {
-        setImageMsg(error instanceof Error ? error.message : String(error))
-        throw error
-      })
+      const src = await prepareEmbeddedImage(read.dataUrl)
       setImageMsg('')
-      onPatch({ src: read.dataUrl } as never)
+      onPatch({ src } as never)
     } catch (error) {
       setImageMsg(error instanceof Error ? error.message : String(error))
     }

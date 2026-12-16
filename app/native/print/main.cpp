@@ -1,0 +1,122 @@
+#include "printer.h"
+#include "draw.h"
+
+// MinGW normally supplies these GDI+ caches and the PE TLS index via its CRT.
+extern "C" {
+    void* _GdipFontFamilyCachedGenericSansSerif = nullptr;
+    void* _GdipStringFormatCachedGenericTypographic = nullptr;
+    DWORD _tls_index = 0;
+}
+
+// Exercise the production drawing code without opening a printer. A pixel
+// digest lets tests detect blank pages and changes to position or rotation.
+static void preview(Reader& in, float width, float height, bool rotate) {
+    using namespace Gdiplus;
+    const int w = int(width * 8 + .999f), h = int(height * 8 + .999f);
+    if (w * h > 16000000) fail("preview-size");
+    Bitmap bitmap(w, h, PixelFormat32bppARGB);
+    drawing::check(bitmap.SetResolution(203.2f, 203.2f));
+    {
+        Graphics g(&bitmap);
+        drawing::check(g.Clear(Color::White));
+        drawing::page(g, in, width, height, rotate, width, height);
+    }
+    BitmapData pixels = {};
+    Rect bounds(0, 0, w, h);
+    drawing::check(bitmap.LockBits(&bounds, ImageLockModeRead, PixelFormat32bppARGB, &pixels));
+    DWORD hash = 2166136261u, ink = 0;
+    for (int y = 0; y < h; ++y) {
+        auto row = static_cast<BYTE*>(pixels.Scan0) + y * pixels.Stride;
+        for (int x = 0; x < w; ++x) {
+            const BYTE shade = row[x * 4 + 1];
+            hash = (hash ^ shade) * 16777619u;
+            if (shade < 128) ++ink;
+        }
+    }
+    bitmap.UnlockBits(&pixels);
+    char line[96];
+    wsprintfA(line, "PIXELS %lu %lu\n", (unsigned long)ink, (unsigned long)hash);
+    sendLine(line);
+}
+
+static void gdi(Reader& in, WCHAR* name, bool dryRun, bool probe) {
+    const float width = in.real(), height = in.real();
+    const bool rotate = in.number() != 0;
+    const DWORD pages = in.number();
+    if (width < .1f || height < .1f || width > 1000 || height > 1000 || !pages || pages > 500)
+        fail("page-size");
+    stage("GdiplusStartup");
+    ULONG_PTR token;
+    Gdiplus::GdiplusStartupInput startup;
+    drawing::check(Gdiplus::GdiplusStartup(&token, &startup, nullptr));
+    HDC dc = dryRun ? nullptr : printerDC(name, width, height);
+    if (probe) {
+        DeleteDC(dc);
+        Gdiplus::GdiplusShutdown(token);
+        sendLine("PROBE\n");
+        return;
+    }
+    if (dc) {
+        authorize();
+        stage("StartDoc");
+        DOCINFOW doc = {};
+        doc.cbSize = sizeof(doc);
+        doc.lpszDocName = L"MaxLabel";
+        if (StartDocW(dc, &doc) <= 0) fail("StartDoc", GetLastError());
+        activeDocument = dc;
+    }
+    for (DWORD i = 0; i < pages; ++i) {
+        if (dryRun) {
+            preview(in, width, height, rotate);
+            continue;
+        }
+        stage("StartPage");
+        if (StartPage(dc) <= 0) fail("StartPage", GetLastError());
+        stage("Draw");
+        {
+            Gdiplus::Graphics g(dc);
+            drawing::check(g.GetLastStatus());
+            drawing::page(g, in, width, height, rotate,
+                GetDeviceCaps(dc, HORZRES) * 25.4f / GetDeviceCaps(dc, LOGPIXELSX),
+                GetDeviceCaps(dc, VERTRES) * 25.4f / GetDeviceCaps(dc, LOGPIXELSY));
+        }
+        stage("EndPage");
+        if (EndPage(dc) <= 0) fail("EndPage", GetLastError());
+    }
+    in.done();
+    if (dc) {
+        stage("EndDoc");
+        if (EndDoc(dc) <= 0) fail("EndDoc", GetLastError());
+        activeDocument = nullptr;
+        DeleteDC(dc);
+    }
+    Gdiplus::GdiplusShutdown(token);
+    char line[64];
+    wsprintfA(line, "OK %lu\n", (unsigned long)pages);
+    sendLine(line);
+}
+
+extern "C" void mainCRTStartup() {
+    int argc = 0;
+    WCHAR** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) fail("command-line");
+    const bool dryRun = argc == 2 && !lstrcmpW(argv[1], L"--preview");
+    const bool probe = argc == 2 && !lstrcmpW(argv[1], L"--probe");
+    if (argc != 1 && !dryRun && !probe) fail("mode");
+    DWORD size = 0;
+    receive(&size, 4);
+    if (size > 128 * 1024 * 1024 || !size) fail("job-size");
+    auto buffer = static_cast<BYTE*>(allocate(size));
+    if (!buffer) fail("memory");
+    receive(buffer, size);
+    Reader in{buffer, size};
+    if (in.number() != 0x31504c4d) fail("version");
+    const DWORD kind = in.number();
+    auto name = in.text();
+    if (!*name) fail("destination");
+    if (kind == 1) gdi(in, name, dryRun, probe);
+    else if (kind == 2 && !dryRun && !probe) raw(in, name);
+    else fail("kind");
+    release(buffer);
+    ExitProcess(0);
+}

@@ -29,7 +29,7 @@
 - 移除 Electron 22 不存在的 API：`ClipboardItem`、`webUtils`、`protocol.handle`/`session.fetch`（测试）、`SafeStorage.getSelectedStorageBackend` 可选化、旧版 `did-start-navigation` 签名。
 - 文件拖拽路径回退到 Electron 22 的 `File.path`。
 - 打印枚举/队列/加密狗：`Get-Printer`/`Get-CimInstance`/`Get-PnpDevice`/`ConvertTo-Json` 改为 Win7 可用的 `Get-WmiObject` + 制表符文本；USB 队列创建在 Win7 用 `printui.dll,PrintUIEntry`，Win8+ 仍优先 WMI/PrintUI 兼容路径。
-- 驱动打印：原生 GDI 默认保持开启；GDI 打印前会校验/模糊匹配本机队列名，找不到立即报错，超时 60 秒后自动改用 Chromium 驱动打印（不再无限卡住）。
+- 驱动打印默认使用 ia32 原生 GDI 核心，直接打开指定的队列。准备阶段限时 8 秒，确认尚未授权提交时可回退 Chromium。授权后结果未知时须核对队列，禁止自动补打。
 - userData 显式隔离到 `%APPDATA%\MaxLabelWin7`，测试时尊重 `APPDATA` 临时目录。
 
 ## 构建
@@ -38,6 +38,7 @@
 cd app
 ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ npm install
 npm install --no-save --force @koromix/koffi-win32-ia32@3.3.8
+# 若未配置 Zig 0.13.0，先执行 npm run setup:print
 npm run build
 # 无证书本地验证
 ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ \
@@ -69,7 +70,7 @@ npx electron-builder --win nsis --ia32 --publish never --config.forceCodeSigning
 - **SQL Server / DSN（ODBC）**：PowerShell 脚本使用 `ConvertFrom-Json`/`::new`，要求 Win7 安装 **WMF 5.1（PowerShell 5.1）** 和 .NET 4.x。
 - **MySQL**：优先 ODBC；未安装 ODBC 时回退内置 `mysql2`，不依赖 PowerShell。
 - **打印机队列**：Win7 用 `rundll32 printui.dll,PrintUIEntry` + `prnge001.inf` 创建 Generic / Text Only 队列；中文系统驱动名需要真机验证。
-- **GDI/RAW 打印**：依赖 PowerShell `Add-Type` 编译 C#（需要 .NET 4.x），并使用 32 位打印机驱动。
+- **GDI/RAW 提交**使用独立的 MaxLabelPrint.exe。参见[原生打印构建与排查](app/native/print/README.md)。
 
 ## 尚未验证 / 注意事项
 

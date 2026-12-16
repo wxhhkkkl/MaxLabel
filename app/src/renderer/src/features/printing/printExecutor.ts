@@ -8,11 +8,12 @@ import { layoutCount } from '../../rendering/pageLayout'
 import { driverPageSizeMm, printLayoutOf, singleLabelLayout } from '../../../../shared/print/layout'
 import { renderDriverPage } from '../../print/driverPage'
 import { nativeGdiPrintEnabled, nativeTextPrintRequested } from '../../print/nativeText'
-import { buildGdiPrintJob, type GdiScenePage } from '../../print/gdiJob'
+import { streamDriverBatches, type DriverSheet } from './driverBatches'
+import { buildGdiPrintJob } from '../../print/gdiJob'
 import { prepareBitmapsForPrintJob } from '../../print/bitmapSource'
-import { MAX_DRIVER_DATA_BYTES, MAX_DRIVER_PAGES } from '../../../../shared/print/limits'
+import { MAX_DRIVER_PAGES } from '../../../../shared/print/limits'
 import { PrintLogSnapshot } from '../../../../shared/print/logSnapshot'
-import type { CommandPayload, DriverPrintPage, PrintBatchReceipt, PrintTransportResult } from '../../../../shared/ipcContract'
+import type { CommandPayload, PrintBatchReceipt, PrintTransportResult } from '../../../../shared/ipcContract'
 import { activeDatasetView, createPrintContext, snapshotResolvedScene } from './printJob'
 import { printJobJournal } from './printJobJournal'
 import type { LabelDoc, PrinterConfig } from '../../../../shared/domain'
@@ -404,12 +405,12 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
     recordCursor = { records: executablePlan.records, datasetCount: recordCount }
     if (!test && recordCount > 0) deps.setStatus(tr('print.status.printing'))
 
-    const finishCommandFailure = async (status: PrintLogStatus, message: string): Promise<void> => {
+    const finishBatchFailure = async (status: PrintLogStatus, message: string): Promise<void> => {
       const serial = await commitKnownSerials()
       printJobJournal.finish(journalId, status === 'completed' ? 'submitted' : status, message)
       await logAttempt(status, sentLabelCount)
       let finalMessage = message
-      if (sentLabelCount > 0) finalMessage += tr('print.status.sentSuffix', { sent: sentLabelCount })
+      if (sentLabelCount > 0 && status !== 'unknown') finalMessage += tr('print.status.sentSuffix', { sent: sentLabelCount })
       if (!serial.ok) finalMessage += tr('print.status.serialNotWrittenPrefix', { message: serial.message ?? tr('print.status.unknown') })
       reportTerminal(finalMessage)
     }
@@ -428,115 +429,77 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       startJournal('driver', executablePlan)
       attempted = true
       const pageSize = driverPageSizeMm(printDoc, layout)
-      const driverPages: DriverPrintPage[] = []
-      const nativeGdi = nativeGdiPrintEnabled()
-      const gdiScenes: GdiScenePage[] = []
       let gdiFallbackNotice = ''
-      let driverBytes = 0
-      for (const [page] of executablePlan.pageBatches(1)) {
-        const index = page.pageIndex
-        assertPrintActive(signal)
-        const first = page.cells[0]
-        if (!first) continue
-        const context = jobContext(first, page.copies)
-        const resolvedJob = resolvePrintJob(printDoc, context, layout, { ...executablePlan, pages: [page], physicalPageCount: 1 }, { compiled, scriptState, finishScript: index === executablePlan.physicalPageCount - 1 })
-        if (resolvedJob.pages[0]) {
-          if (!test && !resolvedSnapshots.truncated) resolvedSnapshots.append(snapshotResolvedScene(resolvedJob.pages[0].scene))
-          for (const warning of resolvedJob.pages[0].scene.warnings ?? []) sceneWarnings.add(warning)
-        }
-        if (nativeGdi) {
-          if (resolvedJob.pages[0]) gdiScenes.push({ scene: resolvedJob.pages[0].scene, copies: page.copies })
-          deps.setStatus(tr('print.status.preparing', { page: index + 1, total: executablePlan.physicalPageCount }))
-          deps.setPrintProgress?.({ done: index + 1, total: executablePlan.physicalPageCount })
-          continue
-        }
-        const rendered = await renderDriverPage(printDoc, {
-          dpi: printer.dpi,
-          printer,
-          layout,
-          scene: resolvedJob.pages[0]?.scene,
-          includeSuppressed: options.printNonPrintable,
-          nativeText: nativeTextPrintRequested(),
-          // 驱动路径不应用 printer.rotate180：它是内置 TSPL 指令的方向补偿；
-          // 整页 180° 输出由打印对话框的 advanced.rotate180 统一处理。
-          onQualityWarning: reportQualityWarning
-        })
-        driverBytes += encodedBytes(rendered.kind === 'svg' ? rendered.svg : rendered.dataUrl) * page.copies
-        if (driverBytes > MAX_DRIVER_DATA_BYTES) {
-          throw new Error(tr('print.status.driverTooLarge', { mb: Math.round(MAX_DRIVER_DATA_BYTES / 1024 / 1024) }))
-        }
-        driverPages.push(rendered.kind === 'svg' ? { svg: rendered.svg, copies: page.copies } : { dataUrl: rendered.dataUrl, copies: page.copies })
-        deps.setStatus(tr('print.status.preparing', { page: index + 1, total: executablePlan.physicalPageCount }))
-        deps.setPrintProgress?.({ done: index + 1, total: executablePlan.physicalPageCount })
-      }
-      assertPrintActive(signal)
-      attempted = true
-      if (nativeGdi) {
-        const job = await buildGdiPrintJob(gdiScenes, printer, pageSize)
-        const gdiResult = await window.maxlabel.printGdiNative(job)
-        if (gdiResult.ok) {
-          sentLabelCount = executablePlan.physicalLabelCount
-          sentLogicalCount = executablePlan.logicalLabelCount
-          printJobJournal.progress(journalId, { sentLogicalCount, sentPhysicalCount: sentLabelCount, batchIndex: 1 })
-          const serial = await commitKnownSerials()
-          printJobJournal.finish(journalId, 'submitted')
-          await logAttempt('submitted', sentLabelCount)
-          const allWarnings = [...new Set([...executablePlan.warnings, ...sceneWarnings])]
-          const planWarningText = allWarnings.slice(0, 3).join(tr('print.status.warningSeparator')) + (allWarnings.length > 3 ? tr('print.status.moreWarnings', { count: allWarnings.length - 3 }) : '')
-          reportTerminal(tr('print.status.driverSubmitted', { count: executablePlan.physicalLabelCount }) + (recordCount > 0 ? ' · ' + tr('print.status.databaseRecord') : '') + (allWarnings.length ? ' (' + planWarningText + ')' : '') + (!serial.ok ? ' · ' + tr('print.status.serialNotWritten', { message: serial.message ?? tr('print.status.unknown') }) : '') + (test ? ' · ' + tr('print.status.testNote') : ''))
-          if (!test) deps.onPrinted?.(sentLabelCount)
-          return serial.ok && !signal?.aborted
-        }
-        // 原生 GDI 失败/超时（Win7 驱动常见卡点在 PrintDocument.Print，队列里看不到任务）：
-        // 不再直接失败，改用 Chromium 驱动路径重试；GDI 仍是默认，能正常提交的机器不受影响。
-        gdiFallbackNotice = tr('print.status.gdiFallback', { message: gdiResult.message ?? tr('print.status.unknown') })
-        deps.setStatus(gdiFallbackNotice)
-        for (const [index, item] of gdiScenes.entries()) {
+      let batchIndex = 0
+      function* sheets(): Generator<DriverSheet> {
+        for (const [page] of executablePlan.pageBatches(1)) {
           assertPrintActive(signal)
-          const rendered = await renderDriverPage(printDoc, {
-            dpi: printer.dpi,
-            layout,
-            scene: item.scene,
-            includeSuppressed: options.printNonPrintable,
-            nativeText: nativeTextPrintRequested(),
-            onQualityWarning: reportQualityWarning
-          })
-          driverBytes += encodedBytes(rendered.kind === 'svg' ? rendered.svg : rendered.dataUrl) * item.copies
-          if (driverBytes > MAX_DRIVER_DATA_BYTES) {
-            throw new Error(tr('print.status.driverTooLarge', { mb: Math.round(MAX_DRIVER_DATA_BYTES / 1024 / 1024) }))
-          }
-          driverPages.push(rendered.kind === 'svg' ? { svg: rendered.svg, copies: item.copies } : { dataUrl: rendered.dataUrl, copies: item.copies })
-          deps.setStatus(tr('print.status.preparing', { page: index + 1, total: gdiScenes.length }))
-          deps.setPrintProgress?.({ done: index + 1, total: gdiScenes.length })
+          const context = jobContext(page.cells[0], page.copies)
+          const resolved = resolvePrintJob(printDoc, context, layout, { ...executablePlan, pages: [page], physicalPageCount: 1 },
+            { compiled, scriptState, finishScript: page.pageIndex + 1 === pageCount })
+          const scene = resolved.pages[0].scene
+          for (const warning of scene.warnings ?? []) sceneWarnings.add(warning)
+          deps.setStatus(tr('print.status.preparing', { page: page.pageIndex + 1, total: pageCount }))
+          deps.setPrintProgress?.({ done: page.pageIndex + 1, total: pageCount })
+          yield { plan: page, scene, copies: page.copies }
         }
       }
-      const result = await submit(() => window.maxlabel.printLabel(
-        { pages: driverPages, widthMm: pageSize.widthMm, heightMm: pageSize.heightMm, printerName: printer.printerName },
-        journalId,
-        { ...receiptDestination, ...receiptRecords(executablePlan, datasetView.name, 0, executablePlan.logicalLabelCount - 1), title: printDoc.name, total: executablePlan.physicalLabelCount, index: 1, first: 1, last: executablePlan.physicalLabelCount }
-      ))
-      if (!result.ok) {
-        const status: PrintLogStatus = result.status === 'unknown' ? 'unknown' : result.canceled ? 'canceled' : 'failed'
-        printJobJournal.finish(journalId, status, result.message)
-        await logAttempt(status, 0)
-        const message = localizeIpcMessage(deps.language ?? 'zh-CN', { message: result.message ?? '', messageKey: result.messageKey, messageParams: result.messageParams }) || tr('print.status.unknown')
-        const failureMessage = result.messageKey === 'print.status.driverDialogUnverified' ? message
-          : status === 'unknown' ? tr('print.status.outputUnknown', { sent: 0, message })
-            : result.canceled ? tr('print.status.canceled') : tr('print.status.driverFailed', { message })
-        reportTerminal(failureMessage + gdiFallbackNotice)
-        return false
-      }
-      sentLabelCount = executablePlan.physicalLabelCount
-      sentLogicalCount = executablePlan.logicalLabelCount
-      printJobJournal.progress(journalId, { sentLogicalCount, sentPhysicalCount: sentLabelCount, batchIndex: 1 })
+      const completed = await streamDriverBatches({
+        sheets: sheets(),
+        native: nativeGdiPrintEnabled(),
+        checkActive: () => assertPrintActive(signal),
+        buildNative: (sheet) => buildGdiPrintJob([sheet], printer, pageSize),
+        async render({ scene, copies }) {
+          const rendered = await renderDriverPage(printDoc, {
+            dpi: printer.dpi, printer, layout, scene, includeSuppressed: options.printNonPrintable,
+            nativeText: nativeTextPrintRequested(), onQualityWarning: reportQualityWarning
+          })
+          return rendered.kind === 'svg' ? { svg: rendered.svg, copies } : { dataUrl: rendered.dataUrl, copies }
+        },
+        async send(batch) {
+          const first = batch.sheets[0].plan.cells[0]
+          const last = batch.sheets.at(-1)!.plan.cells.at(-1)!
+          const receipt: PrintBatchReceipt = {
+            ...receiptDestination, ...receiptRecords(executablePlan, datasetView.name, first.logicalIndex, last.logicalIndex),
+            title: printDoc.name, total: executablePlan.physicalLabelCount, index: batchIndex + 1,
+            first: first.labelIndex, last: last.labelIndex
+          }
+          deps.setStatus(tr('print.status.sending', { sent: sentLabelCount, total: executablePlan.physicalLabelCount }))
+          const result = await submit(() => batch.kind === 'native'
+            ? window.maxlabel.printGdiNative(batch.job, journalId, receipt)
+            : window.maxlabel.printLabel({ pages: batch.pages, ...pageSize, printerName: printer.printerName }, journalId, receipt))
+          if (!result.ok && batch.kind === 'native' && result.status === 'failed' && 'retryWithChromium' in result && result.retryWithChromium === true) {
+            gdiFallbackNotice = tr('print.status.gdiFallback', { message: result.message ?? tr('print.status.unknown') })
+            deps.setStatus(gdiFallbackNotice)
+            return 'fallback'
+          }
+          if (!test) for (const { scene } of batch.sheets) {
+            if (resolvedSnapshots.truncated) break
+            resolvedSnapshots.append(snapshotResolvedScene(scene))
+          }
+          if (!result.ok) {
+            const status = result.status === 'unknown' ? 'unknown' : result.canceled ? 'canceled' : sentLabelCount ? 'partial' : 'failed'
+            const message = localizeIpcMessage(deps.language ?? 'zh-CN', { message: result.message ?? '', messageKey: result.messageKey, messageParams: result.messageParams }) || tr('print.status.unknown')
+            const failure = result.messageKey === 'print.status.driverDialogUnverified' ? message
+              : status === 'unknown' ? tr('print.status.outputUnknown', { sent: sentLabelCount, message })
+                : result.canceled ? tr('print.status.canceled') : tr('print.status.driverFailed', { message })
+            await finishBatchFailure(status, failure + gdiFallbackNotice)
+            return 'stop'
+          }
+          sentLabelCount = receipt.last
+          sentLogicalCount = last.logicalIndex + 1
+          batchIndex = receipt.index
+          printJobJournal.progress(journalId, { sentLogicalCount, sentPhysicalCount: sentLabelCount, batchIndex, batchCount: batchIndex })
+          return 'ok'
+        }
+      })
+      if (!completed) return false
       const serial = await commitKnownSerials()
       printJobJournal.finish(journalId, 'submitted')
       await logAttempt('submitted', sentLabelCount)
       const allWarnings = [...new Set([...executablePlan.warnings, ...sceneWarnings])]
       const planWarningText = allWarnings.slice(0, 3).join(tr('print.status.warningSeparator')) + (allWarnings.length > 3 ? tr('print.status.moreWarnings', { count: allWarnings.length - 3 }) : '')
       reportTerminal(tr('print.status.driverSubmitted', { count: executablePlan.physicalLabelCount }) + (recordCount > 0 ? ' · ' + tr('print.status.databaseRecord') : '') + (allWarnings.length ? ' (' + planWarningText + ')' : '') + (!serial.ok ? ' · ' + tr('print.status.serialNotWritten', { message: serial.message ?? tr('print.status.unknown') }) : '') + (test ? ' · ' + tr('print.status.testNote') : '') + gdiFallbackNotice)
-      // 标签已经实际输出：即使序列号回写失败也推进起始槽位，下次不会重复打到同一张纸上。
-      if (!test) deps.onPrinted?.(sentLabelCount)
       return serial.ok && !signal?.aborted
     }
 
@@ -586,11 +549,11 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       const blockingWarnings = commandResult.warningDetails.filter((item) => item.severity === 'error')
       if (blockingWarnings.length) {
         const detail = blockingWarnings.slice(0, 3).map((item) => item.message).join('；')
-        await finishCommandFailure(sentLabelCount > 0 ? 'partial' : 'failed', tr('print.status.blocked') + detail)
+        await finishBatchFailure(sentLabelCount > 0 ? 'partial' : 'failed', tr('print.status.blocked') + detail)
         return false
       }
       if (!commandResult.segments.length) {
-        await finishCommandFailure(sentLabelCount > 0 ? 'partial' : 'failed', tr('print.status.emptyCommands'))
+        await finishBatchFailure(sentLabelCount > 0 ? 'partial' : 'failed', tr('print.status.emptyCommands'))
         return false
       }
       assertPrintActive(signal)
@@ -660,7 +623,7 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       assertPrintActive(signal)
       const result = await window.maxlabel.printCommand({ segments: fileSegments, encoding: printer.port.encoding, port: printer.port, language: deps.language }, jobId)
       if (!result.ok) {
-        await finishCommandFailure(result.canceled ? 'canceled' : result.status === 'unknown' ? 'unknown' : 'failed', result.canceled ? tr('print.status.canceled') : tr('print.status.saveFileFailed', { message: localizeIpcMessage(deps.language ?? 'zh-CN', { message: result.message ?? '', messageKey: result.messageKey, messageParams: result.messageParams }) || tr('print.status.unknown') }))
+        await finishBatchFailure(result.canceled ? 'canceled' : result.status === 'unknown' ? 'unknown' : 'failed', result.canceled ? tr('print.status.canceled') : tr('print.status.saveFileFailed', { message: localizeIpcMessage(deps.language ?? 'zh-CN', { message: result.message ?? '', messageKey: result.messageKey, messageParams: result.messageParams }) || tr('print.status.unknown') }))
         return false
       }
       sentLabelCount = executablePlan.physicalLabelCount
@@ -691,7 +654,8 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
     const message = canceled
       ? tr(sentLabelCount > 0 && serial.ok ? 'print.status.canceledSentProgress' : 'print.status.canceledSent', { sent: sentLabelCount })
       : tr('print.status.failed', { message: localizeErrorText(deps.language ?? 'zh-CN', error) })
-    reportTerminal(message + (!serial.ok ? tr('print.status.serialNotWrittenSuffix', { message: serial.message ?? tr('print.status.unknown') }) : ''))
+    const progress = !canceled && sentLabelCount > 0 ? tr('print.status.sentSuffix', { sent: sentLabelCount }) : ''
+    reportTerminal(message + progress + (!serial.ok ? tr('print.status.serialNotWrittenSuffix', { message: serial.message ?? tr('print.status.unknown') }) : ''))
     return false
   } finally {
     if (hasSpool) await window.maxlabel.stagePrintCommand(journalId).catch(() => {})
@@ -702,5 +666,7 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
     }
     deps.setBusy(false)
     deps.setPrintProgress?.(null)
+    // Track only acknowledged labels, including partial submissions.
+    if (!test && printMode === 'driver' && sentLabelCount > 0) deps.onPrinted?.(sentLabelCount)
   }
 }

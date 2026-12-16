@@ -16,6 +16,12 @@ vi.mock('child_process', () => {
   return { execFile }
 })
 
+vi.mock('@main/printing/windowsPrintWorker', () => ({
+  runWindowsPrint: vi.fn()
+}))
+
+import { runWindowsPrint } from '@main/printing/windowsPrintWorker'
+
 vi.mock('fs/promises', () => ({
   open: vi.fn(async () => ({ writeFile: vi.fn(async () => undefined), close: vi.fn(async () => undefined) })),
   writeFile: vi.fn(async () => undefined),
@@ -77,18 +83,13 @@ describe('TCP transport', () => {
 describe('USB / serial / LPT transport', () => {
   it('accepts only completed USB queue writes', async () => {
     if (process.platform !== 'win32') return
-    const globalState = globalThis as { __transportResult?: string; __transportScript?: string }
-    for (const output of ['OK:Queue:0', 'OK:Queue:1', 'OK:Queue:5', 'OK:Queue:garbage', 'INCOMPLETE:Queue:4']) {
-      globalState.__transportResult = output
-      const result = await sendCommand(Buffer.from('test'), { type: 'usb', encoding: 'utf8', usbPort: 'USB001' })
-      expect(result.ok, output).toBe(false)
-      expect(result.status, output).toBe('unknown')
+    const port: PortConfig = { type: 'usb', encoding: 'utf8', usbPort: 'USB001' }
+    for (const bytesWritten of [0, 1, 5, undefined]) {
+      vi.mocked(runWindowsPrint).mockResolvedValueOnce({ ok: true, bytesWritten })
+      expect(await sendCommand(Buffer.from('test'), port)).toMatchObject({ ok: false, status: 'unknown' })
     }
-    globalState.__transportResult = 'OK:Queue:with:colon:4'
-    const accepted = await sendCommand(Buffer.from('test'), { type: 'usb', encoding: 'utf8', usbPort: 'USB001' })
-    expect(accepted.ok).toBe(true)
-    expect(globalState.__transportScript).toMatch(/StartDocPrinter\(.*-eq 0/)
-    expect(globalState.__transportScript).toMatch(/if \(-not \$ok -or -not \$endPageOk -or -not \$endDocOk/)
+    vi.mocked(runWindowsPrint).mockResolvedValueOnce({ ok: true, status: 'accepted', bytesWritten: 4 })
+    expect(await sendCommand(Buffer.from('test'), port)).toMatchObject({ ok: true, bytesWritten: 4 })
   })
 
   it('validates serial and LPT configuration', async () => {
@@ -116,6 +117,7 @@ describe.skipIf(process.platform !== 'win32')('USB raw transport validation', ()
   it('retains Windows USB and COM jobs if the writing subprocess times out', async () => {
     const state = globalThis as { __transportError?: Error }
     try {
+      vi.mocked(runWindowsPrint).mockResolvedValueOnce({ ok: false, status: 'unknown' })
       state.__transportError = new Error('subprocess timed out')
       await expect(sendCommand(Buffer.from('label'), { type: 'usb', encoding: 'utf8', usbPort: 'USB001' }))
         .resolves.toMatchObject({ status: 'unknown' })

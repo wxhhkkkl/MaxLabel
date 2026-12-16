@@ -142,6 +142,16 @@ describe('print pipeline safety', () => {
     expect(onPrinted).toHaveBeenCalledWith(5)
   })
 
+  it.each(['failed', 'unknown', 'canceled'] as const)('only retries a confirmed pre-submit GDI failure (%s)', async status => {
+    const { printLabel, printGdiNative } = installWindow(undefined, undefined, { nativeGdi: true })
+    const result = { ok: false, status, canceled: status === 'canceled', retryWithChromium: true }
+    printGdiNative.mockResolvedValueOnce(result)
+    const d = deps(sampleDoc(), printerConfig({ printerName: 'Test', port: { type: 'driver', encoding: 'utf8' } }))
+    await expect(executePrint(false, d, {})).resolves.toBe(status === 'failed')
+    expect(printLabel).toHaveBeenCalledTimes(status === 'failed' ? 1 : 0)
+    if (status !== 'failed') expect(d.bumpSerial).not.toHaveBeenCalled()
+  })
+
   it('keeps canceled port enumeration from reaching preparation or submission', async () => {
     const { printCommand } = installWindow()
     const controller = new AbortController()
@@ -244,6 +254,52 @@ describe('print pipeline safety', () => {
 })
 
 describe('driver printing', () => {
+  const driver = printerConfig({ printerName: 'Test', port: { type: 'driver', encoding: 'utf8' } })
+  it('splits large SVGs on sheet boundaries and commits the whole job once', async () => {
+    const { printLabel } = installWindow()
+    const rows = Array.from({ length: 8 }, (_, i) => [String(i)])
+    const doc = sampleDoc({
+      datasets: { data: { name: 'data', columns: ['v'], rows } },
+      layout: { rows: 2, cols: 1, rowGapMm: 0, colGapMm: 0, shape: 'rect', mediaType: 1 }
+    })
+    const d = deps(doc, driver, { printTab: tab(doc, { count: 5, copies: 2, datasetName: 'data', recordIdx: 1 }) })
+    const svg = 'x'.repeat(9 * 1024 * 1024)
+    for (let i = 0; i < 5; i++) vi.mocked(renderDriverPage).mockResolvedValueOnce({ kind: 'svg', svg })
+    await expect(executePrint(false, d, {})).resolves.toBe(true)
+    expect(printLabel.mock.calls.map(call => (call as unknown[])[2])).toMatchObject([
+      { first: 1, last: 6, index: 1, total: 10, records: [2, 3, 4] },
+      { first: 7, last: 10, index: 2, total: 10, records: [5, 6] }
+    ])
+    expect(d.advanceRecord).toHaveBeenCalledWith('tab-1', 6, 1)
+    expect(d.bumpSerial).toHaveBeenCalledOnce()
+    expect(d.bumpSerial).toHaveBeenCalledWith('tab-1', { labels: 10, records: 5 }, 1, expect.anything())
+  })
+
+  it('replays only the unsubmitted GDI batch and stays on Chromium', async () => {
+    const { printLabel, printGdiNative } = installWindow(undefined, undefined, { nativeGdi: true })
+    const failure = { ok: false, status: 'failed', retryWithChromium: true }
+    printGdiNative.mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce(failure)
+    const doc = sampleDoc()
+    const d = deps(doc, driver, { printTab: tab(doc, { count: 201 }) })
+    await expect(executePrint(false, d, {})).resolves.toBe(true)
+    expect(printGdiNative).toHaveBeenCalledTimes(2)
+    expect(printLabel.mock.calls.map(call => (call as unknown[])[2])).toMatchObject([
+      { first: 101, last: 200, index: 2 }, { first: 201, last: 201, index: 3 }
+    ])
+  })
+
+  it('stops on an uncertain second submission and advances only confirmed output', async () => {
+    const { printLabel } = installWindow()
+    printLabel.mockResolvedValueOnce({ ok: true, status: 'submitted' }).mockResolvedValueOnce({ ok: false, status: 'unknown' })
+    const doc = sampleDoc()
+    const d = deps(doc, driver, { printTab: tab(doc, { count: 201 }), onPrinted: vi.fn() })
+    await expect(executePrint(false, d, {})).resolves.toBe(false)
+    expect(printLabel).toHaveBeenCalledTimes(2)
+    expect(d.onPrinted).toHaveBeenCalledWith(100)
+    expect(d.bumpSerial).toHaveBeenCalledWith('tab-1', { labels: 100, records: 100 }, 1, expect.anything())
+    expect(d.logPrint).toHaveBeenCalledWith('driver', false, expect.anything(), doc, expect.objectContaining({ status: 'unknown', sentCount: 100 }))
+  })
+
   it('keeps the submitted system dialog job for review without advancing serials', async () => {
     installWindow(vi.fn(async () => ({ ok: false, status: 'unknown', messageKey: 'print.status.driverDialogUnverified' })))
     const refreshRecovery = vi.fn(async () => undefined)
