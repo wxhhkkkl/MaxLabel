@@ -3,7 +3,7 @@
 //
 import type { TextObj } from '../../../shared/domain/objects'
 import type { NativeTextRasterResult } from '../../../shared/ipcContract'
-import { charSpacingPermille, computeNativeTextDraw, isSmallPrintText, nativeTextAppliesSmall, nativeTextOriginMm, ptFromMm, type NativeTextDraw, type NativeTextLayout, type NativeTextRequest } from '../../../shared/print/nativeText'
+import { charSpacingPermille, computeNativeTextDraw, isSmallPrintText, nativeTextAppliesSmall, nativeTextMixedFontRuns, nativeTextOriginMm, ptFromMm, type NativeTextDraw, type NativeTextLayout, type NativeTextRequest } from '../../../shared/print/nativeText'
 
 import { OPTIONS_STORAGE_KEY } from '../features/shell/optionsStorage'
 import { lineHeightFactorForText } from '../rendering/textMetrics'
@@ -87,7 +87,7 @@ function buildRequest(obj: TextObj, text: string, dpi: number): NativeTextReques
 }
 
 async function requestPrintText(obj: TextObj, text: string, dpi: number, warn?: (message: string) => void): Promise<NativeTextRasterResult | null> {
-  if (!nativeTextPrintRequested() || !isSmallPrintText(obj, text)) return null
+  if (!nativeTextPrintRequested() || !isSmallPrintText(obj, text) || nativeTextMixedFontRuns(obj, text)) return null
   if (!nativeTextAvailable()) {
     warn?.(GDI_UNAVAILABLE)
     return null

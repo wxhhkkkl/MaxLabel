@@ -113,6 +113,24 @@ describe.skipIf(process.platform !== 'win32')('Windows native print binaries', (
       expect(previewText(textOp({ text: '本产品是一种取代脲类选择性的抑制杂草光合作用的旱地除草剂。', fontSizePt: 6, wMm: 20, wrap: true })))
         .not.toBe(previewText(textOp({ text: '本产品是一种取代脲类选择性的抑制杂草光合作用的旱地除草剂。', fontSizePt: 6, wMm: 20, wrap: false })))
     })
+    it.skipIf(!existsSync(exe) && !process.env.CI)(arch + ' keeps earlier ink under transparent bitmap and overwrites it for opaque bitmaps', () => {
+      const bmp = Buffer.alloc(62 + 4 * 8)
+      bmp.write('BM')
+      bmp.writeUInt32LE(62, 10)
+      bmp.writeInt32LE(16, 18)
+      bmp.writeInt32LE(-8, 22)
+      bmp.writeUInt16LE(1, 28)
+      const clear = { kind: 'image' as const, xMm: 0, yMm: 0, wMm: 2, hMm: 1, dataUrl: 'data:image/bmp;base64,' + bmp.toString('base64') }
+      const rect = { ...box, kind: 'rect' as const, xMm: 0, yMm: 0, wMm: 2, hMm: 1, strokeWidthMm: 0.01, color: '#000', filled: true }
+      const ink = (transparent: boolean) => {
+        const out = preview({ printerName: 'Test', widthMm: 2, heightMm: 1, pages: [{ ops: [rect, { ...clear, ...(transparent ? {} : { opaque: true }) }] }] })
+        const match = /PIXELS (\d+) /.exec(out)
+        expect(match).not.toBeNull()
+        return Number(match![1])
+      }
+      expect(ink(true)).toBe(128)
+      expect(ink(false)).toBe(0)
+    })
     it.skipIf(!existsSync(exe) && !process.env.CI)(arch + ' renders RGB color image data in preview', () => {
       const mono = monochrome()
       const single = (colorDataUrl?: string) => ({

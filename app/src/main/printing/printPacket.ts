@@ -97,13 +97,14 @@ function encodeOp(out: Packet, op: GdiOp) {
     out.bytes(bmp.subarray(62))
     out.uint(colorPng ? colorPng.length : 0)
     if (colorPng) out.bytes(colorPng)
+    out.uint(op.opaque ? 1 : 0)
     return
   }
   out.uint(argb(op.color))
   if (op.kind === 'text') {
     out.text(op.fontFamily)
     out.text(op.text)
-    out.floats(op.fontSizePt, op.rotation, op.charSpacingMm ?? 0)
+    out.floats(op.fontSizePt, op.rotation, op.charSpacingMm ?? 0, op.fontWidthScale ?? 1)
     out.uint((op.bold ? 1 : 0) | (op.italic ? 2 : 0) | (op.underline ? 4 : 0) | (op.strikeout ? 8 : 0))
     out.uint(op.align === 'center' ? 1 : op.align === 'right' ? 2 : 0)
     out.uint(op.wrap ? 1 : 0)

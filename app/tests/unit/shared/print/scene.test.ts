@@ -320,4 +320,38 @@ describe('auto rotation', () => {
       h: onScene.primitives[0].object.h
     }).toEqual({ x: 51.5, y: 1.5, w: 5, h: 6 })
   })
+
+  it('ignores a persisted orientation that cannot fit the explicit paper while the unrotated label fits', () => {
+    // 欧果花生碎.msdx：显示框 60×40、纸张 62×40，却带着 orientation=270（导入时把云端标签旋转
+    // 字段当成物理打印旋转）。270° 会把标签变成 40×60，根本放不进 62×40 的纸张；编辑画布按
+    // 60×40 展示，预览/打印也必须保持同一方向，不能整页倒转后被裁掉。
+    const text: LabelDoc['objects'][number] = {
+      id: 't', type: 'text', x: 24, y: 20, w: 30, h: 2, rotation: 270,
+      fontFamily: 'Arial', fontSize: 3, bold: false, align: 'left', color: '#000',
+      source: { kind: 'constant', value: '营养成分表' }
+    }
+    const doc: LabelDoc = {
+      ...sampleDoc({ objects: [text] }),
+      widthMm: 60,
+      heightMm: 40,
+      orientation: 270,
+      layout: { rows: 1, cols: 1, rowGapMm: 3, colGapMm: 3, shape: 'roundRect', pageWidthMm: 62, pageHeightMm: 40, pageLeftMm: 1 }
+    }
+    const scene = resolvePrintScene(doc, dataCtx())
+    expect({ widthMm: scene.widthMm, heightMm: scene.heightMm }).toEqual({ widthMm: 60, heightMm: 40 })
+    expect(scene.primitives[0].object).toMatchObject({ x: 24, y: 20, w: 30, h: 2, rotation: 270 })
+    expect(prepareDocumentForPrint(doc).orientation).toBe(0)
+
+    // 相反，真正的「旋转标签显示」显示框 150×100 转到物理标签 100×150 能放进 102×150 纸张，仍按 90° 输出。
+    const portrait: LabelDoc = {
+      ...sampleDoc({ objects: [text] }),
+      widthMm: 150,
+      heightMm: 100,
+      orientation: 90,
+      layout: { rows: 1, cols: 1, rowGapMm: 0, colGapMm: 0, shape: 'rect', pageWidthMm: 102, pageHeightMm: 150 }
+    }
+    expect({ widthMm: resolvePrintScene(portrait, dataCtx()).widthMm, heightMm: resolvePrintScene(portrait, dataCtx()).heightMm })
+      .toEqual({ widthMm: 100, heightMm: 150 })
+    expect(prepareDocumentForPrint(portrait).orientation).toBe(90)
+  })
 })

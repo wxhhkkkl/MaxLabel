@@ -86,6 +86,15 @@ describe('GDI 文本生效条件', () => {
     expect(nativeTextAppliesSmall(text(), 'ABC 123')).toBe(true)
   })
 
+  it('中文与拉丁/空格混排且中英文字体不同时不走 GDI（交给画布字体栈逐字回退，空格宽度与 LabelShop 一致）', () => {
+    expect(nativeTextApplies(text(), '生产商：潍坊华和食品有限公司')).toBe(true)
+    expect(nativeTextApplies(text(), '能量          1282千焦              15%')).toBe(false)
+    expect(nativeTextApplies(text(), '配料：干辣椒       保质期：12个月')).toBe(false)
+    expect(nativeTextAppliesSmall(text(), '项目     每100（克）')).toBe(false)
+    // 字体栈第一项本身就是中文载体字体时没有混排回退问题。
+    expect(nativeTextApplies(text({ fontFamily: '微软雅黑' }), '能量 15%')).toBe(true)
+  })
+
   it('空白文本不走 GDI', () => {
     expect(nativeTextApplies(text(), '   ')).toBe(false)
   })

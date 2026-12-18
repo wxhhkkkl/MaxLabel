@@ -7,7 +7,7 @@ import { flattenObjects, isSingleLineText, singleLineTextValue, verticalText } f
 import { orderedVisibleObjects } from '../domain/layers'
 import { resolveObjectText, runGlobalScriptHook } from '../domain/datasource'
 import { eanCheckDigit, normalizeBarcodeValue, splitEanAddon, upceCheckDigit } from '../domain/barcodeCharset'
-import { cellContext, LABEL_EDGE_TOLERANCE_MM, normalizePageOrientation, orientedLabelSize, pageCells, pageSizeMm, type PageLayout } from './layout'
+import { cellContext, effectivePageOrientation, LABEL_EDGE_TOLERANCE_MM, orientedLabelSize, pageCells, pageSizeMm, type PageLayout } from './layout'
 import type { PrintPlanPage } from './plan'
 import type { PrintPlan } from './plan'
 
@@ -222,7 +222,7 @@ function immutableScene(widthMm: number, heightMm: number, labelIndex: number, c
 }
 
 function orientObject(object: Exclude<import('../domain/objects').LabelObject, import('../domain/objects').GroupObj>, doc: LabelDoc) {
-  const orientation = normalizePageOrientation(doc.orientation)
+  const orientation = effectivePageOrientation(doc)
   if (orientation === 0) return object
   const { widthMm, heightMm } = doc
   const x = object.x

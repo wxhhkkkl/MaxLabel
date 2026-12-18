@@ -78,28 +78,141 @@ static int trimmedLength(const WCHAR* text, int length) {
     return length;
 }
 
+// Font linking: Latin/ASCII runs use the first family of the stack (e.g. Arial)
+// while CJK glyphs use the stack's Chinese carrier face (e.g. SimSun). A single
+// GDI+ font would draw spaces and digits with the Chinese face's wider metrics.
+static bool isCjkChar(WCHAR ch) {
+    return (ch >= 0x2E80 && ch <= 0x9FFF) || (ch >= 0xAC00 && ch <= 0xD7AF) ||
+           (ch >= 0xF900 && ch <= 0xFAFF) || (ch >= 0xFE30 && ch <= 0xFE4F) ||
+           (ch >= 0xFF00 && ch <= 0xFFEF);
+}
+
+static WCHAR asciiLower(WCHAR ch) {
+    return (ch >= L'A' && ch <= L'Z') ? WCHAR(ch + (L'a' - L'A')) : ch;
+}
+
+static bool containsIgnoreCase(const WCHAR* text, const WCHAR* needle) {
+    if (!needle || !*needle) return true;
+    for (const WCHAR* p = text; p && *p; ++p) {
+        const WCHAR* a = p;
+        const WCHAR* b = needle;
+        while (*a && *b && asciiLower(*a) == asciiLower(*b)) { ++a; ++b; }
+        if (!*b) return true;
+    }
+    return false;
+}
+
+static bool isCjkFamilyName(const WCHAR* name) {
+    if (!name || !*name) return false;
+    for (const WCHAR* p = name; *p; ++p) if (*p >= 0x2E80) return true;
+    static const WCHAR* const ascii[] = {
+        L"simsun", L"simhei", L"simkai", L"simfang", L"nsimsun", L"yahei", L"msyh",
+        L"kaiti", L"fangsong", L"dengxian", L"noto sans cjk", L"source han", L"pingfang",
+        L"hiragino", L"jhenghei", L"msjh"
+    };
+    for (const WCHAR* alias : ascii) if (containsIgnoreCase(name, alias)) return true;
+    return false;
+}
+
+static void parseFontStack(const WCHAR* stack, WCHAR* primary, WCHAR* cjk) {
+    primary[0] = 0;
+    cjk[0] = 0;
+    const WCHAR* p = stack ? stack : L"";
+    for (;;) {
+        const WCHAR* comma = p;
+        while (*comma && *comma != L',') ++comma;
+        const WCHAR* begin = p;
+        const WCHAR* end = comma;
+        while (begin < end && (*begin == L' ' || *begin == L'\t' || *begin == L'\'' || *begin == L'"')) ++begin;
+        while (end > begin && (end[-1] == L' ' || end[-1] == L'\t' || end[-1] == L'\'' || end[-1] == L'"')) --end;
+        int length = int(end - begin);
+        if (length > 0) {
+            WCHAR token[LF_FACESIZE] = {};
+            int copy = length < LF_FACESIZE - 1 ? length : LF_FACESIZE - 1;
+            for (int i = 0; i < copy; ++i) token[i] = begin[i];
+            if (!primary[0]) lstrcpynW(primary, token, LF_FACESIZE);
+            if (!cjk[0] && isCjkFamilyName(token)) lstrcpynW(cjk, token, LF_FACESIZE);
+        }
+        if (!*comma) break;
+        p = comma + 1;
+    }
+    if (!primary[0]) lstrcpynW(primary, L"Arial", LF_FACESIZE);
+    if (!cjk[0]) lstrcpynW(cjk, isCjkFamilyName(primary) ? primary : L"宋体", LF_FACESIZE);
+}
+
 static void labelText(Graphics& g, Reader& in, const RectF& box, SolidBrush& ink, const Color& color) {
-    const auto family = in.text();
+    const auto familyStack = in.text();
     const auto text = in.text();
-    const float points = in.real(), rotation = in.real(), spacing = in.real();
+    const float points = in.real(), rotation = in.real(), spacing = in.real(), widthScaleRaw = in.real();
     const int style = in.number();
     const auto align = static_cast<StringAlignment>(in.number());
     const bool wrap = in.number() != 0;
-    FontFamily requested(family);
-    const FontFamily* face = requested.GetLastStatus() == Ok ? &requested : FontFamily::GenericSansSerif();
-    WCHAR faceName[LF_FACESIZE] = {};
-    face->GetFamilyName(faceName);
-    const bool syntheticBold = (style & FontStyleBold) != 0 && !familyHasBoldFace(faceName);
-    const int drawStyle = syntheticBold ? (style & ~FontStyleBold) : style;
-    Font font(face, points, drawStyle, UnitPoint);
-    check(font.GetLastStatus());
+    const float widthScale = (widthScaleRaw >= 0.1f && widthScaleRaw <= 10.f) ? widthScaleRaw : 1.f;
+    WCHAR primaryName[LF_FACESIZE] = {}, cjkName[LF_FACESIZE] = {};
+    parseFontStack(familyStack, primaryName, cjkName);
+    FontFamily requestedPrimary(primaryName), requestedCjk(cjkName);
+    const FontFamily* facePrimary = requestedPrimary.GetLastStatus() == Ok ? &requestedPrimary : FontFamily::GenericSansSerif();
+    const FontFamily* faceCjk = requestedCjk.GetLastStatus() == Ok ? &requestedCjk : facePrimary;
+    auto faceStyle = [&](const FontFamily* face, bool& synthetic, int& drawStyle) {
+        WCHAR faceName[LF_FACESIZE] = {};
+        face->GetFamilyName(faceName);
+        synthetic = (style & FontStyleBold) != 0 && !familyHasBoldFace(faceName);
+        drawStyle = synthetic ? (style & ~FontStyleBold) : style;
+    };
+    bool syntheticPrimary = false, syntheticCjk = false;
+    int drawStylePrimary = 0, drawStyleCjk = 0;
+    faceStyle(facePrimary, syntheticPrimary, drawStylePrimary);
+    faceStyle(faceCjk, syntheticCjk, drawStyleCjk);
+    Font fontPrimary(facePrimary, points, drawStylePrimary, UnitPoint);
+    check(fontPrimary.GetLastStatus());
+    Font fontCjk(faceCjk, points, drawStyleCjk, UnitPoint);
+    check(fontCjk.GetLastStatus());
     const float emSizeMm = points * 25.4f / 72.f;
+    const float localWidth = larger(0.01f, box.Width / widthScale);
+    const float localSpacing = spacing / widthScale;
+    const bool splitFonts = lstrcmpiW(primaryName, cjkName) != 0;
+    auto fontIndexAt = [&](const WCHAR* p) -> int {
+        if (!splitFonts) return 0;
+        const WCHAR ch = *p;
+        if (ch >= 0xD800 && ch <= 0xDBFF) return 1;
+        return isCjkChar(ch) ? 1 : 0;
+    };
+    bool hasWide = false, hasNarrow = false;
+    for (const WCHAR* p = text; *p;) {
+        const WCHAR* next = CharNextW(p);
+        const int idx = fontIndexAt(p);
+        if (idx == 1) hasWide = true;
+        else hasNarrow = true;
+        p = next;
+    }
+    const bool mixed = splitFonts && hasWide && hasNarrow;
     StringFormat fmt(StringFormatFlagsNoClip);
     check(fmt.SetTrimming(StringTrimmingNone));
+    StringFormat* tightObject = StringFormat::GenericTypographic()->Clone();
+    check(tightObject->SetFormatFlags(tightObject->GetFormatFlags() | StringFormatFlagsMeasureTrailingSpaces));
+    const StringFormat* tight = tightObject;
     const auto state = g.Save();
     check(g.TranslateTransform(box.X, box.Y));
     check(g.RotateTransform(rotation));
-    auto drawRun = [&](const WCHAR* run, int length, const PointF& origin, const RectF* layout, const StringFormat* format) {
+    if (widthScale != 1.f) check(g.ScaleTransform(widthScale, 1));
+    auto faceOf = [&](int idx) -> const FontFamily* { return idx ? faceCjk : facePrimary; };
+    auto fontOf = [&](int idx) -> Font& { return idx ? fontCjk : fontPrimary; };
+    auto syntheticOf = [&](int idx) -> bool { return idx ? syntheticCjk : syntheticPrimary; };
+    auto drawStyleOf = [&](int idx) -> int { return idx ? drawStyleCjk : drawStylePrimary; };
+    auto ascentOf = [&](int idx) -> REAL {
+        const UINT16 em = faceOf(idx)->GetEmHeight(drawStyleOf(idx));
+        const UINT16 ascent = faceOf(idx)->GetCellAscent(drawStyleOf(idx));
+        return (em && ascent && ascent < em * 3) ? emSizeMm * REAL(ascent) / REAL(em) : emSizeMm * 0.88f;
+    };
+    auto countChars = [&](const WCHAR* run, int length) -> int {
+        int chars = 0;
+        const WCHAR* end = run + length;
+        for (const WCHAR* p = run; p < end; p = CharNextW(p)) ++chars;
+        return chars;
+    };
+    auto drawWith = [&](int idx, const WCHAR* run, int length, const PointF& origin, const RectF* layout, const StringFormat* format) {
+        const bool syntheticBold = syntheticOf(idx);
+        Font& font = fontOf(idx);
         if (!syntheticBold) {
             if (layout) check(g.DrawString(run, length, &font, *layout, format, &ink));
             else check(g.DrawString(run, length, &font, origin, format, &ink));
@@ -107,43 +220,70 @@ static void labelText(Graphics& g, Reader& in, const RectF& box, SolidBrush& ink
         }
         GraphicsPath path;
         const Status added = layout
-            ? path.AddString(run, length, face, drawStyle, emSizeMm, *layout, format)
-            : path.AddString(run, length, face, drawStyle, emSizeMm, origin, format);
+            ? path.AddString(run, length, faceOf(idx), drawStyleOf(idx), emSizeMm, *layout, format)
+            : path.AddString(run, length, faceOf(idx), drawStyleOf(idx), emSizeMm, origin, format);
         check(added);
         check(g.FillPath(&ink, &path));
         Pen outline(color, larger(0.01f, emSizeMm / 96.f));
         check(outline.SetLineJoin(LineJoinRound));
         check(g.DrawPath(&outline, &path));
     };
+    auto measureWith = [&](int idx, const WCHAR* run, int length, const StringFormat* format, bool syntheticAllowance) -> REAL {
+        if (length <= 0) return 0.f;
+        float width = measure(g, run, length, fontOf(idx), format);
+        if (syntheticAllowance && syntheticOf(idx)) width += emSizeMm * 0.02f * countChars(run, length);
+        return width;
+    };
+    auto runWidth = [&](const WCHAR* run, int length) -> REAL {
+        const WCHAR* end = run + length;
+        REAL width = 0.f;
+        for (const WCHAR* p = run; p < end;) {
+            const int idx = fontIndexAt(p);
+            const WCHAR* q = p;
+            while (q < end) {
+                const WCHAR* next = CharNextW(q);
+                if (next > end || fontIndexAt(q) != idx) break;
+                q = next;
+            }
+            width += measureWith(idx, p, int(q - p), tight, true);
+            p = q;
+        }
+        return width;
+    };
+    const REAL baselineAscent = ascentOf(mixed ? 0 : (hasWide ? 1 : 0));
+    auto drawMixedLine = [&](const WCHAR* run, int length, REAL x, REAL y, const StringFormat* format, bool syntheticAllowance) {
+        const WCHAR* end = run + length;
+        for (const WCHAR* p = run; p < end;) {
+            const int idx = fontIndexAt(p);
+            const WCHAR* q = p;
+            while (q < end) {
+                const WCHAR* next = CharNextW(q);
+                if (next > end || fontIndexAt(q) != idx) break;
+                q = next;
+            }
+            const int segLength = int(q - p);
+            const REAL segWidth = measureWith(idx, p, segLength, format, syntheticAllowance);
+            const REAL yOffset = baselineAscent - ascentOf(idx);
+            drawWith(idx, p, segLength, PointF(x, y + yOffset), nullptr, format);
+            x += segWidth;
+            p = q;
+        }
+    };
     if (wrap) {
+        const int primaryIdx = mixed ? 0 : (hasWide ? 1 : 0);
         // GDI+ layout rectangles round each glyph advance separately and wrap
         // text that fits Chromium's box width (e.g. bold SimSun 净含量 in a
         // 40 mm box). Break lines with typographic measurements instead.
-        const auto tight = StringFormat::GenericTypographic();
-        const float lineHeight = larger(0.01f, font.GetHeight(&g));
-        auto runWidth = [&](const WCHAR* run, int length) -> float {
-            if (length <= 0) return 0.f;
-            float width = measure(g, run, length, font, tight);
-            if (syntheticBold) {
-                int chars = 0;
-                for (const WCHAR* q = run; q < run + length;) {
-                    q = CharNextW(q);
-                    ++chars;
-                }
-                width += emSizeMm * 0.02f * chars;
-            }
-            return width;
-        };
-        const float wideWidth = runWidth(L"中", 1);
-        const float spaceWidth = runWidth(L" ", 1);
+        const REAL lineHeight = larger(0.01f, fontOf(primaryIdx).GetHeight(&g));
         int lineIndex = 0;
         auto drawLine = [&](const WCHAR* run, int length) {
             const int drawLength = trimmedLength(run, length);
             if (drawLength > 0) {
-                const float width = runWidth(run, drawLength);
-                const float x = align == StringAlignmentCenter ? (box.Width - width) * 0.5f
-                              : align == StringAlignmentFar ? box.Width - width : 0.f;
-                drawRun(run, drawLength, PointF(x, lineIndex * lineHeight), nullptr, &fmt);
+                const REAL width = runWidth(run, drawLength);
+                const REAL x = align == StringAlignmentCenter ? (localWidth - width) * 0.5f
+                             : align == StringAlignmentFar ? localWidth - width : 0.f;
+                if (mixed) drawMixedLine(run, drawLength, x, lineIndex * lineHeight, tight, true);
+                else drawWith(primaryIdx, run, drawLength, PointF(x, lineIndex * lineHeight), nullptr, &fmt);
             }
             ++lineIndex;
         };
@@ -154,29 +294,33 @@ static void labelText(Graphics& g, Reader& in, const RectF& box, SolidBrush& ink
             const WCHAR* p = cursor;
             const WCHAR* lineStart = p;
             int lineLength = 0;
-            float lineWidth = 0.f;
+            REAL lineWidth = 0.f;
             while (p < paragraphEnd) {
                 const WCHAR* tokenStart = p;
                 int tokenLength = 0;
-                float tokenWidth = 0.f;
+                REAL tokenWidth = 0.f;
                 bool space = false;
+                int tokenIdx = 0;
                 if (*p == L' ' || *p == L'\t') {
                     space = true;
                     tokenLength = 1;
-                    tokenWidth = spaceWidth;
+                    tokenIdx = 0;
+                    tokenWidth = measureWith(0, p, 1, tight, true);
                     ++p;
                 } else if (isWideChar(*p) || (*p >= 0xD800 && *p <= 0xDBFF)) {
                     const WCHAR* next = CharNextW(p);
                     tokenLength = int(next - p);
-                    tokenWidth = isWideChar(*p) ? wideWidth : runWidth(p, tokenLength);
+                    tokenIdx = fontIndexAt(p);
+                    tokenWidth = measureWith(tokenIdx, p, tokenLength, tight, true);
                     p = next;
                 } else {
                     while (p < paragraphEnd && *p != L' ' && *p != L'\t' && !isWideChar(*p) &&
                            !(*p >= 0xD800 && *p <= 0xDBFF)) ++p;
                     tokenLength = int(p - tokenStart);
-                    tokenWidth = runWidth(tokenStart, tokenLength);
+                    tokenIdx = fontIndexAt(tokenStart);
+                    tokenWidth = measureWith(tokenIdx, tokenStart, tokenLength, tight, true);
                 }
-                if (!space && lineLength > 0 && lineWidth + tokenWidth > box.Width + 0.01f &&
+                if (!space && lineLength > 0 && lineWidth + tokenWidth > localWidth + 0.01f &&
                     !isClosingPunctuation(*tokenStart)) {
                     drawLine(lineStart, lineLength);
                     lineStart = tokenStart;
@@ -184,13 +328,14 @@ static void labelText(Graphics& g, Reader& in, const RectF& box, SolidBrush& ink
                     lineWidth = 0.f;
                 }
                 if (space && lineLength == 0) continue;
-                if (tokenWidth > box.Width + 0.01f && lineLength == 0 && tokenLength > 1 && !space) {
+                if (tokenWidth > localWidth + 0.01f && lineLength == 0 && tokenLength > 1 && !space) {
                     const WCHAR* q = tokenStart;
                     while (q < tokenStart + tokenLength) {
                         const WCHAR* next = CharNextW(q);
                         const int charLength = int(next - q);
-                        const float charWidth = runWidth(q, charLength);
-                        if (lineLength > 0 && lineWidth + charWidth > box.Width + 0.01f) {
+                        const int charIdx = fontIndexAt(q);
+                        const REAL charWidth = measureWith(charIdx, q, charLength, tight, true);
+                        if (lineLength > 0 && lineWidth + charWidth > localWidth + 0.01f) {
                             drawLine(lineStart, lineLength);
                             lineStart = q;
                             lineLength = 0;
@@ -214,25 +359,39 @@ static void labelText(Graphics& g, Reader& in, const RectF& box, SolidBrush& ink
         }
     } else {
         // Draw at a point so GDI+ cannot wrap or double-apply the alignment.
-        const float width = measure(g, text, -1, font, &fmt);
-        const float factor = align == StringAlignmentCenter ? 0.5f : align == StringAlignmentFar ? 1.f : 0.f;
-        if (spacing > 0 && text[0] && text[1]) {
-            const auto tight = StringFormat::GenericTypographic();
-            int count = 0;
-            for (auto p = text; *p; p = CharNextW(p)) ++count;
-            float x = (box.Width - width - spacing * (count - 1)) * factor
-                    + larger(0, width - measure(g, text, -1, font, tight)) / 2;
-            for (auto p = text; *p;) {
-                auto next = CharNextW(p);
-                int length = int(next - p);
-                drawRun(p, length, PointF(x, 0), nullptr, tight);
-                x += measure(g, p, length, font, tight) + spacing;
+        const int primaryIdx = mixed ? 0 : (hasWide ? 1 : 0);
+        if (localSpacing > 0 && text[0] && text[1]) {
+            int count = countChars(text, int(lstrlenW(text)));
+            REAL total = 0.f;
+            for (const WCHAR* p = text; *p;) {
+                const WCHAR* next = CharNextW(p);
+                const int idx = fontIndexAt(p);
+                total += measureWith(idx, p, int(next - p), tight, false);
                 p = next;
             }
+            total += localSpacing * (count - 1);
+            const float factor = align == StringAlignmentCenter ? 0.5f : align == StringAlignmentFar ? 1.f : 0.f;
+            REAL x = (localWidth - total) * factor;
+            for (const WCHAR* p = text; *p;) {
+                const WCHAR* next = CharNextW(p);
+                const int idx = fontIndexAt(p);
+                const REAL width = measureWith(idx, p, int(next - p), tight, false);
+                drawWith(idx, p, int(next - p), PointF(x, baselineAscent - ascentOf(idx)), nullptr, tight);
+                x += width + localSpacing;
+                p = next;
+            }
+        } else if (mixed) {
+            const float factor = align == StringAlignmentCenter ? 0.5f : align == StringAlignmentFar ? 1.f : 0.f;
+            const REAL width = runWidth(text, int(lstrlenW(text)));
+            drawMixedLine(text, int(lstrlenW(text)), (localWidth - width) * factor, 0.f, tight, false);
         } else {
-            drawRun(text, -1, PointF((box.Width - width) * factor, 0), nullptr, &fmt);
+            Font& font = fontOf(primaryIdx);
+            const float width = measure(g, text, -1, font, &fmt);
+            const float factor = align == StringAlignmentCenter ? 0.5f : align == StringAlignmentFar ? 1.f : 0.f;
+            drawWith(primaryIdx, text, -1, PointF((localWidth - width) * factor, 0), nullptr, &fmt);
         }
     }
+    delete tightObject;
     check(g.Restore(state));
 }
 
@@ -264,8 +423,32 @@ static void bitmap(Graphics& g, Reader& in, const RectF& box, bool colorDevice) 
     const DWORD colorLength = in.number();
     if (colorLength > 64 * 1024 * 1024) fail("color-bitmap");
     const BYTE* color = colorLength ? in.take(colorLength) : nullptr;
+    const bool opaque = in.number() != 0;
     if (colorDevice && color) {
         colorBitmap(g, color, colorLength, w, h, box);
+        return;
+    }
+    if (!opaque) {
+        // Transparent object bitmap: only black pixels are ink; white pixels must
+        // leave earlier text/shapes visible (fabric preview compositing semantics).
+        Bitmap mask(w, h, PixelFormat32bppARGB);
+        check(mask.GetLastStatus());
+        BitmapData bits = {};
+        Rect lock(0, 0, int(w), int(h));
+        check(mask.LockBits(&lock, ImageLockModeWrite, PixelFormat32bppARGB, &bits));
+        for (DWORD y = 0; y < h; ++y) {
+            auto row = static_cast<BYTE*>(bits.Scan0) + y * bits.Stride;
+            const BYTE* source = mono + y * stride;
+            for (DWORD x = 0; x < w; ++x) {
+                const bool ink = (source[x >> 3] & (0x80 >> (x & 7))) != 0;
+                row[x * 4 + 0] = 0;
+                row[x * 4 + 1] = 0;
+                row[x * 4 + 2] = 0;
+                row[x * 4 + 3] = ink ? 255 : 0;
+            }
+        }
+        mask.UnlockBits(&bits);
+        check(g.DrawImage(&mask, box, 0, 0, REAL(w), REAL(h), UnitPixel));
         return;
     }
     Bitmap image(w, h, stride, PixelFormat1bppIndexed, const_cast<BYTE*>(mono));
