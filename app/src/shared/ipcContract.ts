@@ -27,6 +27,7 @@ export const IPC_CHANNELS = Object.freeze({
   appVersion: 'app:version', appWindowTitle: 'app:window-title',
   templateSave: 'template:save', templateOpen: 'template:open', templateOpenPath: 'template:openPath', templateSaveTo: 'template:saveTo', templateList: 'template:list', templateSaveToLib: 'template:saveToLib', templateDelete: 'template:delete',
   mallLogin: 'mall:login', mallLogout: 'mall:logout', mallSession: 'mall:session', mallOpen: 'mall:open', mallPlans: 'mall:plans',
+  mallKicked: 'mall:kicked',
   mallEnterpriseRole: 'mall:enterprise-role',
   mallSmsSend: 'mall:sms-send', mallCaptchaEnabled: 'mall:captcha-enabled', mallCaptchaGet: 'mall:captcha-get', mallCaptchaCheck: 'mall:captcha-check',
   mallWechatCreate: 'mall:wechat-create', mallWechatQuery: 'mall:wechat-query', mallWechatComplete: 'mall:wechat-complete', mallWechatAbandon: 'mall:wechat-abandon',
@@ -565,6 +566,8 @@ export interface MaxLabelAPI {
     login(context: MallContext, payload: MallLoginPayload): Promise<{ ok: boolean; member?: MallMember; error?: string } & IpcErrorFields>
     logout(context: MallContext): Promise<{ ok: boolean; error?: string } & IpcErrorFields>
     session(context: MallContext): Promise<{ ok: boolean; member?: MallMember; error?: string } & IpcErrorFields>
+    /** 账号已在另一台电脑登录，本机会话已被服务端注销。 */
+    onKicked(callback: () => void): () => void
     open(context: MallContext, path?: string): Promise<{ ok: boolean; url?: string; error?: string } & IpcErrorFields>
     plans(context: MallContext): Promise<{ ok: boolean; plans?: MallPlan[]; error?: string } & IpcErrorFields>
     /** 当前账号的企业角色：1=所有者、2=管理员；用于决定续费入口。 */

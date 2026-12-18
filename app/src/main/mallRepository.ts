@@ -32,6 +32,13 @@ export class MallApiError extends Error {
   }
 }
 
+/** 商城后端错误码：同一账号在另一台电脑登录，本机桌面会话被顶掉。 */
+export const MALL_DESKTOP_SESSION_KICKED_CODE = 1_004_003_009
+
+export function isMallSessionKickedError(error: unknown): boolean {
+  return error instanceof MallApiError && error.code === MALL_DESKTOP_SESSION_KICKED_CODE
+}
+
 interface Envelope<T> {
   code?: number
   data?: T

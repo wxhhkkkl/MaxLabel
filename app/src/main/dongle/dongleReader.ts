@@ -13,6 +13,7 @@ export interface DongleReadResult {
   valid: boolean
   reason?: DongleInvalidReason
   identifierMasked?: string
+  expiresAt?: string
 }
 
 export interface DongleReader {
@@ -145,7 +146,8 @@ export function createVendorReader(readAuthorization?: VendorAuthorizationReader
         const present = parsed.present === true
         const valid = present && parsed.valid === true
         const identifier = text(parsed.identifier)
-        if (valid) return { present: true, valid: true, ...(identifier ? { identifierMasked: maskIdentifier(identifier) } : {}) }
+        const expiresAt = text(parsed.expiresAt)
+        if (valid) return { present: true, valid: true, ...(identifier ? { identifierMasked: maskIdentifier(identifier) } : {}), ...(expiresAt ? { expiresAt } : {}) }
         const reason = typeof parsed.reason === 'string' ? parsed.reason : (present ? 'rejected' : 'absent')
         return { present, valid: false, reason: reason as DongleInvalidReason }
       } catch {
@@ -165,7 +167,9 @@ export interface ConfiguredReaderOptions {
 
 /** 按构建类型与平台选择读取器；打包构建绝不使用开发期卷标适配。 */
 export function createConfiguredReader(options: ConfiguredReaderOptions): DongleReader {
-  if (options.packaged) return createVendorReader(options.vendorRead)
+  if (options.packaged || (options.env?.MAXLABEL_DONGLE_VENDOR === '1' && options.vendorRead)) {
+    return createVendorReader(options.vendorRead)
+  }
   const platform = options.platform ?? process.platform
   if (platform !== 'win32') {
     return { read: async () => ({ present: false, valid: false, reason: 'unsupported' }) }
@@ -205,9 +209,10 @@ export function createDongleWatcher(reader: DongleReader, options: DongleWatcher
       valid: result.valid,
       ...(result.reason ? { reason: result.reason } : {}),
       ...(result.identifierMasked ? { identifierMasked: result.identifierMasked } : {}),
+      ...(result.expiresAt ? { expiresAt: result.expiresAt } : {}),
       checkedAt: new Date(now()).toISOString()
     }
-    const key = JSON.stringify({ p: next.present, v: next.valid, r: next.reason ?? '', i: next.identifierMasked ?? '' })
+    const key = JSON.stringify({ p: next.present, v: next.valid, r: next.reason ?? '', i: next.identifierMasked ?? '', e: next.expiresAt ?? '' })
     state = next
     if (key !== lastKey) {
       lastKey = key

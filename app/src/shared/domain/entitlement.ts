@@ -119,6 +119,10 @@ export interface DongleState {
   valid: boolean
   reason?: DongleInvalidReason
   identifierMasked?: string
+  /** 锁内到期时间（本地格式，仅展示提示用） */
+  expiresAt?: string
+  /** 服务端下发的提示（停用/需刷新等），不改变本地厂商判定（除 deny） */
+  notice?: string
   checkedAt: string
 }
 

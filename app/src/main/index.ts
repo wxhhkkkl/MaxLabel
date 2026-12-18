@@ -7,8 +7,11 @@ import { registerServiceIpc } from './ipc/registerServiceIpc'
 import { registerMallIpc } from './ipc/registerMallIpc'
 import { registerEntitlementIpc } from './ipc/registerEntitlementIpc'
 import { registerUpdateIpc } from './ipc/registerUpdateIpc'
-import { initEntitlementService, setDongleState, stopEntitlementService } from './entitlementService'
+import { initEntitlementService, setDongleState, stopEntitlementService, clearEntitlementMember } from './entitlementService'
+import { setMallKickedHandler } from './mallAuth'
 import { createConfiguredReader, createDongleWatcher } from './dongle/dongleReader'
+import { createVirboxVendorReader } from './dongle/vendorDongleReader'
+import { createDongleReportController } from './dongle/dongleReport'
 import { registerFileIpc } from './ipc/registerFileIpc'
 import { registerLogIpc } from './ipc/registerLogIpc'
 import { registerTemplateIpc } from './ipc/registerTemplateIpc'
@@ -24,6 +27,25 @@ import { IPC_CHANNELS } from '../shared/ipcContract'
 
 let mainWindow: BrowserWindow | null = null
 let allowMainWindowClose = false
+let mallKickedPending = false
+
+function flushMallKickedNotice(): void {
+  if (!mallKickedPending || !mainWindow || mainWindow.isDestroyed()) return
+  if (mainWindow.webContents.isLoading()) {
+    mainWindow.webContents.once('did-finish-load', flushMallKickedNotice)
+    return
+  }
+  mallKickedPending = false
+  mainWindow.webContents.send(IPC_CHANNELS.mallKicked)
+}
+
+/** 账号在另一台电脑登录后：撤销本机授权并通知界面弹出提示。 */
+function notifyMallKicked(): void {
+  void clearEntitlementMember()
+  mallKickedPending = true
+  flushMallKickedNotice()
+}
+
 const secureHandle = (channel: string, handler: Parameters<typeof ipcMain.handle>[1]) => { assertKnownIpcChannel(channel); return ipcMain.handle(channel, secureIpcHandler(() => mainWindow, handler as never) as never) }
 
 function createWindow(): BrowserWindow {
@@ -62,6 +84,7 @@ function createWindow(): BrowserWindow {
     allowMainWindowClose = false
   })
 
+  win.webContents.on('did-finish-load', flushMallKickedNotice)
   win.webContents.setWindowOpenHandler((details) => {
     try {
       const url = new URL(details.url)
@@ -148,16 +171,36 @@ app.whenReady().then(async () => {
   // 云服务部署在用户服务器上，客户端不本地拉起后端；
   // 打开云服务窗口/在线激活时按配置的服务器地址直连。
   mainWindow = createWindow()
-  const dongleWatcher = createDongleWatcher(createConfiguredReader({ packaged: app.isPackaged }), {
-    onChange: (state) => setDongleState(state)
+  setMallKickedHandler(notifyMallKicked)
+  const reportController = createDongleReportController({ appVersion: app.getVersion() })
+  let latestDongleState: Parameters<typeof setDongleState>[0] | null = null
+  const applyAndBroadcastDongle = (state: Parameters<typeof setDongleState>[0]): void => {
+    latestDongleState = reportController.applyState(state)
+    setDongleState(latestDongleState)
+  }
+  const dongleWatcher = createDongleWatcher(createConfiguredReader({
+    packaged: app.isPackaged,
+    env: process.env,
+    vendorRead: createVirboxVendorReader()
+  }), {
+    onChange: (state) => {
+      applyAndBroadcastDongle(state)
+      void reportController.reportNow().then(() => {
+        if (latestDongleState) applyAndBroadcastDongle(latestDongleState)
+      })
+    }
   })
   void initEntitlementService((state) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send(IPC_CHANNELS.entitlementChanged, state)
     }
-  }).then(() => dongleWatcher.start())
+  }).then(() => {
+    dongleWatcher.start()
+    reportController.start()
+  })
   app.on('before-quit', () => {
     dongleWatcher.stop()
+    reportController.stop()
     stopEntitlementService()
   })
   app.on('activate', () => {

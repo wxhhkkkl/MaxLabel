@@ -267,6 +267,15 @@ export default function App() {
     return () => { live = false }
   }, [options.mallBaseUrl, options.mallTenantId])
 
+  useEffect(() => {
+    if (!options.mallBaseUrl) return
+    return window.maxlabel.mall.onKicked(() => {
+      setMallMember(null)
+      setPendingMallPurchase(false)
+      setModal('mallKicked')
+    })
+  }, [options.mallBaseUrl])
+
   /** 起始页的「立即登录」：打开软件内登录弹窗，成功后原地刷新起始页。 */
   const loginMallMember = useCallback(() => {
     if (!options.mallBaseUrl) {

@@ -9,6 +9,15 @@ ipcRenderer.on(IPC_CHANNELS.previewPageRequest, (_event, raw: unknown) => {
   previewPageListener?.({ id: request.id, index: request.index })
 })
 
+// 主进程可能在页面脚本挂载监听前就推送被顶号通知（例如启动校验时发现）。
+// 先缓存一次，等渲染层订阅后再交付，避免启动时的提示丢失。
+let mallKickedListener: (() => void) | undefined
+let mallKickedPending = false
+ipcRenderer.on(IPC_CHANNELS.mallKicked, () => {
+  if (mallKickedListener) mallKickedListener()
+  else mallKickedPending = true
+})
+
 const api: MaxLabelAPI = {
   printLabel: (payload, jobId, receipt) =>
     ipcRenderer.invoke(IPC_CHANNELS.printLabel, payload, jobId, receipt),
@@ -135,6 +144,14 @@ const api: MaxLabelAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.mallLogin, context, payload),
     logout: (context: { baseUrl: string; tenantId: number }) => ipcRenderer.invoke(IPC_CHANNELS.mallLogout, context),
     session: (context: { baseUrl: string; tenantId: number }) => ipcRenderer.invoke(IPC_CHANNELS.mallSession, context),
+    onKicked: (callback) => {
+      mallKickedListener = callback
+      if (mallKickedPending) {
+        mallKickedPending = false
+        queueMicrotask(callback)
+      }
+      return () => { if (mallKickedListener === callback) mallKickedListener = undefined }
+    },
     open: (context: { baseUrl: string; tenantId: number }, path?: string) => ipcRenderer.invoke(IPC_CHANNELS.mallOpen, context, path),
     plans: (context: { baseUrl: string; tenantId: number }) => ipcRenderer.invoke(IPC_CHANNELS.mallPlans, context),
     enterpriseRole: (context: { baseUrl: string; tenantId: number }) => ipcRenderer.invoke(IPC_CHANNELS.mallEnterpriseRole, context),
