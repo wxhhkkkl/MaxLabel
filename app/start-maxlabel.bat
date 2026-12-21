@@ -32,6 +32,7 @@ if not exist "node_modules" (
 
 echo [2/2] Starting development mode with the current workspace code...
 set "ELECTRON_RUN_AS_NODE="
+if exist "native\virbox\config.json" set "MAXLABEL_DONGLE_VENDOR=1"
 call npm run dev
 if errorlevel 1 goto failed
 goto end
