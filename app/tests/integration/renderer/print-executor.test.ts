@@ -255,6 +255,22 @@ describe('print pipeline safety', () => {
 
 describe('driver printing', () => {
   const driver = printerConfig({ printerName: 'Test', port: { type: 'driver', encoding: 'utf8' } })
+  it.each(['missing', 'field', 'offset', 'blank'])('blocks %s barcode data before the first batch, even with a sample', async reason => {
+    const { printLabel, printGdiNative } = installWindow(undefined, undefined, { nativeGdi: true })
+    const doc = sampleDoc()
+    const code = doc.objects.find(item => item.type === 'barcode')!
+    if (code.type !== 'barcode') throw new Error('barcode fixture')
+    code.source = { kind: 'database', dataset: 'ds', field: 'id', sampleValue: 'OLD', recordOffset: reason === 'offset' ? 1 : 0 }
+    const rows = Array.from({ length: 101 }, (_, i) => [reason === 'blank' && i === 100 ? '' : String(i)])
+    if (reason !== 'missing') doc.datasets = { ds: { name: 'ds', columns: [reason === 'field' ? 'other' : 'id'], rows } }
+    const d = deps(doc, driver, { printTab: tab(doc, { count: 101, datasetName: 'ds' }) })
+    expect(await executePrint(false, d, {})).toBe(false)
+    expect(d.setStatus).toHaveBeenLastCalledWith(expect.stringContaining('id'))
+    expect(printLabel).not.toHaveBeenCalled()
+    expect(printGdiNative).not.toHaveBeenCalled()
+    expect(d.bumpSerial).not.toHaveBeenCalled()
+  })
+
   it('splits large SVGs on sheet boundaries and commits the whole job once', async () => {
     const { printLabel } = installWindow()
     const rows = Array.from({ length: 8 }, (_, i) => [String(i)])

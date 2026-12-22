@@ -19,7 +19,7 @@ static void preview(Reader& in, float width, float height, bool rotate) {
     {
         Graphics g(&bitmap);
         drawing::check(g.Clear(Color::White));
-        drawing::page(g, in, width, height, rotate, width, height);
+        drawing::page(g, in, width, height, rotate, width, height, true);
     }
     BitmapData pixels = {};
     Rect bounds(0, 0, w, h);
@@ -28,9 +28,11 @@ static void preview(Reader& in, float width, float height, bool rotate) {
     for (int y = 0; y < h; ++y) {
         auto row = static_cast<BYTE*>(pixels.Scan0) + y * pixels.Stride;
         for (int x = 0; x < w; ++x) {
-            const BYTE shade = row[x * 4 + 1];
-            hash = (hash ^ shade) * 16777619u;
-            if (shade < 128) ++ink;
+            const BYTE b = row[x * 4], g = row[x * 4 + 1], r = row[x * 4 + 2];
+            hash = (hash ^ b) * 16777619u;
+            hash = (hash ^ g) * 16777619u;
+            hash = (hash ^ r) * 16777619u;
+            if (r * 299u + g * 587u + b * 114u < 128000u) ++ink;
         }
     }
     bitmap.UnlockBits(&pixels);
@@ -45,6 +47,7 @@ static void gdi(Reader& in, WCHAR* name, bool dryRun, bool probe) {
     const DWORD pages = in.number();
     if (width < .1f || height < .1f || width > 1000 || height > 1000 || !pages || pages > 500)
         fail("page-size");
+    const bool colorDevice = dryRun || DeviceCapabilitiesW(name, nullptr, DC_COLORDEVICE, nullptr, nullptr) > 0;
     stage("GdiplusStartup");
     ULONG_PTR token;
     Gdiplus::GdiplusStartupInput startup;
@@ -78,7 +81,9 @@ static void gdi(Reader& in, WCHAR* name, bool dryRun, bool probe) {
             drawing::check(g.GetLastStatus());
             drawing::page(g, in, width, height, rotate,
                 GetDeviceCaps(dc, HORZRES) * 25.4f / GetDeviceCaps(dc, LOGPIXELSX),
-                GetDeviceCaps(dc, VERTRES) * 25.4f / GetDeviceCaps(dc, LOGPIXELSY));
+                GetDeviceCaps(dc, VERTRES) * 25.4f / GetDeviceCaps(dc, LOGPIXELSY), colorDevice,
+                GetDeviceCaps(dc, PHYSICALOFFSETX) * 25.4f / GetDeviceCaps(dc, LOGPIXELSX),
+                GetDeviceCaps(dc, PHYSICALOFFSETY) * 25.4f / GetDeviceCaps(dc, LOGPIXELSY));
         }
         stage("EndPage");
         if (EndPage(dc) <= 0) fail("EndPage", GetLastError());
@@ -110,7 +115,7 @@ extern "C" void mainCRTStartup() {
     if (!buffer) fail("memory");
     receive(buffer, size);
     Reader in{buffer, size};
-    if (in.number() != 0x31504c4d) fail("version");
+    if (in.number() != 0x33504c4d) fail("version");
     const DWORD kind = in.number();
     auto name = in.text();
     if (!*name) fail("destination");

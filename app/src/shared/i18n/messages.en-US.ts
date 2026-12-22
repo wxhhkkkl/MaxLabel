@@ -167,6 +167,7 @@ export const enUS: MessageCatalog = {
   'print.outOfBoundsTitle': 'Elements outside the label',
   'print.outOfBoundsMessage': '{count} element(s) extend beyond the label; the overflowing part will not be printed. Continue printing?',
   'print.outOfBoundsContinue': 'Continue printing',
+  'print.status.missingBinding': 'Printing stopped. Check dataset “{dataset}”, record {row}, field “{field}” before printing.',
   'print.status.noRecords': 'No printable database records; check the start record and query result',
   'print.status.scriptZero': 'Script set the output label count to zero or less; nothing printed',
   'print.status.driverFailed': 'Driver print incomplete: {message}',

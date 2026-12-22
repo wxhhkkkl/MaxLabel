@@ -1,7 +1,7 @@
 import { MAX_GDI_OPS_PER_JOB } from '../../shared/print/limits'
 import type { GdiOp, GdiPrintJob } from '../../shared/print/gdiPrint'
 
-// MLP1, little endian. All lengths are byte counts, including UTF-16 terminators.
+// MLP3, little endian. All lengths are byte counts, including UTF-16 terminators.
 // Keep the order in sync with native/print/{main.cpp,draw.h,protocol.h}.
 class Packet {
   private chunks: Buffer[] = []
@@ -36,7 +36,7 @@ class Packet {
   }
 
   constructor(kind: 1 | 2, destination: string) {
-    this.uint(0x31504c4d)
+    this.uint(0x33504c4d)
     this.uint(kind)
     this.text(destination)
   }
@@ -71,7 +71,7 @@ function encodeOp(out: Packet, op: GdiOp) {
     out.floats(...dash)
     return
   }
-  out.uint({ text: 1, ellipse: 3, rect: 4, image: 5 }[op.kind])
+  out.uint(op.kind === 'image' && op.barcode ? 6 : { text: 1, ellipse: 3, rect: 4, image: 5 }[op.kind])
   out.floats(op.xMm, op.yMm, op.wMm, op.hMm)
   if (op.kind === 'image') {
     // Only accept the top-down monochrome format produced by gdiJob.ts.
@@ -82,9 +82,21 @@ function encodeOp(out: Packet, op: GdiOp) {
     if (w <= 0 || h <= 0 || w > 65535 || h > 65535 || bmp.readUInt16LE() !== 0x4d42 ||
       bmp.readUInt32LE(10) !== 62 || bmp.readUInt16LE(28) !== 1 || bmp.readUInt32LE(30) !== 0 ||
       bmp.length !== 62 + Math.ceil(w / 32) * 4 * h) throw new Error('打印位图尺寸无效')
+    let colorPng: Buffer | undefined
+    if (op.colorDataUrl !== undefined) {
+      const colorPrefix = 'data:image/png;base64,'
+      if (!op.colorDataUrl.startsWith(colorPrefix) || op.colorDataUrl.length > 128 * 1024 * 1024) throw new Error('打印彩色位图格式无效')
+      colorPng = Buffer.from(op.colorDataUrl.slice(colorPrefix.length), 'base64')
+      if (colorPng.length < 24 || colorPng.length > 64 * 1024 * 1024 ||
+        colorPng.readUInt32BE(0) !== 0x89504e47 || colorPng.readUInt32BE(4) !== 0x0d0a1a0a ||
+        colorPng.toString('latin1', 12, 16) !== 'IHDR') throw new Error('打印彩色位图格式无效')
+      if (colorPng.readUInt32BE(16) !== w || colorPng.readUInt32BE(20) !== h) throw new Error('打印彩色位图尺寸无效')
+    }
     out.uint(w)
     out.uint(h)
     out.bytes(bmp.subarray(62))
+    out.uint(colorPng ? colorPng.length : 0)
+    if (colorPng) out.bytes(colorPng)
     return
   }
   out.uint(argb(op.color))
@@ -95,6 +107,7 @@ function encodeOp(out: Packet, op: GdiOp) {
     out.uint((op.bold ? 1 : 0) | (op.italic ? 2 : 0) | (op.underline ? 4 : 0) | (op.strikeout ? 8 : 0))
     out.uint(op.align === 'center' ? 1 : op.align === 'right' ? 2 : 0)
     out.uint(op.wrap ? 1 : 0)
+    out.floats(op.lineSpacingMm ?? -1, op.lineSpacing ?? 1)
   } else {
     out.floats(op.strokeWidthMm)
     out.uint(op.filled ? 1 : 0)

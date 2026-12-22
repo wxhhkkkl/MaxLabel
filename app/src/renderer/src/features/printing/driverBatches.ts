@@ -68,7 +68,7 @@ export async function streamDriverBatches(input: {
         count += page.ops.length
         for (const op of page.ops) {
           // Include base64 IPC cost without serializing the entire bitmap again.
-          size += op.kind === 'image' ? op.dataUrl.length + 128 : JSON.stringify(op).length * 3
+          size += op.kind === 'image' ? op.dataUrl.length + (op.colorDataUrl?.length ?? 0) + 128 : JSON.stringify(op).length * 3
         }
       }
       if ((bytes + size > BATCH_BYTES || ops + count > MAX_GDI_OPS_PER_JOB) && !await flush()) return false

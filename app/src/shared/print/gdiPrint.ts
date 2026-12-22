@@ -27,6 +27,8 @@ export interface GdiTextOp {
   wrap: boolean
   /** 单行字间距（毫米）：非 0 时主进程逐字绘制并加上字符间距。 */
   charSpacingMm?: number
+  lineSpacingMm?: number
+  lineSpacing?: number
 }
 
 export interface GdiRectOp {
@@ -71,8 +73,11 @@ export interface GdiEllipseOp {
 
 export interface GdiImageOp {
   kind: 'image'
-  /** data:image/bmp;base64,... 的 1-bit 位图。 */
+  /** data:image/bmp;base64,... 的 1-bit 位图（单色打印机使用，也是彩色位图的回退）。 */
   dataUrl: string
+  /** 可选的彩色 PNG（图片对象）：仅彩色打印机使用，尺寸必须与单色位图一致。 */
+  colorDataUrl?: string
+  barcode?: boolean
   xMm: number
   yMm: number
   wMm: number

@@ -355,7 +355,7 @@ export async function textToMonoBitmap(text: string, obj: TextObj, dpi: number):
 }
 
 /** 任意图元的对象位图（旋转/斜线/椭圆/不支持的码制等原生还原不了的情况）。 */
-export async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi: number, scene: ResolvedPrintScene, onQualityWarning?: (message: string) => void, printer?: PrinterConfig): Promise<MonoBitmap> {
+export async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi: number, scene: ResolvedPrintScene, onQualityWarning?: (message: string) => void, printer?: PrinterConfig, gdi = false): Promise<MonoBitmap> {
   const object = materializeScenePrimitive(primitive)
   const clip = primitive.clipCell
     ? { x: primitive.clipCell.x, y: primitive.clipCell.y, w: primitive.clipCell.widthMm, h: primitive.clipCell.heightMm }
@@ -368,21 +368,36 @@ export async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi:
       : await rasterizeTextMonoForPrint(text, primitive.value, dpi, onQualityWarning)
     if (native) return clipMonoBitmap(native, clip, dpi)
   }
-  if (object.type === 'barcode' && TWO_DIMENSIONAL_SYMBOLOGIES.has(object.symbology) &&
+  // Plain linear symbols use the encoder's dot grid too. Keep the existing
+  // layout for custom human-readable text and transformed symbols.
+  const linear = gdi && object.type === 'barcode' && !TWO_DIMENSIONAL_SYMBOLOGIES.has(object.symbology) &&
+    !object.showText && !object.reverse && !object.barcodeOptions?.inverse
+  if (object.type === 'barcode' && (linear || TWO_DIMENSIONAL_SYMBOLOGIES.has(object.symbology)) &&
     Math.abs(object.rotation) < 0.001 && object.flipX !== true && object.flipY !== true &&
     (!object.colorChange || object.colorChange.mode === 'fixed')) {
     // 二维码：按打印 DPI 直接生成（模组 = 整数点），码区对齐对象框，人读文字在框外。
     const bar = withPrinterDisplayFont(object, printer)
-    const rendered = await renderBarcodeCanvasAtDpi(bar, 'value' in primitive ? primitive.value : '', dpi, onQualityWarning)
+    const value = 'value' in primitive ? primitive.value : ''
+    let rendered = await renderBarcodeCanvasAtDpi(bar, value, dpi, onQualityWarning)
+    // A database record may require more modules than the saved sample.
+    // Fit only overflowing variable QR codes, never stretch individual modules.
+    if (gdi && primitive.kind === 'barcode' && bar.symbology === 'qrcode' &&
+        [primitive.object.source, ...(primitive.object.subSources ?? [])].some(s => s.kind === 'database') &&
+        rendered.symbolWidthPx > Math.round(Math.min(bar.w, bar.h) * dpi / 25.4)) {
+      const fitted = await renderBarcodeCanvasAtDpi({ ...bar, barcodeOptions: { ...bar.barcodeOptions, xSizeFixed: true } }, value, dpi, onQualityWarning)
+      if (fitted.symbolWidthPx < rendered.symbolWidthPx) {
+        rendered = fitted
+        onQualityWarning?.('数据库二维码超出设计框，已按整点缩小模组，请核对扫码效果')
+      }
+    }
     const dpm = dpi / 25.4
     const symbolWidthMm = rendered.symbolWidthPx / dpm
     // 落点对齐到整点：整张位图平移 <0.5 点，不影响模组的整数性。
     const snap = (mm: number) => Math.round(mm * dpm) / dpm
-    const symbolLeftMm = bar.symbology === 'qrcode' ? alignedSymbolLeftMm(bar, symbolWidthMm) : bar.x + (bar.w - symbolWidthMm) / 2
+    const symbolLeftMm = linear || bar.symbology === 'qrcode' ? alignedSymbolLeftMm(bar, symbolWidthMm) : bar.x + (bar.w - symbolWidthMm) / 2
     const originXmm = snap(symbolLeftMm) - rendered.symbolLeftPx / dpm
     const originYmm = snap(bar.y - rendered.symbolTopPx / dpm)
-    // 显式 X 尺寸按 LabelShop 照打；码区超出标签/单元时会被裁切，必须明确告警，
-    // 不能悄悄缩小（旧版按对象框回退，实际打印出来的码比 X 尺寸小）。
+    // 显式 X 尺寸默认保持不变，变量码缩放和标签裁切均需要提示。
     if (bar.symbology === 'qrcode') {
       const cell = primitive.clipCell
         ? { x: primitive.clipCell.x, y: primitive.clipCell.y, widthMm: primitive.clipCell.widthMm, heightMm: primitive.clipCell.heightMm }
@@ -435,7 +450,7 @@ export async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi:
       ...(hasOpaqueBackground(object) || bar.symbology === 'qrcode' ? { opaque: true } : {})
     }, clip, dpi)
   }
-  return renderObjectBitmap(object, dpi, Math.max(BITMAP_PADDING_MM, strokeWidthOf(object)), {
+  return renderObjectBitmap(object, dpi, Math.max(gdi && object.type === 'image' ? 0 : BITMAP_PADDING_MM, strokeWidthOf(object)), {
     printer,
     onQualityWarning,
     opaque: hasOpaqueBackground(object),
@@ -443,6 +458,52 @@ export async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi:
     ctx: primitive.context,
     clipMm: clip
   })
+}
+
+/**
+ * 图片对象的彩色 PNG（仅原生 GDI 彩色打印机使用）。
+ * 与 objectToMonoBitmap 共用包围盒、可打印区遮罩和裁剪范围，尺寸必须与单色位图一致；
+ * 透明/纸张区域在 renderLabel 中已经合成到白底。
+ */
+export async function objectToColorPng(
+  primitive: ResolvedPrintPrimitive,
+  dpi: number,
+  scene: ResolvedPrintScene,
+  onQualityWarning?: (message: string) => void,
+  printer?: PrinterConfig
+): Promise<{ dataUrl: string; width: number; height: number; originXMm: number; originYMm: number } | null> {
+  if (primitive.kind !== 'image') return null
+  const object = materializeScenePrimitive(primitive)
+  const clip = primitive.clipCell
+    ? { x: primitive.clipCell.x, y: primitive.clipCell.y, w: primitive.clipCell.widthMm, h: primitive.clipCell.heightMm }
+    : { x: 0, y: 0, w: scene.widthMm, h: scene.heightMm }
+  const padding = Math.max(0, strokeWidthOf(object))
+  const bounds = await objectBitmapBoundsMm(object, padding, primitive.context, printer)
+  const local = { ...object, x: object.x - bounds.x, y: object.y - bounds.y }
+  const canvas = await renderLabel({
+    version: 1, name: 'bitmap', widthMm: bounds.w, heightMm: bounds.h, objects: [local],
+    colorIndexTable: scene.colorIndexTable ? [...scene.colorIndexTable] : undefined
+  }, { dpi, ctx: primitive.context, printer, monochromeImages: false, onQualityWarning })
+  applyPrintableMask(canvas, bounds, dpi, scene)
+  const dpm = dpi / 25.4
+  const ox = bounds.x
+  const oy = bounds.y
+  const left = Math.max(0, Math.round((clip.x - ox) * dpm))
+  const top = Math.max(0, Math.round((clip.y - oy) * dpm))
+  const right = Math.min(canvas.width, Math.round((clip.x + clip.w - ox) * dpm))
+  const bottom = Math.min(canvas.height, Math.round((clip.y + clip.h - oy) * dpm))
+  if (right - left < 1 || bottom - top < 1) return null
+  const width = right - left
+  const height = bottom - top
+  const cropped = document.createElement('canvas')
+  cropped.width = width
+  cropped.height = height
+  const context = cropped.getContext('2d')
+  if (!context) return null
+  context.drawImage(canvas, left, top, width, height, 0, 0, width, height)
+  const dataUrl = cropped.toDataURL('image/png')
+  if (!dataUrl.startsWith('data:image/png;base64,')) return null
+  return { dataUrl, width, height, originXMm: ox + left / dpm, originYMm: oy + top / dpm }
 }
 
 /**
