@@ -85,6 +85,7 @@ static void labelText(Graphics& g, Reader& in, const RectF& box, SolidBrush& ink
     const int style = in.number();
     const auto align = static_cast<StringAlignment>(in.number());
     const bool wrap = in.number() != 0;
+    const float gap = in.real(), lineFactor = in.real();
     FontFamily requested(family);
     const FontFamily* face = requested.GetLastStatus() == Ok ? &requested : FontFamily::GenericSansSerif();
     WCHAR faceName[LF_FACESIZE] = {};
@@ -120,7 +121,8 @@ static void labelText(Graphics& g, Reader& in, const RectF& box, SolidBrush& ink
         // text that fits Chromium's box width (e.g. bold SimSun 净含量 in a
         // 40 mm box). Break lines with typographic measurements instead.
         const auto tight = StringFormat::GenericTypographic();
-        const float lineHeight = larger(0.01f, font.GetHeight(&g));
+        const float natural = font.GetHeight(&g);
+        const float lineHeight = larger(0.01f, gap >= 0 ? natural + gap : natural * (lineFactor > 0 ? lineFactor : 1));
         auto runWidth = [&](const WCHAR* run, int length) -> float {
             if (length <= 0) return 0.f;
             float width = measure(g, run, length, font, tight);
@@ -135,15 +137,28 @@ static void labelText(Graphics& g, Reader& in, const RectF& box, SolidBrush& ink
             return width;
         };
         const float wideWidth = runWidth(L"中", 1);
-        const float spaceWidth = runWidth(L" ", 1);
+        // MeasureString drops trailing spaces by default.
+        const float spaceWidth = larger(0.f, runWidth(L"A A", 3) - 2 * runWidth(L"A", 1));
         int lineIndex = 0;
         auto drawLine = [&](const WCHAR* run, int length) {
             const int drawLength = trimmedLength(run, length);
             if (drawLength > 0) {
-                const float width = runWidth(run, drawLength);
+                float width = runWidth(run, drawLength);
+                if (spacing > 0) {
+                    width = -spacing;
+                    for (auto q = run; q < run + drawLength; q = CharNextW(q))
+                        width += (*q == L' ' ? spaceWidth : runWidth(q, int(CharNextW(q) - q))) + spacing;
+                }
                 const float x = align == StringAlignmentCenter ? (box.Width - width) * 0.5f
                               : align == StringAlignmentFar ? box.Width - width : 0.f;
-                drawRun(run, drawLength, PointF(x, lineIndex * lineHeight), nullptr, &fmt);
+                if (spacing > 0) {
+                    float pen = x;
+                    for (auto q = run; q < run + drawLength; q = CharNextW(q)) {
+                        int n = int(CharNextW(q) - q);
+                        drawRun(q, n, PointF(pen, lineIndex * lineHeight), nullptr, tight);
+                        pen += (*q == L' ' ? spaceWidth : runWidth(q, n)) + spacing;
+                    }
+                } else drawRun(run, drawLength, PointF(x, lineIndex * lineHeight), nullptr, tight);
             }
             ++lineIndex;
         };
@@ -165,7 +180,7 @@ static void labelText(Graphics& g, Reader& in, const RectF& box, SolidBrush& ink
                     tokenLength = 1;
                     tokenWidth = spaceWidth;
                     ++p;
-                } else if (isWideChar(*p) || (*p >= 0xD800 && *p <= 0xDBFF)) {
+                } else if (spacing > 0 || isWideChar(*p) || (*p >= 0xD800 && *p <= 0xDBFF)) {
                     const WCHAR* next = CharNextW(p);
                     tokenLength = int(next - p);
                     tokenWidth = isWideChar(*p) ? wideWidth : runWidth(p, tokenLength);
@@ -176,7 +191,8 @@ static void labelText(Graphics& g, Reader& in, const RectF& box, SolidBrush& ink
                     tokenLength = int(p - tokenStart);
                     tokenWidth = runWidth(tokenStart, tokenLength);
                 }
-                if (!space && lineLength > 0 && lineWidth + tokenWidth > box.Width + 0.01f &&
+                const float extra = spacing > 0 && lineLength > 0 ? spacing : 0;
+                if (!space && lineLength > 0 && lineWidth + extra + tokenWidth > box.Width + 0.01f &&
                     !isClosingPunctuation(*tokenStart)) {
                     drawLine(lineStart, lineLength);
                     lineStart = tokenStart;
@@ -204,6 +220,7 @@ static void labelText(Graphics& g, Reader& in, const RectF& box, SolidBrush& ink
                     continue;
                 }
                 if (lineLength == 0) lineStart = tokenStart;
+                if (lineLength > 0) lineWidth += extra;
                 lineLength += tokenLength;
                 lineWidth += tokenWidth;
             }
@@ -230,7 +247,8 @@ static void labelText(Graphics& g, Reader& in, const RectF& box, SolidBrush& ink
                 p = next;
             }
         } else {
-            drawRun(text, -1, PointF((box.Width - width) * factor, 0), nullptr, &fmt);
+            const auto tight = StringFormat::GenericTypographic();
+            drawRun(text, -1, PointF((box.Width - measure(g, text, -1, font, tight)) * factor, 0), nullptr, tight);
         }
     }
     check(g.Restore(state));
@@ -276,12 +294,14 @@ static void bitmap(Graphics& g, Reader& in, const RectF& box, bool colorDevice) 
 }
 
 static void page(Graphics& g, Reader& in, float width, float height, bool rotate,
-                 float printableWidth, float printableHeight, bool colorDevice) {
+                 float printableWidth, float printableHeight, bool colorDevice, float hardX = 0, float hardY = 0) {
     check(g.SetPageUnit(UnitMillimeter));
     check(g.SetTextRenderingHint(TextRenderingHintSingleBitPerPixelGridFit));
     check(g.SetSmoothingMode(SmoothingModeNone));
     check(g.SetInterpolationMode(InterpolationModeNearestNeighbor));
     check(g.SetPixelOffsetMode(PixelOffsetModeHalf));
+    // Template positions use the physical sheet origin. A printer DC starts at its printable corner.
+    check(g.TranslateTransform(-hardX, -hardY));
     if (rotate) {
         check(g.TranslateTransform(width, height));
         check(g.RotateTransform(180));
@@ -292,7 +312,17 @@ static void page(Graphics& g, Reader& in, float width, float height, bool rotate
         const DWORD kind = in.number();
         const float x = in.real(), y = in.real(), w = in.real(), h = in.real();
         RectF box(x, y, w, h);
-        if (kind == 5) {
+        if (kind == 5 || kind == 6) {
+            if (kind == 6) {
+                // Preserve the integer module raster when the driver uses the requested DPI.
+                const float dx = g.GetDpiX() / 25.4f, dy = g.GetDpiY() / 25.4f;
+                if (dx <= 0 || dy <= 0) fail("printer-dpi");
+                auto dot = [](float mm, float d) { return float(int(mm * d + (mm < 0 ? -.5f : .5f))) / d; };
+                box.X = rotate ? width - dot(width - x, dx) : dot(x, dx);
+                box.Y = rotate ? height - dot(height - y, dy) : dot(y, dy);
+                box.Width = larger(1 / dx, dot(w, dx));
+                box.Height = larger(1 / dy, dot(h, dy));
+            }
             bitmap(g, in, box, colorDevice);
             continue;
         }
@@ -322,7 +352,8 @@ static void page(Graphics& g, Reader& in, float width, float height, bool rotate
         const float radius = in.real(), inset = in.real();
         // The printer DC already starts at the printable origin.
         if (inset >= 0) {
-            box = RectF(inset, inset, larger(.1f, printableWidth - 2 * inset),
+            box = RectF((rotate ? width - printableWidth - hardX : hardX) + inset,
+                        (rotate ? height - printableHeight - hardY : hardY) + inset, larger(.1f, printableWidth - 2 * inset),
                         larger(.1f, printableHeight - 2 * inset));
         }
         const float d = smaller(radius * 2, smaller(box.Width, box.Height));

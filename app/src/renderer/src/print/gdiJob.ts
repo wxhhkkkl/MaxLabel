@@ -70,11 +70,33 @@ function imageOpFromBitmap(mono: MonoBitmap, dpi: number, fallback: { x: number;
   }
 }
 
-async function bitmapOp(primitive: ResolvedPrintPrimitive, scene: ResolvedPrintScene, dpi: number, printer: PrinterConfig): Promise<GdiOp> {
+/** Allow bleed up to the midpoint of each gap, never over another label. */
+export function imageBleedCell(cell: NonNullable<ResolvedPrintPrimitive['clipCell']>, scene: ResolvedPrintScene) {
+  let left = 0, top = 0, right = scene.widthMm, bottom = scene.heightMm
+  const x2 = cell.x + cell.widthMm, y2 = cell.y + cell.heightMm
+  for (const other of scene.labelCells ?? []) {
+    const endX = other.x + other.widthMm, endY = other.y + other.heightMm
+    if (endX <= cell.x + 0.001) left = Math.max(left, (endX + cell.x) / 2)
+    if (other.x >= x2 - 0.001) right = Math.min(right, (other.x + x2) / 2)
+    if (endY <= cell.y + 0.001) top = Math.max(top, (endY + cell.y) / 2)
+    if (other.y >= y2 - 0.001) bottom = Math.min(bottom, (other.y + y2) / 2)
+  }
+  return { x: left, y: top, widthMm: Math.max(0, right - left), heightMm: Math.max(0, bottom - top) }
+}
+
+async function bitmapOp(primitive: ResolvedPrintPrimitive, scene: ResolvedPrintScene, dpi: number, printer: PrinterConfig, warn?: (message: string) => void): Promise<GdiOp> {
+  const paper = scene.paperGeometry
+  if (primitive.kind === 'image' && primitive.clipCell && (!paper?.shape || paper.shape === 'rect' || paper.shape === 'roundRect') &&
+      !paper?.innerDiameterMm && !paper?.jointWidthMm) {
+    // A rounded die is cut after printing. Do not mask an intentionally oversized background at the cut line.
+    if (paper?.shape === 'roundRect') scene = { ...scene, paperGeometry: { ...paper, shape: 'rect' } }
+    primitive = { ...primitive, clipCell: imageBleedCell(primitive.clipCell, scene) }
+  }
   const object = primitive.object
   const mono = ('bitmap' in primitive ? primitive.bitmap : undefined) ??
-    await objectToMonoBitmap(primitive, dpi, scene, undefined, printer)
+    await objectToMonoBitmap(primitive, dpi, scene, warn, printer, true)
   const op = imageOpFromBitmap(mono, dpi, { x: object.x, y: object.y })
+  if (op.kind === 'image' && primitive.kind === 'barcode') op.barcode = true
   if (op.kind === 'image' && primitive.kind === 'image') {
     try {
       const color = await objectToColorPng(primitive, dpi, scene, undefined, printer)
@@ -114,7 +136,7 @@ function textOp(text: TextObj, value: string): GdiOp {
     text: value,
     xMm: anchor.x,
     yMm: anchor.y,
-    wMm: Math.max(0.1, text.w),
+    wMm: Math.max(0.1, text.lineWidth && text.lineWidth > 0 ? text.lineWidth : text.w),
     hMm: Math.max(0.1, text.h),
     fontFamily: gdiFontFamily(text.fontFamily, value),
     fontSizePt: (text.fontSize * 72) / MM_PER_INCH,
@@ -126,6 +148,8 @@ function textOp(text: TextObj, value: string): GdiOp {
     rotation: text.rotation,
     color: text.color,
     wrap: text.textType === 'multi' || text.lineWidth !== undefined || value.includes('\n'),
+    lineSpacingMm: text.lineSpacingMm,
+    lineSpacing: text.lineSpacing,
     ...(text.charSpacing && text.charSpacing > 0 ? { charSpacingMm: text.charSpacing } : {})
   }
 }
@@ -183,7 +207,7 @@ function ellipseOp(ellipse: EllipseObj): GdiOp | null {
   }
 }
 
-async function buildPageOps(scene: ResolvedPrintScene, dpi: number, printer: PrinterConfig): Promise<GdiOp[]> {
+async function buildPageOps(scene: ResolvedPrintScene, dpi: number, printer: PrinterConfig, warn?: (message: string) => void): Promise<GdiOp[]> {
   const ops: GdiOp[] = []
   const printBorderCount = scene.primitives
     .filter((primitive) => primitive.object.id === PRINT_BORDER_ID).length
@@ -199,8 +223,8 @@ async function buildPageOps(scene: ResolvedPrintScene, dpi: number, printer: Pri
       continue
     }
     if (primitive.kind === 'barcode') {
-      // 条码柱体/人读文字统一走位图，避免 GDI 无法精确复刻码制（整条位图已含 HRI）
-      ops.push(await bitmapOp(primitive, scene, dpi, printer))
+      // 条码柱体和人读文字共享同一打印点阵。
+      ops.push(await bitmapOp(primitive, scene, dpi, printer, warn))
       continue
     }
     if (primitive.kind === 'rect') {
@@ -249,7 +273,8 @@ export interface GdiScenePage {
 export async function buildGdiPrintJob(
   pages: GdiScenePage[],
   printer: PrinterConfig,
-  paperSize?: { widthMm: number; heightMm: number }
+  paperSize?: { widthMm: number; heightMm: number },
+  warn?: (message: string) => void
 ): Promise<GdiPrintJob> {
   if (!printer.printerName?.trim()) throw new Error('原生 GDI 打印需要指定 Windows 打印机')
   const dpi = printer.dpi > 0 ? printer.dpi : 203
@@ -261,7 +286,7 @@ export async function buildGdiPrintJob(
       widthMm = page.scene.widthMm
       heightMm = page.scene.heightMm
     }
-    const ops = await buildPageOps(page.scene, dpi, printer)
+    const ops = await buildPageOps(page.scene, dpi, printer, warn)
     const copies = Math.max(1, Math.min(999, Math.round(page.copies || 1)))
     for (let i = 0; i < copies; i++) gdiPages.push({ ops })
   }
