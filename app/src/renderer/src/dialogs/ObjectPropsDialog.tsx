@@ -164,7 +164,7 @@ interface Props {
   printerDpi?: number
   /** 当前打印机端口：驱动端口不读打印机内建字体，需要提示并自动回退为屏幕字体。 */
   printerPortType?: PortType
-  /** 介质：0 卷筒 / 1 平张 / 2 条幅。缩减量只在平张打印时出现。 */
+  /** 介质：0 卷筒 / 1 平张 / 2 条幅。DM 码在所有介质下均可调整缩减量。 */
   mediaType?: 0 | 1 | 2
   /** 文档里已用过的共享变量名（真机「变量共享名称」是可编辑组合框，可从已有名里选） */
   docSharedNames?: string[]
@@ -691,6 +691,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
           : 'single'
     : 'single'
   const barcodeObj = type === 'barcode' ? (obj as BarcodeObj) : null
+  const showBarcodeReduction = mediaType === 1 || barcodeObj?.symbology === 'datamatrix'
   const barcodeReductionMm = barcodeObj?.reductionMm ?? 0
   // 缩减量上限：最细条 = 当前 X 尺寸（吸附到当前打印机支持的点阵档）；至少留 5mil。
   const barcodeNarrowBarMil = snapXSizeMil(
@@ -1494,7 +1495,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                     <legend style={BARCODE_LEGEND_STYLE}><LText text="尺寸"/></legend>
                     <div style={{
                       display: 'grid',
-                      gridTemplateColumns: mediaType === 1
+                      gridTemplateColumns: showBarcodeReduction
                         ? '1.15fr 1.1fr 1.15fr'
                         : W2N_SYMBOLOGIES.has(barcodeObj.symbology) ? '1fr 1fr 1fr' : '1.15fr 1.15fr',
                       gap: 12,
@@ -1520,7 +1521,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                             onPatch({ barcodeStretch: false, barcodeOptions: { ...bo, ...nextOptions } } as never)
                           }
                           // 缩减量上限随最细条（X 尺寸）变化：已开启缩减时同步到新上限。
-                          if (mediaType === 1 && mil !== undefined && barcodeReductionMm > 0) {
+                          if (showBarcodeReduction && mil !== undefined && barcodeReductionMm > 0) {
                             const ladder = barcodeReductionLadder(mil, printerDpi)
                             const maxMil = ladder[ladder.length - 1] ?? 0
                             if (barcodeReductionMm / 0.0254 > maxMil) {
@@ -1608,9 +1609,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                       </span>
                     </FormField>
                     )}
-                    {/* 真机条码页的「缩减量」：所有码制都有，下拉只有 0mil / 5mil 两档（.lsdx 的 reduction 属性）。
-                        真机原文 `缩减量(&M):`（`probe-60-barcode-props-tree.txt` (1316,611) 是 ComboBox）。 */}
-                    {mediaType === 1 && (
+                    {showBarcodeReduction && (
                       <FormField inline label="缩减量(&M):">
                         <select
                           data-testid="barcode-reduction"
