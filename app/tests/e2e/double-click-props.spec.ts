@@ -51,6 +51,50 @@ test('双击普通对象打开属性', async () => {
   }
 })
 
+test('触屏单击选中文字，连续轻点同一文字才打开属性', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    await createLabel(w)
+    await w.locator('[data-tool="text"]').click()
+    const canvas = w.locator('canvas.upper-canvas').first()
+    await canvas.click({ position: { x: 300, y: 300 } })
+    const box = await canvas.boundingBox()
+    if (!box) throw new Error('canvas has no bounding box')
+    const session = await w.context().newCDPSession(w)
+    await session.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 })
+    const point = (x: number, y: number) => ({ x: box.x + x, y: box.y + y })
+    const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', ...touchPoints: ReturnType<typeof point>[]) =>
+      session.send('Input.dispatchTouchEvent', { type, touchPoints })
+    const first = point(320, 320)
+    const tap = async (p = first) => {
+      await touch('touchStart', p)
+      await touch('touchEnd')
+    }
+    await w.keyboard.press('Escape')
+    await tap()
+    await expect(w.getByTestId('object-props-dialog')).toHaveCount(0)
+    // Moving away and back should cancel the tap even when the end point matches.
+    await touch('touchStart', first)
+    await touch('touchMove', point(350, 320))
+    await touch('touchMove', first)
+    await touch('touchEnd')
+    await expect(w.getByTestId('object-props-dialog')).toHaveCount(0)
+    await tap()
+    await touch('touchStart', first, point(355, 325))
+    await touch('touchEnd')
+    await expect(w.getByTestId('object-props-dialog')).toHaveCount(0)
+    await tap()
+    await expect(w.getByTestId('object-props-dialog')).toHaveCount(0)
+    await tap(point(323, 321))
+    await expect(w.getByTestId('object-props-tab-text')).toBeVisible({ timeout: 3000 })
+    await w.keyboard.press('Escape')
+    await expect(w.getByTestId('object-props-dialog')).toHaveCount(0)
+  } finally {
+    await launched.close()
+  }
+})
+
 test('双击多行文字打开属性，且不会进入就地编辑', async () => {
   const launched = await launchApp()
   const w = launched.window

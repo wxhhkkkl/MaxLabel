@@ -29,6 +29,8 @@ export interface GdiTextOp {
   charSpacingMm?: number
   /** 字体宽度方向缩放倍数（1 = 原始宽度）；对应模型 fontWidthScale。 */
   fontWidthScale?: number
+  lineSpacingMm?: number
+  lineSpacing?: number
 }
 
 export interface GdiRectOp {
@@ -79,6 +81,7 @@ export interface GdiImageOp {
   colorDataUrl?: string
   /** 位图带不透明底色（实心矩形/反白文字等）：白色像素要覆盖下层内容；缺省时白色透明。 */
   opaque?: boolean
+  barcode?: boolean
   xMm: number
   yMm: number
   wMm: number

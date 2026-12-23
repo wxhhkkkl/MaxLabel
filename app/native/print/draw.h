@@ -147,6 +147,7 @@ static void labelText(Graphics& g, Reader& in, const RectF& box, SolidBrush& ink
     const int style = in.number();
     const auto align = static_cast<StringAlignment>(in.number());
     const bool wrap = in.number() != 0;
+    const float gap = in.real(), lineFactor = in.real();
     const float widthScale = (widthScaleRaw >= 0.1f && widthScaleRaw <= 10.f) ? widthScaleRaw : 1.f;
     WCHAR primaryName[LF_FACESIZE] = {}, cjkName[LF_FACESIZE] = {};
     parseFontStack(familyStack, primaryName, cjkName);
@@ -274,15 +275,43 @@ static void labelText(Graphics& g, Reader& in, const RectF& box, SolidBrush& ink
         // GDI+ layout rectangles round each glyph advance separately and wrap
         // text that fits Chromium's box width (e.g. bold SimSun 净含量 in a
         // 40 mm box). Break lines with typographic measurements instead.
-        const REAL lineHeight = larger(0.01f, fontOf(primaryIdx).GetHeight(&g));
+        const REAL naturalLineHeight = fontOf(primaryIdx).GetHeight(&g);
+        const REAL lineHeight = larger(0.01f, gap >= 0 ? naturalLineHeight + gap : naturalLineHeight * (lineFactor > 0 ? lineFactor : 1));
+        auto spacedLineWidth = [&](const WCHAR* run, int length) -> REAL {
+            REAL width = 0.f;
+            int chars = 0;
+            const WCHAR* limit = run + length;
+            for (const WCHAR* p = run; p < limit;) {
+                const WCHAR* next = CharNextW(p);
+                width += measureWith(fontIndexAt(p), p, int(next - p), tight, true);
+                ++chars;
+                p = next;
+            }
+            return chars > 0 ? width + localSpacing * (chars - 1) : 0.f;
+        };
+        auto drawSpacedLine = [&](const WCHAR* run, int length, REAL x, REAL y) {
+            const WCHAR* limit = run + length;
+            for (const WCHAR* p = run; p < limit;) {
+                const WCHAR* next = CharNextW(p);
+                const int n = int(next - p);
+                const int idx = fontIndexAt(p);
+                const REAL glyphWidth = measureWith(idx, p, n, tight, true);
+                const REAL offsetY = mixed ? baselineAscent - ascentOf(idx) : 0.f;
+                drawWith(idx, p, n, PointF(x, y + offsetY), nullptr, tight);
+                x += glyphWidth + localSpacing;
+                p = next;
+            }
+        };
         int lineIndex = 0;
         auto drawLine = [&](const WCHAR* run, int length) {
             const int drawLength = trimmedLength(run, length);
             if (drawLength > 0) {
-                const REAL width = runWidth(run, drawLength);
+                const bool withSpacing = localSpacing > 0 && drawLength > 0;
+                const REAL width = withSpacing ? spacedLineWidth(run, drawLength) : runWidth(run, drawLength);
                 const REAL x = align == StringAlignmentCenter ? (localWidth - width) * 0.5f
                              : align == StringAlignmentFar ? localWidth - width : 0.f;
-                if (mixed) drawMixedLine(run, drawLength, x, lineIndex * lineHeight, tight, true);
+                if (withSpacing) drawSpacedLine(run, drawLength, x, lineIndex * lineHeight);
+                else if (mixed) drawMixedLine(run, drawLength, x, lineIndex * lineHeight, tight, true);
                 else drawWith(primaryIdx, run, drawLength, PointF(x, lineIndex * lineHeight), nullptr, &fmt);
             }
             ++lineIndex;
@@ -307,7 +336,7 @@ static void labelText(Graphics& g, Reader& in, const RectF& box, SolidBrush& ink
                     tokenIdx = 0;
                     tokenWidth = measureWith(0, p, 1, tight, true);
                     ++p;
-                } else if (isWideChar(*p) || (*p >= 0xD800 && *p <= 0xDBFF)) {
+                } else if (localSpacing > 0 || isWideChar(*p) || (*p >= 0xD800 && *p <= 0xDBFF)) {
                     const WCHAR* next = CharNextW(p);
                     tokenLength = int(next - p);
                     tokenIdx = fontIndexAt(p);
@@ -320,7 +349,8 @@ static void labelText(Graphics& g, Reader& in, const RectF& box, SolidBrush& ink
                     tokenIdx = fontIndexAt(tokenStart);
                     tokenWidth = measureWith(tokenIdx, tokenStart, tokenLength, tight, true);
                 }
-                if (!space && lineLength > 0 && lineWidth + tokenWidth > localWidth + 0.01f &&
+                const REAL extra = localSpacing > 0 && lineLength > 0 ? localSpacing : 0;
+                if (!space && lineLength > 0 && lineWidth + extra + tokenWidth > localWidth + 0.01f &&
                     !isClosingPunctuation(*tokenStart)) {
                     drawLine(lineStart, lineLength);
                     lineStart = tokenStart;
@@ -349,6 +379,7 @@ static void labelText(Graphics& g, Reader& in, const RectF& box, SolidBrush& ink
                     continue;
                 }
                 if (lineLength == 0) lineStart = tokenStart;
+                if (lineLength > 0) lineWidth += extra;
                 lineLength += tokenLength;
                 lineWidth += tokenWidth;
             }
@@ -386,9 +417,9 @@ static void labelText(Graphics& g, Reader& in, const RectF& box, SolidBrush& ink
             drawMixedLine(text, int(lstrlenW(text)), (localWidth - width) * factor, 0.f, tight, false);
         } else {
             Font& font = fontOf(primaryIdx);
-            const float width = measure(g, text, -1, font, &fmt);
+            const float width = measure(g, text, -1, font, tight);
             const float factor = align == StringAlignmentCenter ? 0.5f : align == StringAlignmentFar ? 1.f : 0.f;
-            drawWith(primaryIdx, text, -1, PointF((localWidth - width) * factor, 0), nullptr, &fmt);
+            drawWith(primaryIdx, text, -1, PointF((localWidth - width) * factor, 0), nullptr, tight);
         }
     }
     delete tightObject;
@@ -459,12 +490,14 @@ static void bitmap(Graphics& g, Reader& in, const RectF& box, bool colorDevice) 
 }
 
 static void page(Graphics& g, Reader& in, float width, float height, bool rotate,
-                 float printableWidth, float printableHeight, bool colorDevice) {
+                 float printableWidth, float printableHeight, bool colorDevice, float hardX = 0, float hardY = 0) {
     check(g.SetPageUnit(UnitMillimeter));
     check(g.SetTextRenderingHint(TextRenderingHintSingleBitPerPixelGridFit));
     check(g.SetSmoothingMode(SmoothingModeNone));
     check(g.SetInterpolationMode(InterpolationModeNearestNeighbor));
     check(g.SetPixelOffsetMode(PixelOffsetModeHalf));
+    // Template positions use the physical sheet origin. A printer DC starts at its printable corner.
+    check(g.TranslateTransform(-hardX, -hardY));
     if (rotate) {
         check(g.TranslateTransform(width, height));
         check(g.RotateTransform(180));
@@ -475,7 +508,17 @@ static void page(Graphics& g, Reader& in, float width, float height, bool rotate
         const DWORD kind = in.number();
         const float x = in.real(), y = in.real(), w = in.real(), h = in.real();
         RectF box(x, y, w, h);
-        if (kind == 5) {
+        if (kind == 5 || kind == 6) {
+            if (kind == 6) {
+                // Preserve the integer module raster when the driver uses the requested DPI.
+                const float dx = g.GetDpiX() / 25.4f, dy = g.GetDpiY() / 25.4f;
+                if (dx <= 0 || dy <= 0) fail("printer-dpi");
+                auto dot = [](float mm, float d) { return float(int(mm * d + (mm < 0 ? -.5f : .5f))) / d; };
+                box.X = rotate ? width - dot(width - x, dx) : dot(x, dx);
+                box.Y = rotate ? height - dot(height - y, dy) : dot(y, dy);
+                box.Width = larger(1 / dx, dot(w, dx));
+                box.Height = larger(1 / dy, dot(h, dy));
+            }
             bitmap(g, in, box, colorDevice);
             continue;
         }
@@ -505,7 +548,8 @@ static void page(Graphics& g, Reader& in, float width, float height, bool rotate
         const float radius = in.real(), inset = in.real();
         // The printer DC already starts at the printable origin.
         if (inset >= 0) {
-            box = RectF(inset, inset, larger(.1f, printableWidth - 2 * inset),
+            box = RectF((rotate ? width - printableWidth - hardX : hardX) + inset,
+                        (rotate ? height - printableHeight - hardY : hardY) + inset, larger(.1f, printableWidth - 2 * inset),
                         larger(.1f, printableHeight - 2 * inset));
         }
         const float d = smaller(radius * 2, smaller(box.Width, box.Height));

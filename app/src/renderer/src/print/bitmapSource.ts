@@ -355,7 +355,7 @@ export async function textToMonoBitmap(text: string, obj: TextObj, dpi: number):
 }
 
 /** 任意图元的对象位图（旋转/斜线/椭圆/不支持的码制等原生还原不了的情况）。 */
-export async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi: number, scene: ResolvedPrintScene, onQualityWarning?: (message: string) => void, printer?: PrinterConfig): Promise<MonoBitmap> {
+export async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi: number, scene: ResolvedPrintScene, onQualityWarning?: (message: string) => void, printer?: PrinterConfig, gdi = false): Promise<MonoBitmap> {
   const object = materializeScenePrimitive(primitive)
   const clip = primitive.clipCell
     ? { x: primitive.clipCell.x, y: primitive.clipCell.y, w: primitive.clipCell.widthMm, h: primitive.clipCell.heightMm }
@@ -368,21 +368,37 @@ export async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi:
       : await rasterizeTextMonoForPrint(text, primitive.value, dpi, onQualityWarning)
     if (native) return clipMonoBitmap(native, clip, dpi)
   }
-  if (object.type === 'barcode' && TWO_DIMENSIONAL_SYMBOLOGIES.has(object.symbology) &&
-    Math.abs(object.rotation) < 0.001 && object.flipX !== true && object.flipY !== true &&
+  // Rasterize linear symbols together with their human-readable text only once.
+  const linear = gdi && object.type === 'barcode' && !TWO_DIMENSIONAL_SYMBOLOGIES.has(object.symbology) &&
+    !object.reverse && !object.barcodeOptions?.inverse
+  const turns = Math.round(object.rotation / 90)
+  const rightAngle = linear && Math.abs(object.rotation - turns * 90) < 0.001
+  if (object.type === 'barcode' && (linear || TWO_DIMENSIONAL_SYMBOLOGIES.has(object.symbology)) &&
+    (rightAngle || Math.abs(object.rotation) < 0.001) && object.flipX !== true && object.flipY !== true &&
     (!object.colorChange || object.colorChange.mode === 'fixed')) {
     // 二维码：按打印 DPI 直接生成（模组 = 整数点），码区对齐对象框，人读文字在框外。
     const bar = withPrinterDisplayFont(object, printer)
-    const rendered = await renderBarcodeCanvasAtDpi(bar, 'value' in primitive ? primitive.value : '', dpi, onQualityWarning)
+    const value = 'value' in primitive ? primitive.value : ''
+    let rendered = await renderBarcodeCanvasAtDpi(bar, value, dpi, onQualityWarning)
+    // A database record may require more modules than the saved sample.
+    // Fit only overflowing variable QR codes, never stretch individual modules.
+    if (gdi && primitive.kind === 'barcode' && bar.symbology === 'qrcode' &&
+        [primitive.object.source, ...(primitive.object.subSources ?? [])].some(s => s.kind === 'database') &&
+        rendered.symbolWidthPx > Math.round(Math.min(bar.w, bar.h) * dpi / 25.4)) {
+      const fitted = await renderBarcodeCanvasAtDpi({ ...bar, barcodeOptions: { ...bar.barcodeOptions, xSizeFixed: true } }, value, dpi, onQualityWarning)
+      if (fitted.symbolWidthPx < rendered.symbolWidthPx) {
+        rendered = fitted
+        onQualityWarning?.('数据库二维码超出设计框，已按整点缩小模组，请核对扫码效果')
+      }
+    }
     const dpm = dpi / 25.4
     const symbolWidthMm = rendered.symbolWidthPx / dpm
     // 落点对齐到整点：整张位图平移 <0.5 点，不影响模组的整数性。
     const snap = (mm: number) => Math.round(mm * dpm) / dpm
-    const symbolLeftMm = bar.symbology === 'qrcode' ? alignedSymbolLeftMm(bar, symbolWidthMm) : bar.x + (bar.w - symbolWidthMm) / 2
+    const symbolLeftMm = linear || bar.symbology === 'qrcode' ? alignedSymbolLeftMm(bar, symbolWidthMm) : bar.x + (bar.w - symbolWidthMm) / 2
     const originXmm = snap(symbolLeftMm) - rendered.symbolLeftPx / dpm
     const originYmm = snap(bar.y - rendered.symbolTopPx / dpm)
-    // 显式 X 尺寸按 LabelShop 照打；码区超出标签/单元时会被裁切，必须明确告警，
-    // 不能悄悄缩小（旧版按对象框回退，实际打印出来的码比 X 尺寸小）。
+    // 显式 X 尺寸默认保持不变，变量码缩放和标签裁切均需要提示。
     if (bar.symbology === 'qrcode') {
       const cell = primitive.clipCell
         ? { x: primitive.clipCell.x, y: primitive.clipCell.y, widthMm: primitive.clipCell.widthMm, heightMm: primitive.clipCell.heightMm }
@@ -401,17 +417,36 @@ export async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi:
         onQualityWarning?.(qrOutsideLabelWarning(overflow, (scene.labelCells?.length ?? 0) > 1))
       }
     }
-    applyPrintableMask(rendered.canvas, {
-      x: originXmm,
-      y: originYmm,
-      w: snap(rendered.canvas.width / dpm),
-      h: snap(rendered.canvas.height / dpm)
-    }, dpi, scene)
-    // 负坐标的 BITMAP 在打印机上不合法（会被丢弃或画到标签外）：
-    // 靠边放置的码 + 比码宽的人读文字会把图片拉到负坐标，这里按需裁掉越界的那一边。
     let canvas = rendered.canvas
     let originX = originXmm
     let originY = originYmm
+    const quarter = ((turns % 4) + 4) % 4
+    if (quarter) {
+      // Rotate about the model centre, including any asymmetric HRI margins.
+      const cos = [1, 0, -1, 0][quarter]
+      const sin = [0, 1, 0, -1][quarter]
+      const rotated = document.createElement('canvas')
+      rotated.width = sin ? canvas.height : canvas.width
+      rotated.height = sin ? canvas.width : canvas.height
+      const ctx = rotated.getContext('2d')
+      if (!ctx) throw new Error('无法创建一维码打印点阵')
+      const tx = cos < 0 || sin > 0 ? rotated.width : 0
+      const ty = cos < 0 || sin < 0 ? rotated.height : 0
+      ctx.imageSmoothingEnabled = false
+      ctx.setTransform(cos, sin, -sin, cos, tx, ty)
+      ctx.drawImage(canvas, 0, 0)
+      const cx = bar.x + bar.w / 2
+      const cy = bar.y + bar.h / 2
+      const dx = symbolLeftMm - rendered.symbolLeftPx / dpm - cx
+      const dy = bar.y - rendered.symbolTopPx / dpm - cy
+      originX = snap(cx + cos * dx - sin * dy - tx / dpm)
+      originY = snap(cy + sin * dx + cos * dy - ty / dpm)
+      canvas = rotated
+    }
+    applyPrintableMask(canvas, {
+      x: originX, y: originY, w: canvas.width / dpm, h: canvas.height / dpm
+    }, dpi, scene)
+    // Crop negative coordinates before sending the bitmap to the printer.
     const cropLeft = Math.max(0, Math.round(-originX * dpm))
     const cropTop = Math.max(0, Math.round(-originY * dpm))
     const cropRight = 0
@@ -435,7 +470,7 @@ export async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi:
       ...(hasOpaqueBackground(object) || bar.symbology === 'qrcode' ? { opaque: true } : {})
     }, clip, dpi)
   }
-  return renderObjectBitmap(object, dpi, Math.max(BITMAP_PADDING_MM, strokeWidthOf(object)), {
+  return renderObjectBitmap(object, dpi, Math.max(gdi && object.type === 'image' ? 0 : BITMAP_PADDING_MM, strokeWidthOf(object)), {
     printer,
     onQualityWarning,
     opaque: hasOpaqueBackground(object),
@@ -462,7 +497,7 @@ export async function objectToColorPng(
   const clip = primitive.clipCell
     ? { x: primitive.clipCell.x, y: primitive.clipCell.y, w: primitive.clipCell.widthMm, h: primitive.clipCell.heightMm }
     : { x: 0, y: 0, w: scene.widthMm, h: scene.heightMm }
-  const padding = Math.max(BITMAP_PADDING_MM, strokeWidthOf(object))
+  const padding = Math.max(0, strokeWidthOf(object))
   const bounds = await objectBitmapBoundsMm(object, padding, primitive.context, printer)
   const local = { ...object, x: object.x - bounds.x, y: object.y - bounds.y }
   const canvas = await renderLabel({
