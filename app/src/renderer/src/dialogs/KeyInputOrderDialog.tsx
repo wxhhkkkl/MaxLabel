@@ -48,6 +48,57 @@ export function collectKeyboardLabels(d: LabelDoc, print?: { includeSuppressed: 
   return out
 }
 
+/**
+ * 键盘输入的「文字内容提示」(placeholder)：显示在打印面板/弹窗输入框的占位符里，
+ * 打印结束后输入框清空会自然恢复显示。取值键仍是 source.label，提示文字不参与取值。
+ */
+export function collectKeyboardPlaceholders(d: LabelDoc, print?: { includeSuppressed: boolean }): Record<string, string> {
+  const out: Record<string, string> = {}
+  const walk = (arr: LabelObject[]) => {
+    for (const o of arr) {
+      if (o.type === 'group') {
+        walk(o.children)
+        continue
+      }
+      const collect = (s: import('../types').DataSource | undefined) => {
+        if (!s || s.kind !== 'keyboard') return
+        if (print && s.inputDevice === 'weigh') return
+        const key = s.label || '请输入'
+        const hint = (s.placeholder ?? '').trim()
+        if (hint) out[key] = hint
+      }
+      if ('source' in o) collect(o.source)
+      const subs = ('subSources' in o ? (o as { subSources?: Array<import('../types').DataSource> }).subSources : undefined) ?? []
+      for (const s of subs) collect(s)
+    }
+  }
+  walk(print ? compilePrintTemplate(d, print) : d.objects)
+  return out
+}
+
+/** 收集「初始值来源=键盘输入」的序列号提示名 → 对应字符集（用于输入框内实时校验）。 */
+export function collectKeyboardSerialCharsets(d: LabelDoc, print?: { includeSuppressed: boolean }): Record<string, string> {
+  const out: Record<string, string> = {}
+  const walk = (arr: LabelObject[]) => {
+    for (const o of arr) {
+      if (o.type === 'group') {
+        walk(o.children)
+        continue
+      }
+      const collect = (s: import('../types').DataSource | undefined) => {
+        if (!s || s.kind !== 'serial' || s.initialValueSource !== 'keyboard') return
+        const prompt = (s.initialValueField ?? '').trim()
+        if (prompt) out[prompt] = s.charset && s.charset.length > 1 ? s.charset : '0123456789'
+      }
+      if ('source' in o) collect(o.source)
+      const subs = ('subSources' in o ? (o as { subSources?: Array<import('../types').DataSource> }).subSources : undefined) ?? []
+      for (const s of subs) collect(s)
+    }
+  }
+  walk(print ? compilePrintTemplate(d, print) : d.objects)
+  return out
+}
+
 /** 已保存的顺序优先，新发现的标签按文档顺序追加。 */
 export function mergeKeyboardOrder(all: string[], saved: string[]): string[] {
   const rest = all.filter((label) => !saved.includes(label))

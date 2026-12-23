@@ -292,6 +292,7 @@ export default function FormatBar({ obj, onPatch, onGroup, onUngroup, onProps, c
             type="button"
             data-testid="formatbar-lock"
             data-locked={lockControl.locked ? 'true' : 'false'}
+            data-icon={lockControl.locked ? 'unlock' : 'lock'}
             aria-pressed={lockControl.locked}
             disabled={lockControl.disabled}
             title={`${localizeMenuLabel(lockControl.locked ? '解除锁定' : '位置锁定', language)} (Ctrl+L)`}
@@ -310,7 +311,7 @@ export default function FormatBar({ obj, onPatch, onGroup, onUngroup, onProps, c
               opacity: lockControl.disabled ? 0.45 : 1
             }}
           >
-            <I.ILock />
+            {lockControl.locked ? <I.IUnlock /> : <I.ILock />}
           </button>
         </>
       )}

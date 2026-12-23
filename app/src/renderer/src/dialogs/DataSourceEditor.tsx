@@ -84,6 +84,16 @@ export const KIND_ICONS: Record<string, string> = {
   keyboard: '⌨',
   script: '{}'
 }
+/** 数据源类型前置色块：与子串列表左侧彩色徽标同一套颜色。 */
+export const KIND_BADGES: Record<string, { glyph: string; color: string }> = {
+  constant: { glyph: 'A', color: '#2E6E93' },
+  serial: { glyph: '#', color: '#2F855A' },
+  date: { glyph: '日', color: '#B7791F' },
+  time: { glyph: '时', color: '#6B46C1' },
+  database: { glyph: '▤', color: '#2C7A7B' },
+  keyboard: { glyph: '⌨', color: '#4A5568' },
+  script: { glyph: '{}', color: '#C53030' }
+}
 const SOURCE_KIND_ORDER = ['constant', 'serial', 'date', 'time', 'database', 'keyboard', 'script'] as const
 
 const TIME_REGIONS = [
@@ -266,12 +276,32 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
   const sourceDataset = (curSource as { dataset?: string }).dataset ?? ''
   // 单数据库模式：不再让用户选数据集；源里没写或写的是历史名称时，直接落到唯一的数据集上。
   const effectiveDataset = datasets[sourceDataset] ? sourceDataset : (datasetNames[0] ?? sourceDataset)
+  const effectiveRecordsPerLabel = Math.max(1, Math.floor(Number(datasets[effectiveDataset]?.recordsPerLabel ?? 1) || 1))
+  const effectiveRecordOffset = Math.max(0, Math.min(effectiveRecordsPerLabel - 1,
+    Math.floor(Number((curSource as { recordOffset?: number }).recordOffset ?? 0) || 0)))
   const [kind, setKind] = useState<string>(curKind)
   const currentKind = editIdx === null ? kind : curKind
   const currentKindLocked = !kindAllowed(currentKind)
   // 「类型」下拉里的「自定义」不是模型里的枚举值，只能靠本地状态记住用户选了它；
   // 一旦切换编辑对象就复位，避免串到别的数据源上。
   const [customCharset, setCustomCharset] = useState(false)
+  const [kindMenuOpen, setKindMenuOpen] = useState(false)
+  const kindMenuRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!kindMenuOpen) return
+    const onDown = (event: MouseEvent) => {
+      if (!kindMenuRef.current?.contains(event.target as Node)) setKindMenuOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setKindMenuOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [kindMenuOpen])
   const [insertCharOpen, setInsertCharOpen] = useState(false)
   // 序列号的「类型」：charset 等于某个预设就用该预设，否则就是自定义字符集；
   // 「边界值」是独立的序列号类型，不使用字符集。
@@ -345,6 +375,7 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
   }
 
   const pickKind = (k: string) => {
+    setKindMenuOpen(false)
     if (!kindAllowed(k)) return
     if (k === (editIdx === null ? kind : curKind)) return
     setKind(k)
@@ -428,18 +459,107 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
     <div data-testid="data-source-editor" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {layout === 'fields' && (
         <FormField label="数据源(S):">
-          <select
-            data-testid="source-kind-select"
-            style={selStyle}
-            value={currentKind}
-            onChange={(e) => pickKind(e.target.value)}
-          >
-            {SOURCE_KIND_ORDER.map((k) => (
-              <option key={k} value={k} disabled={!kindAllowed(k)}>
-                {KIND_ICONS[k]} <LText text={KIND_LABELS[k]} />{kindAllowed(k) ? '' : ' 🔒'}
-              </option>
-            ))}
-          </select>
+          <div ref={kindMenuRef} data-testid="source-kind-dropdown" style={{ position: 'relative', width: 220, maxWidth: '100%' }}>
+            {(() => {
+              const badge = KIND_BADGES[currentKind] ?? { glyph: '?', color: '#6B7280' }
+              return (
+                <button
+                  type="button"
+                  data-testid="source-kind-trigger"
+                  aria-haspopup="listbox"
+                  aria-expanded={kindMenuOpen}
+                  onClick={() => setKindMenuOpen((open) => !open)}
+                  style={{
+                    width: '100%', minHeight: 32, padding: '5px 28px 5px 8px', position: 'relative',
+                    border: kindMenuOpen ? '1px solid #2E6E93' : '1px solid #D5D4CD', borderRadius: 6,
+                    background: '#fff', fontSize: 13, fontFamily: 'inherit', color: '#1A1B1C',
+                    display: 'flex', alignItems: 'center', gap: 8, boxSizing: 'border-box',
+                    cursor: 'pointer', textAlign: 'left'
+                  }}
+                >
+                  <span
+                    data-testid="source-kind-icon"
+                    data-kind={currentKind}
+                    data-color={badge.color}
+                    aria-hidden="true"
+                    style={{
+                      width: 20, height: 18, borderRadius: 4, background: badge.color, color: '#fff',
+                      fontSize: 10.5, fontWeight: 700, lineHeight: '18px', textAlign: 'center', flex: '0 0 auto'
+                    }}
+                  >
+                    {badge.glyph}
+                  </span>
+                  <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <LText text={KIND_LABELS[currentKind] ?? currentKind} />
+                  </span>
+                  <span aria-hidden="true" style={{ position: 'absolute', right: 9, top: '50%', transform: 'translateY(-50%)', color: '#6B7280', fontSize: 11 }}>▾</span>
+                </button>
+              )
+            })()}
+            <select
+              data-testid="source-kind-select"
+              style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', opacity: 0, pointerEvents: 'none', margin: 0 }}
+              tabIndex={-1}
+              value={currentKind}
+              onChange={(e) => pickKind(e.target.value)}
+            >
+              {SOURCE_KIND_ORDER.map((k) => (
+                <option key={k} value={k} disabled={!kindAllowed(k)}>
+                  <LText text={KIND_LABELS[k]} />{kindAllowed(k) ? '' : ' 🔒'}
+                </option>
+              ))}
+            </select>
+            {kindMenuOpen && (
+              <div
+                data-testid="source-kind-list"
+                role="listbox"
+                style={{
+                  position: 'absolute', left: 0, right: 0, top: 'calc(100% + 2px)', zIndex: 60,
+                  background: '#fff', border: '1px solid #C8C6BF', borderRadius: 6,
+                  boxShadow: '0 6px 20px rgba(0,0,0,0.18)', padding: 3, maxHeight: 260, overflowY: 'auto'
+                }}
+              >
+                {SOURCE_KIND_ORDER.map((k) => {
+                  const allowed = kindAllowed(k)
+                  const selected = currentKind === k
+                  const badge = KIND_BADGES[k] ?? { glyph: '?', color: '#6B7280' }
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      role="option"
+                      data-testid={`source-kind-option-${k}`}
+                      aria-selected={selected}
+                      disabled={!allowed}
+                      onClick={() => pickKind(k)}
+                      style={{
+                        width: '100%', padding: '5px 7px', border: 'none', borderRadius: 4,
+                        background: selected ? '#E8F1F6' : 'transparent',
+                        color: allowed ? (selected ? '#2E6E93' : '#1A1B1C') : '#9CA3AF',
+                        fontSize: 13, fontFamily: 'inherit', display: 'flex', alignItems: 'center', gap: 8,
+                        cursor: allowed ? 'pointer' : 'not-allowed', textAlign: 'left', opacity: allowed ? 1 : 0.6
+                      }}
+                    >
+                      <span
+                        aria-hidden="true"
+                        data-testid={`source-kind-list-icon-${k}`}
+                        data-kind={k}
+                        data-color={badge.color}
+                        style={{
+                          width: 20, height: 18, borderRadius: 4, background: badge.color, color: '#fff',
+                          fontSize: 10.5, fontWeight: 700, lineHeight: '18px', textAlign: 'center', flex: '0 0 auto'
+                        }}
+                      >
+                        {badge.glyph}
+                      </span>
+                      <span style={{ flex: 1 }}><LText text={KIND_LABELS[k]} /></span>
+                      {!allowed && <span aria-hidden="true">🔒</span>}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
         </FormField>
       )}
 
@@ -852,7 +972,11 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
                   // 导入的 lsdx 已经带着原模板的数据集/字段名，重新引入数据后只要选数据集即可对上。
                   const field = (curSource as { field?: string }).field ?? ''
                   const keepField = field !== '' && (datasets[next]?.columns.includes(field) ?? false)
-                  curOnChange({ ...(curSource as object), kind: 'database', dataset: next, field: keepField ? field : '' } as DataSource)
+                  const nextPerLabel = Math.max(1, Math.floor(Number(datasets[next]?.recordsPerLabel ?? 1) || 1))
+                  const nextOffset = Math.min(effectiveRecordOffset, nextPerLabel - 1)
+                  curOnChange({
+                    ...(curSource as object), kind: 'database', dataset: next, field: keepField ? field : '', recordOffset: nextOffset
+                  } as DataSource)
                 }}
               >
                 <option value=""><LText text="（请选择数据集）"/></option>
@@ -872,42 +996,63 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
             </div>
           )}
           <FormField
-            label="字段名"
-            hint={datasetNames.length === 0 ? '在 数据库 → 数据管理 中添加数据集' : '指定当前子串从数据库中的哪个字段引入数据'}
+            label={effectiveRecordsPerLabel > 1 ? '字段名 / 第几条记录' : '字段名'}
+            hint={datasetNames.length === 0 ? '在 数据库 → 数据管理 中添加数据集' : '指定当前子串从数据库中的哪个字段引入数据；单标签多记录时可在右侧下拉选择第几条记录'}
           >
-            <select
-              data-testid="database-field"
-              style={inputStyle}
-              value={(curSource as { field?: string }).field ?? ''}
-              disabled={!effectiveDataset}
-              onChange={(e) => curOnChange({
-                ...(curSource as object),
-                dataset: effectiveDataset,
-                field: e.target.value
-              } as never)}
-            >
-              <option value=""><LText text="（请选择字段）"/></option>
-              {(() => {
-                const ds = datasets[effectiveDataset] as Dataset | undefined
-                if (ds) {
-                  return ds.columns.map((f: string) => (
-                    <option key={f} value={f}>
-                      {f}
-                    </option>
-                  ))
-                }
-                // 数据集还没引入时，原模板绑定的字段名照样列出来（否则看不出原本绑的是什么）。
-                const field = (curSource as { field?: string }).field ?? ''
-                return field ? <option value={field}>{field}</option> : null
-              })()}
-            </select>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <select
+                data-testid="database-field"
+                style={{ ...inputStyle, flex: 1, minWidth: 0 }}
+                value={(curSource as { field?: string }).field ?? ''}
+                disabled={!effectiveDataset}
+                onChange={(e) => curOnChange({
+                  ...(curSource as object),
+                  dataset: effectiveDataset,
+                  field: e.target.value
+                } as never)}
+              >
+                <option value=""><LText text="（请选择字段）"/></option>
+                {(() => {
+                  const ds = datasets[effectiveDataset] as Dataset | undefined
+                  if (ds) {
+                    return ds.columns.map((f: string) => (
+                      <option key={f} value={f}>
+                        {f}
+                      </option>
+                    ))
+                  }
+                  // 数据集还没引入时，原模板绑定的字段名照样列出来（否则看不出原本绑的是什么）。
+                  const field = (curSource as { field?: string }).field ?? ''
+                  return field ? <option value={field}>{field}</option> : null
+                })()}
+              </select>
+              {effectiveRecordsPerLabel > 1 && (
+                <select
+                  data-testid="database-record-offset"
+                  aria-label={L('第几条记录')}
+                  title={L('同一标签使用多条记录时，选择使用标签上的第几条记录')}
+                  style={{ ...inputStyle, width: 64, flex: '0 0 auto', paddingLeft: 6, paddingRight: 4 }}
+                  value={String(effectiveRecordOffset + 1)}
+                  onChange={(e) => curOnChange({
+                    ...(curSource as object),
+                    kind: 'database',
+                    dataset: effectiveDataset,
+                    recordOffset: Math.max(0, parseInt(e.target.value || '1', 10) - 1)
+                  } as never)}
+                >
+                  {Array.from({ length: effectiveRecordsPerLabel }, (_, index) => (
+                    <option key={index} value={index + 1}>{index + 1}</option>
+                  ))}
+                </select>
+              )}
+            </div>
           </FormField>
           <div style={{ fontSize: 12, color: '#9CA3AF' }}><LText text="打印数量指定输出记录数；可设置起始记录分段打印。"/></div>
         </>
       )}
 
       {editIdx !== null && (
-        <FormField label="共享变量名" hint="命名该子串；其它对象使用相同共享变量名时，打印时引用同一份数据。仅限英文字母和数字，且必须以英文字母开头。">
+        <FormField label="共享变量名" hint={currentKind === 'keyboard' ? undefined : "命名该子串；其它对象使用相同共享变量名时，打印时引用同一份数据。仅限中文、英文字母和数字（允许纯数字）。"}>
           <input
             data-testid="shared-source-name"
             list="maxlabel-shared-names"
@@ -988,7 +1133,7 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
 
       {(editIdx === null ? kind : curKind) === 'keyboard' && (
         <>
-          <FormField label="提示" hint="仅在打印作业开始时请求输入；所有输出标签共用这次输入值">
+          <FormField label="提示">
             <input
               data-testid="keyboard-label"
               style={inputStyle}
@@ -997,7 +1142,7 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
               placeholder={L('例如：批次号、包裹重量')}
             />
           </FormField>
-          <FormField label="文字内容提示" hint="仅用于设计画布预览；打印时仍使用操作员输入的值。切换为键盘输入时会自动带入原来的文字内容。">
+          <FormField label="文字内容提示">
             <input
               data-testid="keyboard-placeholder"
               style={inputStyle}
@@ -1006,7 +1151,7 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
               placeholder={L('例如：1234567890')}
             />
           </FormField>
-          <FormField label="输入方式" hint="键盘输入由操作员在打印时手工输入；电子称通过串口自动采集重量">
+          <FormField label="输入方式">
             <select
               data-testid="keyboard-input-device"
               style={inputStyle}
@@ -1088,7 +1233,7 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
       {(editIdx === null ? kind : curKind) === 'script' && (
         <>
           <ScriptFields source={curSource as ScriptSource} onChange={curOnChange} />
-          <FormField label="共享变量名（可选）" hint="脚本返回值写入该变量，供后续脚本对象读取。仅限英文字母和数字，且必须以英文字母开头。">
+          <FormField label="共享变量名（可选）" hint="脚本返回值写入该变量，供后续脚本对象读取。仅限中文、英文字母和数字（允许纯数字）。">
             <input style={inputStyle} value={(curSource as { sharedName?: string }).sharedName ?? ''} onChange={(e) => curOnChange({ ...(curSource as object), sharedName: sanitizeSharedName(e.target.value) || undefined } as never)} />
           </FormField>
         </>
@@ -1096,7 +1241,7 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
       </fieldset>
 
       {layout === 'fields' && (
-        <FormField label="变量共享名称(N):" hint="仅限英文字母和数字，且必须以英文字母开头">
+        <FormField label="变量共享名称(N):" hint={currentKind === 'keyboard' ? undefined : "仅限中文、英文字母和数字（允许纯数字）"}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <input
               data-testid="source-shared-name"
@@ -1170,7 +1315,10 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
               cursor: 'pointer'
             }}
           >
-            <span aria-hidden="true" style={{ width: 24, height: 20, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: 4, background: '#E8F1F6', color: '#2E6E93', fontSize: 11, fontWeight: 700 }}>{KIND_ICONS[s.kind] ?? '?'}</span>
+            {(() => {
+              const badge = KIND_BADGES[s.kind] ?? { glyph: '?', color: '#6B7280' }
+              return <span aria-hidden="true" data-testid={`source-substring-icon-${i}`} data-kind={s.kind} style={{ width: 24, height: 20, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: 4, background: badge.color, color: '#fff', fontSize: 11, fontWeight: 700 }}>{badge.glyph}</span>
+            })()}
             <span style={{ width: 54, fontSize: 12, color: '#2E6E93', fontWeight: 600 }}>{sourceKindLabel(s)}</span>
             <span data-testid={`source-substring-preview-${i}`} style={{ flex: 1, fontSize: 12, color: '#6B7280', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {sourcePreview(s)}

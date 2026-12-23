@@ -179,7 +179,8 @@ const api: MaxLabelAPI = {
       load: (context: { baseUrl: string; tenantId: number }, id: number) => ipcRenderer.invoke(IPC_CHANNELS.mallTemplateLoad, context, id),
       save: (context: { baseUrl: string; tenantId: number }, payload: { id?: number; name: string; content: string; widthMm?: number; heightMm?: number; category?: string; keywords?: string }) =>
         ipcRenderer.invoke(IPC_CHANNELS.mallTemplateSave, context, payload),
-      delete: (context: { baseUrl: string; tenantId: number }, id: number) => ipcRenderer.invoke(IPC_CHANNELS.mallTemplateDelete, context, id)
+      delete: (context: { baseUrl: string; tenantId: number }, id: number) => ipcRenderer.invoke(IPC_CHANNELS.mallTemplateDelete, context, id),
+      createShare: (context: { baseUrl: string; tenantId: number }, payload: unknown) => ipcRenderer.invoke(IPC_CHANNELS.mallTemplateShare, context, payload)
     },
     shared: {
       list: (context: { baseUrl: string; tenantId: number }, keyword?: string, category?: string) => ipcRenderer.invoke(IPC_CHANNELS.mallSharedList, context, keyword, category),
@@ -188,6 +189,7 @@ const api: MaxLabelAPI = {
     purchasedLabels: (context: { baseUrl: string; tenantId: number }) => ipcRenderer.invoke(IPC_CHANNELS.mallPurchasedLabels, context),
     openProduct: (context: { baseUrl: string; tenantId: number }, keyword: string) => ipcRenderer.invoke(IPC_CHANNELS.mallOpenProduct, context, keyword)
   },
+  downloadShareFile: (url: string) => ipcRenderer.invoke(IPC_CHANNELS.shareFileDownload, url),
   share: {
     overview: (context: { baseUrl: string; tenantId: number }) => ipcRenderer.invoke(IPC_CHANNELS.shareOverview, context),
     content: {

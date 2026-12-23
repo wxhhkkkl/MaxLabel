@@ -8,6 +8,7 @@ import {
   rotateDocumentForPrint
 } from '@shared/print/layout'
 import { buildPrintPlan } from '@shared/print/plan'
+import { persistPrintedKeyboardHints } from '@/features/printing/printJob'
 import { filterNativeOutputScene, resolvePrintJob, resolvePrintPageScene, resolvePrintPlanPageScene, resolvePrintScene, type PrintScriptState } from '@shared/print/scene'
 import { dataCtx, printerConfig, sampleDoc } from '../../../helpers/factories'
 import { textObject } from '../../../helpers/color'
@@ -41,6 +42,14 @@ it('keeps dataset row selection separate from the serial position used for the n
   expect(resolve(initial, [0, 2], 2)).toEqual(['100A', '100A', '101C', '101C'])
   const advanced = advanceSerial(initial, { labels: 4, records: 2 }, ctx) as SerialSource
   expect(resolve(advanced, [0], 1)).toEqual(['102A'])
+})
+
+it('keeps last printed keyboard value in the text content hint', () => {
+  const obj = textObject({ source: { kind: 'keyboard', label: '批次', placeholder: '旧提示' } })
+  const doc = sampleDoc({ objects: [obj] })
+  const next = persistPrintedKeyboardHints(doc, { 批次: 'A001' })
+  expect((next.objects[0] as unknown as { source: { placeholder?: string } }).source.placeholder).toBe('A001')
+  expect(persistPrintedKeyboardHints(doc, {})).toBe(doc)
 })
 
 it('runs OnEndPrint with the last finished label in both single-page and multi-page batches', () => {

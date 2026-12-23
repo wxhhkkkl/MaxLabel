@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
 import type { DataSource, Dataset, DbConnectionConfig, LabelObject, LengthLimit, Substr } from '../../types'
+import type { DataCtx } from '../../../../shared/domain/datasource'
 import { resolveSourceText, serialText } from '../../types'
 import { decodeControlChars, encodeLineBreakTokens } from '../../../../shared/domain/datasource'
-import DataSourceEditor, { sourcePreview } from '../../dialogs/DataSourceEditor'
+import DataSourceEditor, { KIND_BADGES, sourcePreview } from '../../dialogs/DataSourceEditor'
 import LText from '../i18n/LText'
 import { TabPanel, TabPanels } from '../../dialogs/Modal'
 import { useI18n } from '../i18n/useI18n'
@@ -12,16 +13,6 @@ import { localizePropertyLabel } from '../../../../shared/i18n/property.en-US'
  * 子串列表左侧的类型徽标：每种数据源一种颜色 + 一个字，实心底、白字，
  * 比原来那个 14px 的灰字清楚得多（选中行是蓝底，用白描边隔开）。
  */
-const KIND_BADGES: Record<string, { glyph: string; color: string }> = {
-  constant: { glyph: 'A', color: '#2E6E93' },
-  serial: { glyph: '#', color: '#2F855A' },
-  date: { glyph: '日', color: '#B7791F' },
-  time: { glyph: '时', color: '#6B46C1' },
-  database: { glyph: '▤', color: '#2C7A7B' },
-  keyboard: { glyph: '⌨', color: '#4A5568' },
-  script: { glyph: '{}', color: '#C53030' }
-}
-
 /**
  * 子串列表的进程内剪贴板：复制/粘贴只在应用内用，不写系统剪贴板。
  * 放在模块级，关闭再打开属性框仍能粘贴（与常见条码软件的“复制子串”一致）。
@@ -45,6 +36,8 @@ interface Props {
   /** 对象级的高级选项（长度限制 / 截断），与「高级选项(A)...」对话框共用 */
   lengthLimit?: LengthLimit
   substr?: Substr
+  /** 当前数据库记录指针（用于数据库字段绑定时的示例值预览）。 */
+  recordIndex?: number
   /** 单行文本对象：常量内容不允许换行。 */
   singleLine?: boolean
   /** 单行文本常量内容里按回车 = 点击属性对话框的确认按钮。 */
@@ -82,6 +75,7 @@ export default function BarcodeSourcePage({
   keyboardLabels,
   lengthLimit,
   substr,
+  recordIndex = 0,
   singleLine = false,
   onConfirm,
   onPatch
@@ -153,9 +147,24 @@ export default function BarcodeSourcePage({
   // 数据库/键盘这类要等到打印才有值的退回类型摘要。
   // 脚本一律不在这里执行：`resolveSourceText` 会真的跑脚本，渲染期执行既可能抛错把对话框带崩，
   // 也会带上 publishScriptValue 这类副作用。
-  const previews = entries.map((entry) =>
-    entry.kind === 'script' ? sourcePreview(entry) : (resolveSourceText(entry) || sourcePreview(entry))
-  )
+  const previewCtx = useMemo<DataCtx>(() => ({
+    labelIndex: 1, recordIndex, copy: 1, count: 1, totalLabels: 1, title: '', printerName: '',
+    datasets, sharedVars: {}, keyboardValues: {}, previewKeyboard: true
+  }), [datasets, recordIndex])
+  const previews = entries.map((entry) => {
+    if (entry.kind === 'script') return sourcePreview(entry)
+    if (entry.kind === 'keyboard') return (entry as { placeholder?: string }).placeholder?.trim() || sourcePreview(entry)
+    if (entry.kind === 'database') {
+      const datasetName = entry.dataset && datasets[entry.dataset] ? entry.dataset : Object.keys(datasets)[0]
+      const ds = datasetName ? datasets[datasetName] : undefined
+      const rowIndex = recordIndex + Math.max(0, Math.floor(entry.recordOffset ?? 0))
+      if (ds && entry.field && ds.columns.includes(entry.field) && rowIndex >= 0 && rowIndex < ds.rows.length) {
+        return resolveSourceText({ ...entry, dataset: datasetName ?? entry.dataset }, previewCtx)
+      }
+      return sourcePreview(entry)
+    }
+    return resolveSourceText(entry, previewCtx) || sourcePreview(entry)
+  })
   // 左侧列表/输入区按原版显示 `<CR><LF>` 记号；底部示例按解码后的正常换行展示。
   const listPreviews = previews.map(encodeLineBreakTokens)
   const examplePreviews = previews.map(decodeControlChars)

@@ -33,7 +33,7 @@ import OpenTemplateDialog from './dialogs/OpenTemplateDialog'
 import TemplateSaveDialog, { type TemplateSaveChoice } from './dialogs/TemplateSaveDialog'
 import { useBarcodePreflightDialog } from './dialogs/BarcodePreflightDialog'
 import { FIXED_SERVER_URL, loadOptions, saveOptions, type AppOptions, type ToolbarGroupKey } from './dialogs/OptionsDialog'
-import { collectKeyboardLabels, mergeKeyboardOrder } from './dialogs/KeyInputOrderDialog'
+import { collectKeyboardLabels, collectKeyboardPlaceholders, collectKeyboardSerialCharsets, mergeKeyboardOrder } from './dialogs/KeyInputOrderDialog'
 import { optimizeDocumentImages } from './print/imageValidation'
 import { importLsdx } from './io/lsdxImport'
 import { cloudContentKind, fromDocJson, looksLikeLsdx, toMsdx, toMsdxForLocalSave } from './io/msdx'
@@ -62,13 +62,13 @@ import { clampObjectToLabel, createLabelObject } from './features/editor/objectF
 import { useDocumentCommands } from './features/editor/useDocumentCommands'
 import { useEditorTransformCommands } from './features/editor/useEditorTransformCommands'
 import { editorAvailability } from './features/editor/editorAvailability'
-import { advanceDocumentSerials, createPrintContext, serialProgressRebaser } from './features/printing/printJob'
+import { advanceDocumentSerials, createPrintContext, persistPrintedKeyboardHints, serialProgressRebaser } from './features/printing/printJob'
 import { nextStartLabelAfterPrint } from './features/printing/startSlot'
 import { serialBumpFor } from './features/printing/entitlementPrint'
 import { useAppShortcuts } from './features/commands/useAppShortcuts'
 import { buildAppMenus, type EditorTool } from './features/commands/appMenus'
 import { normalizeDocument, redactDocumentSecrets } from '../../shared/domain'
-import type { SerialAdvanceCounts } from '../../shared/domain/datasource'
+import { parseSerialKeyboardInitial, type SerialAdvanceCounts } from '../../shared/domain/datasource'
 import type { DbConnectionConfig } from '../../shared/domain/printer'
 import { findObjectById, updateObjectById } from '../../shared/domain/objects'
 import type { RectShape } from '../../shared/domain/shapes'
@@ -88,9 +88,11 @@ import type { ModalKind } from './features/shell/modalTypes'
 import type { HelpKey } from '../../shared/i18n/help'
 import HelpDialog from './dialogs/HelpDialog'
 import ModalHost from './features/shell/ModalHost'
+import { DEFAULT_LOCATE_SEARCH, locateRecordIndex, type LocateSearchState } from './features/printing/locateRecord'
 import Modal from './dialogs/Modal'
 import PdfImportDialog from './dialogs/PdfImportDialog'
 import { EnterpriseRenewNotice, KeyboardInputModal, PreviewModal, PrintOutOfBoundsNotice } from './features/shell/TransientModals'
+import ShareTemplateDialog from './dialogs/ShareTemplateDialog'
 import { hasDefaultPrinterPreference, readDefaultPrinter, writeDefaultPrinter } from './features/shell/printerPreferences'
 import { builtInPrinterValue, installedBuiltInPrinters, printerBrandOf } from './features/shell/installedPrinters'
 import { pruneUnavailablePrinter } from './features/shell/templatePrinter'
@@ -230,10 +232,12 @@ export default function App() {
   /** 图形工具当前选中的形状（工具栏图形面板写回，拖拽创建时落到对象上）。 */
   const [shapeKind, setShapeKind] = useState<RectShape>('rect')
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
-  const [keyboardDraft, setKeyboardDraft] = useState<{ labels: string[]; isTest: boolean; count?: number } | null>(null)
+  const [keyboardDraft, setKeyboardDraft] = useState<{ labels: string[]; isTest: boolean; count?: number; recordIndices?: number[] } | null>(null)
   /** 已选中、等待页码确认的 PDF；确认后作为图片对象插入当前标签。 */
   const [pdfImport, setPdfImport] = useState<{ fileName: string; data: Uint8Array } | null>(null)
   const [keyboardValues, setKeyboardValues] = useState<Record<string, string>>({})
+  /** 本次打印使用的键盘输入值：打印后序列号写回要从键盘起始值继续。 */
+  const printKeyboardValuesRef = useRef<Record<string, string>>({})
   /** 打印对话框-数据库高级选项（对标原版 print_dlg_dbs） */
   const [dbAdv, setDbAdv] = useState<PrintAdvancedOptions>(() => loadPrintAdvanced())
   const dbAdvRef = useRef(dbAdv)
@@ -534,7 +538,7 @@ export default function App() {
     setOutOfBounds({ tab: active, ids: boxes.map((box) => box.id) })
   }, [active])
   const outOfBoundsCount = outOfBounds.tab === active ? outOfBounds.ids.length : 0
-  const [printWarning, setPrintWarning] = useState<{ test: boolean; count?: number; values: Record<string, string> } | null>(null)
+  const [printWarning, setPrintWarning] = useState<{ test: boolean; count?: number; values: Record<string, string>; recordIndices?: number[] } | null>(null)
   const {
     canUndo: canUndoBase,
     canRedo: canRedoBase,
@@ -585,6 +589,11 @@ export default function App() {
   const setLabelRotation = useCallback((rotation: 0 | 90 | 180 | 270) => {
     if (isStart) return
     setViewRotation(rotation)
+  }, [isStart])
+  /** 对齐栏标签旋转按钮：每次点击在当前角度上累加（270 = 左转 90°，90 = 右转 90°）。 */
+  const rotateLabelBy = useCallback((delta: 90 | 180 | 270) => {
+    if (isStart) return
+    setViewRotation((prev) => ((prev + delta) % 360) as 0 | 90 | 180 | 270)
   }, [isStart])
 
   const { selectedIds, handleAlign, handleRotate, handleSame, handleCenter, handleDist, handleOrder, handleSnap, handleGroup, handleUngroup } = useEditorTransformCommands({
@@ -942,6 +951,24 @@ export default function App() {
   const resetDbRecord = useCallback(() => {
     patchTab(active, (tab) => tab.recordIdx === 0 ? tab : { ...tab, recordIdx: 0 })
   }, [active, patchTab])
+
+  // 定位记录与右侧快捷搜索框共用同一套查找条件；默认按字段内容查找。
+  const [locateSearch, setLocateSearch] = useState<LocateSearchState>(DEFAULT_LOCATE_SEARCH)
+  const updateLocateSearch = useCallback((patch: Partial<LocateSearchState>) => {
+    setLocateSearch((prev) => ({ ...prev, ...patch }))
+  }, [])
+  const effectiveLocateSearch = useMemo<LocateSearchState>(() => ({
+    ...locateSearch,
+    field: locateSearch.field && dbCols.includes(locateSearch.field) ? locateSearch.field : (dbCols[0] ?? '')
+  }), [locateSearch, dbCols])
+  const quickLocateRecord = useCallback(() => {
+    const result = locateRecordIndex(
+      { ...effectiveLocateSearch, mode: 'field' },
+      { total: dbRecordCount, cols: dbCols, rows: dbRows, currentIndex: activeTab?.recordIdx ?? 0 }
+    )
+    if (result.ok) setRecord(result.index)
+    return result
+  }, [effectiveLocateSearch, dbRecordCount, dbCols, dbRows, activeTab?.recordIdx, setRecord])
 
   // ---------- 显示 / 缩放 ----------
   const setZoomBy = useCallback(
@@ -1603,7 +1630,7 @@ export default function App() {
       if (!target || target.revision !== expectedRevision) {
         return { ok: false, message: tr('status.templateModified') }
       }
-      const next = advanceDocumentSerials(target.doc, cnt, target.datasetName)
+      const next = advanceDocumentSerials(target.doc, cnt, target.datasetName, printKeyboardValuesRef.current)
       patchDocument(tabKey, () => next)
       rebaseHistory(tabKey, serialProgressRebaser(next))
       // 序列号回写：模板已有保存路径时，打印后自动静默保存（不弹对话框）
@@ -1668,13 +1695,14 @@ export default function App() {
     tr
   })
 
-  const doPrint = async (test: boolean, kv: Record<string, string>, countOverride?: number, scaleValues?: Record<string, string[]>, singleLogicalLabel = false): Promise<(AsyncOperation & { done: Promise<boolean> }) | undefined> => {
+  const doPrint = async (test: boolean, kv: Record<string, string>, countOverride?: number, scaleValues?: Record<string, string[]>, singleLogicalLabel = false, recordIndices?: number[]): Promise<(AsyncOperation & { done: Promise<boolean> }) | undefined> => {
     if (!doc || !activeTab) return undefined
     if (checkingPrintRecovery || hasRunningOperation()) {
       setStatus(tr('status.busy'))
       return undefined
     }
     const printTab = countOverride === undefined ? activeTab : { ...activeTab, count: Math.max(1, countOverride) }
+    printKeyboardValuesRef.current = kv
     const operation = runPrint(test, {
       sourceDoc: doc,
       printTab,
@@ -1699,6 +1727,7 @@ export default function App() {
         autoRotateOutput: options.autoRotateOutput,
         advanced: dbAdv,
         keyboardValues: kv,
+        ...(recordIndices && recordIndices.length ? { recordIndices } : {}),
         ...(singleLogicalLabel ? { singleLogicalLabel: true } : {})
       },
       refreshAutoDb,
@@ -1707,7 +1736,7 @@ export default function App() {
       bumpSerial: serialBumpFor(entitlement, bumpSerial),
       advanceRecord,
       onPrinted: (physicalCount) => {
-        // 「自动跟踪起始标签位置」只对平张 + Windows 驱动打印有效：
+        // 「自动跟踪起始标签位置」对平张（驱动打印与命令输出）有效：
         // 打印完 N 枚后，下一次从本张纸的下一个位置（打满则回第 1 个）继续。
         if (!dbAdvRef.current.trackStartLabel) return
         const next = nextStartLabelAfterPrint(printer.port.type, printTab.doc.layout, printTab.startLabel, physicalCount)
@@ -1731,8 +1760,18 @@ export default function App() {
     }
     activeOperationRef.current = operation
     activeOperationTabRef.current = printTab.key
+    // 正式打印成功后，把本次键盘输入值写回对应键盘数据源的「文字内容提示」；
+    // 打印结束清空输入框后，占位提示、属性页文字内容提示和画布预览继续保持上次打印最后的值。
+    if (!test) {
+      void operation.done.then((ok) => {
+        if (!ok) return
+        applyDocument((current) => persistPrintedKeyboardHints(current, kv), { coalesceKey: 'keyboard-hints' })
+      }).catch(() => undefined)
+    }
     void operation.done.finally(() => {
       if (activeOperationRef.current === operation) activeOperationTabRef.current = null
+      // 键盘输入每次打印都要重新填写：本次作业结束后清空，下次打印重新输入/弹窗收集。
+      setKeyboardValues({})
     }).catch(() => undefined)
     return operation
   }
@@ -1742,14 +1781,34 @@ export default function App() {
     if (!doc) return []
     return mergeKeyboardOrder(collectKeyboardLabels(doc, { includeSuppressed: options.printNonPrintable }), doc.keyboardOrder ?? [])
   }, [doc, options.printNonPrintable])
+  /** 右侧输入框/弹窗输入框的占位提示用「文字内容提示」；字段标签与取值键仍是「提示」。 */
+  const keyboardPlaceholders = useMemo(() => {
+    if (!doc) return {}
+    return collectKeyboardPlaceholders(doc, { includeSuppressed: options.printNonPrintable })
+  }, [doc, options.printNonPrintable])
+  /** 初始值来源=键盘输入的序列号字符集：用于输入框内实时校验/提醒。 */
+  const keyboardSerialCharsets = useMemo(() => {
+    if (!doc) return {}
+    return collectKeyboardSerialCharsets(doc, { includeSuppressed: options.printNonPrintable })
+  }, [doc, options.printNonPrintable])
+  const keyboardInputErrors = useMemo(() => {
+    const out: Record<string, string> = {}
+    for (const [label, charset] of Object.entries(keyboardSerialCharsets)) {
+      const value = keyboardValues[label] ?? ''
+      if (!value.trim()) continue
+      const parsed = parseSerialKeyboardInitial({ charset }, value)
+      if (!parsed.ok && parsed.error) out[label] = parsed.error
+    }
+    return out
+  }, [keyboardSerialCharsets, keyboardValues])
 
   /** 打印前统一入口：有元素越出标签时先提醒，确认后才真正开始打印。 */
-  const requestPrint = (test: boolean, countOverride?: number, values: Record<string, string> = keyboardValues) => {
+  const requestPrint = (test: boolean, countOverride?: number, values: Record<string, string> = keyboardValues, recordIndices?: number[]) => {
     if (outOfBoundsCount > 0 && !options.skipOutOfBoundsWarning) {
-      setPrintWarning({ test, count: countOverride, values })
+      setPrintWarning({ test, count: countOverride, values, ...(recordIndices ? { recordIndices } : {}) })
       return
     }
-    void doPrint(test, values, countOverride)
+    void doPrint(test, values, countOverride, undefined, false, recordIndices)
   }
 
   const confirmPrintWarning = (neverRemind: boolean) => {
@@ -1763,7 +1822,7 @@ export default function App() {
         return next
       })
     }
-    if (pending) void doPrint(pending.test, pending.values, pending.count)
+    if (pending) void doPrint(pending.test, pending.values, pending.count, undefined, false, pending.recordIndices)
   }
 
   const cancelPrintWarning = () => {
@@ -1771,18 +1830,20 @@ export default function App() {
     setStatus(tr('print.status.canceled'))
   }
 
-  const handlePrintNow = (test: boolean, countOverride?: number) => {
+  const handlePrintNow = (test: boolean, countOverride?: number, recordIndices?: number[]) => {
     if (!doc || hasRunningOperation()) {
       if (hasRunningOperation()) setStatus(tr('status.busy'))
       return
     }
     // 面板里已经填好的直接用；还有空项时才弹输入框补齐（别拿着空值去打印）
-    const missing = missingKeyboardLabels(keyboardInputFields(keyboardInputLabels, keyboardValues))
+    const missing = missingKeyboardLabels(keyboardInputFields(keyboardInputLabels, keyboardValues, keyboardPlaceholders, keyboardInputErrors))
     if (missing.length) {
-      setKeyboardDraft({ labels: keyboardInputLabels, isTest: test, count: countOverride })
+      setKeyboardDraft({ labels: keyboardInputLabels, isTest: test, count: countOverride, ...(recordIndices ? { recordIndices } : {}) })
       return
     }
-    requestPrint(test, countOverride)
+    // 不符合字符集的输入：错误已显示在输入框内，不进入下方状态栏提醒也不开始打印。
+    if (Object.keys(keyboardInputErrors).length) return
+    requestPrint(test, countOverride, keyboardValues, recordIndices)
   }
 
   printFromPreviewRef.current = (previewTab) => {
@@ -1824,7 +1885,7 @@ export default function App() {
     const t = keyboardDraft?.isTest ?? false
     setKeyboardValues(vals)
     setKeyboardDraft(null)
-    requestPrint(t, keyboardDraft?.count, vals)
+    requestPrint(t, keyboardDraft?.count, vals, keyboardDraft?.recordIndices)
   }
 
   // ---------- 电子称自动打印 ----------
@@ -2255,8 +2316,10 @@ export default function App() {
           disabledAlign={!editorState.canAlignObjects}
           disabledSize={!editorState.canSizeObjects}
           disabledDist={!editorState.canDistribute}
+          disabledLabel={isStart}
           onAlign={handleAlign}
           onRotate={handleRotate}
+          onRotateLabel={rotateLabelBy}
           onSame={handleSame}
           onCenter={handleCenter}
           onDist={handleDist}
@@ -2395,18 +2458,18 @@ export default function App() {
                       <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
                         <PrintDock
                           doc={activeDoc}
-                          title={activeTab.title}
                           busy={busy}
                           count={activeTab.count}
                           setCount={(n) => patchTab(active, (t) => ({ ...t, count: n }))}
                           copies={activeTab.copies}
                           setCopies={(n) => patchTab(active, (t) => ({ ...t, copies: n }))}
-                          datasetNames={datasetNames}
-                          datasetName={datasetName}
-                          onDatasetChange={(name) => patchTab(active, (t) => ({ ...t, datasetName: name }))}
                           recordIndex={activeTab.recordIdx}
                           recordTotal={dbRecordCount}
                           onRecordChange={setRecord}
+                          locateField={effectiveLocateSearch.field}
+                          locateContent={effectiveLocateSearch.content}
+                          onLocateContentChange={(value) => updateLocateSearch({ content: value })}
+                          onLocateSearch={quickLocateRecord}
                           onPrinterSettings={() => setModal('printer')}
                           onPrinterChange={(next) => {
                             // 右侧面板的打印机与「标签格式设置」/新建标签共用同一份偏好。
@@ -2415,14 +2478,15 @@ export default function App() {
                           }}
                           effectivePrinter={printer}
                           onData={() => setModal('data')}
-                          keyboardInputs={keyboardInputFields(keyboardInputLabels, keyboardValues)}
+                          onOpenLocate={() => setModal('locate')}
+                          onOpenPrintDialog={openPrintDialog}
+                          keyboardInputs={keyboardInputFields(keyboardInputLabels, keyboardValues, keyboardPlaceholders, keyboardInputErrors)}
                           onKeyboardValueChange={(label, value) => setKeyboardValues((prev) => ({ ...prev, [label]: value }))}
                           onPrint={() => handlePrintNow(false)}
                           onCancel={cancelCurrentOperation}
                           autoPrintAvailable={weighAutoPrint}
                           autoPrinting={autoPrint.active}
                           onToggleAutoPrint={autoPrint.active ? autoPrint.stop : autoPrint.start}
-                          onHistory={() => setModal('history')}
                           onHide={() => setShowPrintPanel(false)}
                         />
                       </div>
@@ -2468,7 +2532,8 @@ export default function App() {
         />
       )}
       {previewUrl && <PreviewModal url={previewUrl} label={`${activeDoc?.widthMm ?? 0} × ${activeDoc?.heightMm ?? 0} mm`} onClose={() => setPreviewUrl(null)} />}
-      {keyboardDraft && <KeyboardInputModal labels={keyboardDraft.labels} initial={keyboardValues} isTest={keyboardDraft.isTest} onClose={() => setKeyboardDraft(null)} onSubmit={handleKeyboardSubmit} onHelp={() => setContextHelp('source')} />}
+      {modal === 'share' && activeDoc && <ShareTemplateDialog doc={activeDoc} context={shareContext(options)} onClose={() => setModal(null)} />}
+      {keyboardDraft && <KeyboardInputModal labels={keyboardDraft.labels} placeholders={keyboardPlaceholders} serialCharsets={keyboardSerialCharsets} initial={keyboardValues} isTest={keyboardDraft.isTest} onClose={() => setKeyboardDraft(null)} onSubmit={handleKeyboardSubmit} onHelp={() => setContextHelp('source')} />}
       {renewNotice && <EnterpriseRenewNotice onClose={() => setRenewNotice(false)} />}
       {printWarning && (
         <PrintOutOfBoundsNotice
@@ -2495,6 +2560,12 @@ export default function App() {
         dbCols={dbCols}
         dbRows={dbRows}
         dbCurrentIndex={activeTab?.recordIdx ?? 0}
+        printRange={activeTab?.printRange ?? 'all'}
+        setPrintRange={(value) => { if (activeTab) patchTab(active, (tab) => ({ ...tab, printRange: value })) }}
+        printSelectedRecords={activeTab?.printSelectedRecords ?? ''}
+        setPrintSelectedRecords={(value) => { if (activeTab) patchTab(active, (tab) => ({ ...tab, printSelectedRecords: value })) }}
+        locateSearch={effectiveLocateSearch}
+        onLocateSearchChange={updateLocateSearch}
         tabs={tabs}
         active={active}
         startKey={START}
@@ -2580,7 +2651,7 @@ export default function App() {
         setPrintStartLabel={(value) => { if (activeTab) patchTab(active, (tab) => ({ ...tab, startLabel: Math.max(1, value) })) }}
         printAdvanced={dbAdv}
         setPrintAdvanced={setPrintAdvanced}
-        onPrint={(count) => { setModal(null); handlePrintNow(false, count) }}
+        onPrint={(count, recordIndices) => { setModal(null); handlePrintNow(false, count, recordIndices) }}
         onSetActive={setActive}
         onRefreshLibrary={() => {}}
       />

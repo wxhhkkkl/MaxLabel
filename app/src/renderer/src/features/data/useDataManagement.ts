@@ -57,7 +57,12 @@ export function useDataManagement({ doc, active, tabsRef, dbSecretOperationsRef,
       const columns = result.rows.length ? Object.keys(result.rows[0]) : (previous?.columns ?? [])
       const rows = result.rows.map((row) => columns.map((column) => row[column] ?? ''))
       try {
-        const dataset = normalizeDataset({ name, columns, rows }, name)
+        const dataset = normalizeDataset({
+          name,
+          columns,
+          rows,
+          recordsPerLabel: connection.recordsPerLabel ?? previous?.recordsPerLabel ?? 1
+        }, name)
         nextDoc = { ...nextDoc, datasets: { ...(nextDoc.datasets ?? {}), [name]: dataset } }
       } catch (error) {
         return { doc: sourceDoc, error: tr('status.dbRefreshFailedNamed', { name: connection.name, message: error instanceof Error ? error.message : String(error) }) }

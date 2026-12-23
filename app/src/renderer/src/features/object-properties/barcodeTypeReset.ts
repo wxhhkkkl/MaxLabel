@@ -33,7 +33,11 @@ export interface BarcodeTypeResetPatch {
 export function barcodeTypeReset(symbology: string): BarcodeTypeResetPatch {
   return {
     symbology,
-    barcodeOptions: { ...BARCODE_DEFAULT_OPTIONS },
+    barcodeOptions: {
+      ...BARCODE_DEFAULT_OPTIONS,
+      // ITF-14 默认带保护框（方框），与真机默认一致。
+      ...(symbology === 'itf14' ? { itf14BearerMode: 'box' as const, itf14Bearer: true } : {})
+    },
     barcodeStretch: false,
     showText: !TWO_DIMENSIONAL_SYMBOLOGIES.has(symbology),
     barcodeAlign: 'left',

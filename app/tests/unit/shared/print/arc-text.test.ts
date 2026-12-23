@@ -24,6 +24,14 @@ describe('圆形文字排布', () => {
     expect(Math.hypot(first.xPx - last.xPx, first.yPx - last.yPx)).toBeGreaterThan(8)
   })
 
+  it('弧度为 0 时按 360° 整圆处理，与默认整圆排布一致', () => {
+    const zero = layoutArcText({ widthsPx: widths(8), extentDeg: 0 })
+    const full = layoutArcText({ widthsPx: widths(8), extentDeg: 360 })
+    expect(zero.radiusPx).toBeCloseTo(full.radiusPx, 6)
+    expect(zero.placements.map((p) => p.angleDeg)).toEqual(full.placements.map((p) => p.angleDeg))
+    expect(zero.placements.map((p) => [p.xPx, p.yPx])).toEqual(full.placements.map((p) => [p.xPx, p.yPx]))
+  })
+
   it('按每个字符的实际字宽排布，宽窄混排不挤压', () => {
     // 一个宽字符夹在窄字符中间，相邻中心距随字宽调整；整圈仍首尾等距。
     const mixed = [10, 30, 10]

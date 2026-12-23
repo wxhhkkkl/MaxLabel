@@ -14,6 +14,8 @@ export interface CloudOrigin {
   pendingLsdxDeleteId?: number
 }
 
+import type { PrintRecordRange } from '../../../../shared/print/recordSelection'
+
 export interface DocTab {
   key: string
   title: string
@@ -31,6 +33,9 @@ export interface DocTab {
   tool: string
   recordIdx: number
   startLabel: number
+  /** 打印范围：全部记录或所选记录（仅内存标签页状态，不写入模板）。 */
+  printRange?: PrintRecordRange
+  printSelectedRecords?: string
   /** 当前文档对应的可覆盖保存路径；导入 原版 文件时为空。 */
   path?: string
   /** 云空间来源；有值时保存前询问是否覆盖云端模板。 */

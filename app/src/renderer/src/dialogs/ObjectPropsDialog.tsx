@@ -7,8 +7,9 @@ import { displayMfcCaption } from '../../../shared/mfcCaption'
 import { PT_TO_MM } from '../editor/FormatBar'
 import { useSystemFonts } from '../features/fonts/useSystemFonts'
 import { prepareQrIcon, qrIconSizePct } from '../editor/qrIcon'
+import { measureBarcodeFrameMm, measureLinearBarcodeFrameWidthMmSync } from '../editor/barcode'
 import { normalizeBarcodeValue, validateBarcodeContent } from '../../../shared/domain/barcodeCharset'
-import { DEFAULT_ARC_EXTENT_DEG, LINE_DASH_PRESETS, TWO_DIMENSIONAL_SYMBOLOGIES, isSingleLineText, lineDashPatternMm, isEanUpcStandardHumanText, resolveImageDataSourcePath, scaleBarcodeHri } from '../../../shared/domain/objects'
+import { DEFAULT_ARC_EXTENT_DEG, LINE_DASH_PRESETS, TWO_DIMENSIONAL_SYMBOLOGIES, isSingleLineText, lineDashPatternMm, isEanUpcStandardHumanText, itf14BearerModeOf, resolveImageDataSourcePath, scaleBarcodeHri } from '../../../shared/domain/objects'
 import { resolveSourceText } from '../../../shared/domain/datasource'
 import { sourcePreview } from './DataSourceEditor'
 import { SHAPE_CATEGORIES, SHAPE_LABELS, type RectShape } from '../../../shared/domain/shapes'
@@ -19,6 +20,110 @@ import { SHAPE_CATEGORIES, SHAPE_LABELS, type RectShape } from '../../../shared/
 function MCaption({ text }: { text: string }) {
   const { language } = useI18n()
   return <>{displayMfcCaption(localizePropertyLabel(text, language))}</>
+}
+
+/**
+ * 固定向下展开的下拉框：原生 select 选项多且靠近窗口底部时会被系统弹成「上拉」，
+ * 这里改用自定义列表始终向下滚动展开；同时保留一个透明的原生 select 同步 value，
+ * 兼容自动化 selectOption / toHaveValue。
+ */
+function DownwardSelect({
+  testId, value, options, onChange, style, ariaLabel
+}: {
+  testId: string
+  value: string
+  options: string[]
+  onChange: (next: string) => void
+  style?: React.CSSProperties
+  ariaLabel?: string
+}) {
+  const { language } = useI18n()
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (event: MouseEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+  const localized = (label: string) => localizePropertyLabel(label, language)
+  return (
+    <div
+      ref={rootRef}
+      data-testid={`${testId}-dropdown`}
+      style={{ position: 'relative', width: style?.width ?? '100%', maxWidth: style?.maxWidth ?? '100%' }}
+    >
+      <button
+        type="button"
+        data-testid={`${testId}-trigger`}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={ariaLabel}
+        onClick={() => setOpen((next) => !next)}
+        style={{
+          ...style,
+          width: '100%',
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+          cursor: 'pointer', textAlign: 'left', background: '#fff', color: '#1A1B1C',
+          borderColor: open ? '#2E6E93' : undefined
+        }}
+      >
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{localized(value)}</span>
+        <span aria-hidden="true" style={{ color: '#6B7280', fontSize: 11, flex: '0 0 auto' }}>▾</span>
+      </button>
+      <select
+        data-testid={testId}
+        value={value}
+        tabIndex={-1}
+        onChange={(event) => onChange(event.target.value)}
+        style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', opacity: 0, pointerEvents: 'none', margin: 0 }}
+      >
+        {options.map((label) => <option key={label} value={label}>{localized(label)}</option>)}
+      </select>
+      {open && (
+        <div
+          data-testid={`${testId}-list`}
+          role="listbox"
+          style={{
+            position: 'absolute', left: 0, right: 0, top: 'calc(100% + 2px)', zIndex: 80,
+            background: '#fff', border: '1px solid #C8C6BF', borderRadius: 5,
+            boxShadow: '0 6px 20px rgba(0,0,0,0.18)', padding: 2, maxHeight: 220, overflowY: 'auto'
+          }}
+        >
+          {options.map((label) => {
+            const selected = label === value
+            return (
+              <button
+                key={label}
+                type="button"
+                role="option"
+                data-testid={`${testId}-option-${label}`}
+                aria-selected={selected}
+                onClick={() => { onChange(label); setOpen(false) }}
+                style={{
+                  width: '100%', padding: '5px 8px', border: 'none', borderRadius: 4,
+                  background: selected ? '#E8F1F6' : 'transparent',
+                  color: selected ? '#2E6E93' : '#1A1B1C',
+                  fontSize: 13, fontFamily: 'inherit', textAlign: 'left', cursor: 'pointer'
+                }}
+              >
+                {localized(label)}
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
 }
 
 /** 二维码 / 微型二维码的中心图标：上传后自动二值化成单色黑、白底透明，并内嵌到模板。 */
@@ -166,6 +271,8 @@ interface Props {
   printerPortType?: PortType
   /** 介质：0 卷筒 / 1 平张 / 2 条幅。 */
   mediaType?: 0 | 1 | 2
+  /** 当前数据库记录指针：数据源页示例显示当前字段值。 */
+  recordIndex?: number
   /** 文档里已用过的共享变量名（真机「变量共享名称」是可编辑组合框，可从已有名里选） */
   docSharedNames?: string[]
   /** 文档里已有的键盘输入项名称（新建键盘输入时给唯一默认名，避免多个元素合并成一个输入框） */
@@ -500,7 +607,7 @@ function resizeTableCols(table: TableObj, cols: number): Partial<TableObj> {
 }
 
 /** 对象属性对话框（双击对象 / 右键"属性" / Alt+Enter）：按对象类型细分页签 */
-export default function ObjectPropsDialog({ obj: initialObj, datasets, connections, allowMultipleDatabaseConnections, onPatch: applyPatch, onClose, initialTab, colorIndexTable, onPatchDoc: applyDocPatch, labelWidthMm, labelHeightMm, printerSupportsColor = true, printerDriver, printerBrand, printerDpi = 203, printerPortType, docSharedNames = [], docKeyboardLabels = [], layers = [], onHelp }: Props) {
+export default function ObjectPropsDialog({ obj: initialObj, datasets, connections, allowMultipleDatabaseConnections, onPatch: applyPatch, onClose, initialTab, colorIndexTable, onPatchDoc: applyDocPatch, labelWidthMm, labelHeightMm, printerSupportsColor = true, printerDriver, printerBrand, printerDpi = 203, printerPortType, recordIndex = 0, docSharedNames = [], docKeyboardLabels = [], layers = [], onHelp }: Props) {
   const { t, language } = useI18n()
   const fontNames = useSystemFonts()
   const { state: entitlement } = useEntitlements()
@@ -537,6 +644,27 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
    * bwip 已加载时同步算完（编辑器渲染过条码就是这种情况）；首次未加载则异步补一次。
    * 只处理常量文本：动态数据要等实际记录才能知道模组数。
    */
+  const linearFrameSyncSeq = useRef(0)
+  /** 一维码改 X 尺寸时把对象框宽度同步成实际码区宽度（按打印机整数点口径）。 */
+  const syncLinearFrameToX = (symbology: string, text: string, barcodeOptions: BarcodeOptions | undefined) => {
+    if (isTwoDimensional(symbology) || isSquareMatrixCode(symbology, barcodeOptions) || !text.trim()) return
+    const apply = (widthMm: number | null) => {
+      if (!widthMm || !(widthMm > 0)) return
+      const nextW = round2(widthMm)
+      setW(String(nextW))
+      onPatch({ w: nextW } as never)
+    }
+    const probe: BarcodeObj = { ...(draftRef.current as BarcodeObj), barcodeStretch: false, barcodeOptions }
+    const immediate = measureLinearBarcodeFrameWidthMmSync(probe, text, printerDpi)
+    if (immediate) {
+      apply(immediate)
+      return
+    }
+    const seq = ++linearFrameSyncSeq.current
+    void measureBarcodeFrameMm(probe, text, printerDpi).then((size) => {
+      if (seq === linearFrameSyncSeq.current) apply(size?.widthMm ?? null)
+    })
+  }
   const qrFrameSyncSeq = useRef(0)
   const syncQrFrameToX = (symbology: string, text: string, barcodeOptions: BarcodeOptions | undefined) => {
     if (!isSquareMatrixCode(symbology, barcodeOptions) || !text.trim()) return
@@ -930,6 +1058,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
               keyboardLabels={docKeyboardLabels}
               lengthLimit={(obj as { lengthLimit?: import("../../../shared/domain/datasource").LengthLimit }).lengthLimit}
               substr={(obj as { substr?: import("../../../shared/domain/datasource").Substr }).substr}
+              recordIndex={recordIndex}
               singleLine={type === 'text' && isSingleLineText(obj as TextObj)}
               onConfirm={() => {
                 commitGeom()
@@ -1551,6 +1680,10 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                           if (isSquareMatrixCode(barcodeObj.symbology, bo) && mil !== undefined) {
                             syncQrFrameToX(barcodeObj.symbology, barcodeConstantText, { ...bo, ...nextOptions })
                           }
+                          // 一维码改 X 尺寸时对象框宽同步收成实际码区宽，选框/标尺与条码一致。
+                          if (mil !== undefined && !isTwoDimensional(barcodeObj.symbology)) {
+                            syncLinearFrameToX(barcodeObj.symbology, barcodeConstantText, { ...bo, ...nextOptions })
+                          }
                         }}
                         style={{ ...selStyle, width: '100%', minWidth: 0 }}
                       >
@@ -1777,24 +1910,24 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                           复刻版此前是数字框、且 `层数` 绑的是自造的「层高 = X 尺寸倍数」语义 → 按真机改正，
                           并把值接上 bwip-js 的 `rows` / `columns`（`自动` = 不指定）。 */}
                       <FormField label="层数(&R):">
-                        <select
-                          data-testid="pdf417-rows"
+                        <DownwardSelect
+                          testId="pdf417-rows"
+                          ariaLabel={localizePropertyLabel('层数(&R):', language)}
                           value={bo.pdf417Rows !== undefined ? String(bo.pdf417Rows) : BARCODE_AUTO_LABEL}
-                          onChange={(e) => patchBo({ pdf417Rows: e.target.value === BARCODE_AUTO_LABEL ? undefined : parseInt(e.target.value, 10) })}
+                          options={PDF417_ROW_OPTIONS}
+                          onChange={(next) => patchBo({ pdf417Rows: next === BARCODE_AUTO_LABEL ? undefined : parseInt(next, 10) })}
                           style={selStyle}
-                        >
-                          {PDF417_ROW_OPTIONS.map((label) => <option key={label} value={label}><LText text={label}/></option>)}
-                        </select>
+                        />
                       </FormField>
                       <FormField label="列数(&C):">
-                        <select
-                          data-testid="pdf417-columns"
+                        <DownwardSelect
+                          testId="pdf417-columns"
+                          ariaLabel={localizePropertyLabel('列数(&C):', language)}
                           value={bo.pdf417Columns !== undefined ? String(bo.pdf417Columns) : BARCODE_AUTO_LABEL}
-                          onChange={(e) => patchBo({ pdf417Columns: e.target.value === BARCODE_AUTO_LABEL ? undefined : parseInt(e.target.value, 10) })}
+                          options={PDF417_COLUMN_OPTIONS}
+                          onChange={(next) => patchBo({ pdf417Columns: next === BARCODE_AUTO_LABEL ? undefined : parseInt(next, 10) })}
                           style={selStyle}
-                        >
-                          {PDF417_COLUMN_OPTIONS.map((label) => <option key={label} value={label}><LText text={label}/></option>)}
-                        </select>
+                        />
                       </FormField>
                     </div>
                   )
@@ -2068,7 +2201,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                 if (barcodeObj.symbology === 'itf14') {
                   // 真机 ITF 14 页：检验字符 + 「保护框(&R)」3 项下拉（无/方框/保护条）+
                   // 「粗细(&N)」「空白区(&S)」各 15 档 X 比值（1X…15X，默认 5X/10X）。
-                  const bearerMode = bo.itf14BearerMode ?? (bo.itf14Bearer ? 'box' : 'none')
+                  const bearerMode = itf14BearerModeOf(bo)
                   const ratioOptions = () =>
                     Array.from({ length: 15 }, (_, index) => index + 1).map((n) => (
                       <option key={n} value={n}>{`${n}X`}</option>

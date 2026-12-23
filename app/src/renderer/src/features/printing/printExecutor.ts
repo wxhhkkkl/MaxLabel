@@ -24,7 +24,7 @@ import type { DocTab } from '../workspace/useDocumentWorkspace'
 import { hasWeighSources, resolveWeights, ScaleResolutionError, scaleErrorMessage } from '../scale/resolveWeights'
 import { findInvalidBarcodeRecords, recordIndicesSkippingInvalid, type BarcodePreflightIssue } from './barcodePreflight'
 import { missingPrintBinding } from '../../../../shared/print/databaseBindings'
-import { checkPrintSerialBounds } from '../../../../shared/print/serialBounds'
+import { checkPrintSerialBounds, findSerialKeyboardInputError } from '../../../../shared/print/serialBounds'
 
 export interface PrintAdvancedOptions {
   autoCount: boolean
@@ -52,6 +52,8 @@ export interface PrintExecutionOptions {
   autoRotateOutput: boolean
   advanced: PrintAdvancedOptions
   keyboardValues: Record<string, string>
+  /** 0-based dataset row indexes selected in the print dialog (unknown/undefined = all/current behavior). */
+  recordIndices?: number[]
   /** Electronic-scale auto-print: one stable reading prints exactly one logical label. */
   singleLogicalLabel?: boolean
 }
@@ -93,6 +95,20 @@ export interface PrintExecutionDeps {
 }
 
 const PRINT_BATCH_PAGES = 24
+function hasKeyboardInitialSerial(doc: LabelDoc): boolean {
+  let found = false
+  const visit = (object: LabelDoc['objects'][number]): void => {
+    if (found) return
+    if (object.type === 'group') {
+      object.children.forEach(visit)
+      return
+    }
+    const sources = [('source' in object ? object.source : undefined), ...(('subSources' in object ? object.subSources : undefined) ?? [])]
+    if (sources.some((source) => source?.kind === 'serial' && source.initialValueSource === 'keyboard')) found = true
+  }
+  doc.objects.forEach(visit)
+  return found
+}
 
 function encodedBytes(value: string): number {
   return new TextEncoder().encode(value).byteLength
@@ -148,6 +164,7 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
   let sentLogicalCount = 0
   // 物理标签数不再等于逻辑记录数（拷贝会铺成多个 cell），用 logicalIndex 去重统计记录数。
   let printDoc = sourceDoc
+  let shouldUpdateSerial = options.advanced.updateSerial
   let resolvedSnapshots = new PrintLogSnapshot()
   let logWriteFailed = false
   // 场景解析阶段跳过的内容（多联版式里放到标签格之外的对象）。
@@ -170,7 +187,7 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
   const startJournal = (mode: 'driver' | 'command', plan: { logicalLabelCount: number; physicalLabelCount: number; physicalPageCount: number }) => {
     if (test || journalStarted) return
     journalStarted = true
-    printJobJournal.begin({ jobId: journalId, title: printDoc.name, mode, logicalCount: plan.logicalLabelCount, physicalCount: plan.physicalLabelCount, batchCount: mode === 'command' && printer.port.type !== 'file' ? Math.ceil(plan.physicalPageCount / PRINT_BATCH_PAGES) : 1, requiresSerialCommit: options.advanced.updateSerial, mainManaged: printer.port.type !== 'file' })
+    printJobJournal.begin({ jobId: journalId, title: printDoc.name, mode, logicalCount: plan.logicalLabelCount, physicalCount: plan.physicalLabelCount, batchCount: mode === 'command' && printer.port.type !== 'file' ? Math.ceil(plan.physicalPageCount / PRINT_BATCH_PAGES) : 1, requiresSerialCommit: shouldUpdateSerial, mainManaged: printer.port.type !== 'file' })
   }
   const logAttempt = async (status: PrintLogStatus, sentCount: number) => {
     if (test || attemptLogged || !printMode) return
@@ -189,15 +206,16 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
   const reportTerminal = (message: string) => deps.setStatus(message + (logWriteFailed ? ' · ' + tr('print.status.logWriteFailed') : ''))
   let serialResult: { ok: boolean; message?: string } | undefined
   /** 已发送计划里的记录信息，用于打印后推进数据库当前记录。 */
-  let recordCursor: { records: ReadonlyArray<{ recordIndex: number }>; datasetCount: number } | undefined
+  let recordCursor: { records: ReadonlyArray<{ recordIndex: number }>; datasetCount: number; recordsPerLabel: number } | undefined
   let recordAdvanceCommitted = false
   const commitKnownRecordAdvance = async (): Promise<void> => {
     if (test || recordAdvanceCommitted || sentLogicalCount <= 0 || !recordCursor || recordCursor.datasetCount <= 0) return
     const lastSent = recordCursor.records[Math.min(sentLogicalCount, recordCursor.records.length) - 1]
     if (!lastSent) return
     recordAdvanceCommitted = true
-    // 已打印到最后一个记录时停在原地；查重跳过记录时也按「最后一条已打印记录 + 1」推进。
-    const next = Math.min(recordCursor.datasetCount - 1, lastSent.recordIndex + 1)
+    // 已打印到最后一个记录时停在原地；查重跳过记录时也按「最后一条已打印记录之后的下一条」推进，
+    // 单标签使用多条记录时一次跨过本标签占用的 recordsPerLabel 条记录。
+    const next = Math.min(recordCursor.datasetCount - 1, lastSent.recordIndex + recordCursor.recordsPerLabel)
     if (next === printTab.recordIdx) return
     try {
       await deps.advanceRecord?.(printTabKey, next, printRevision)
@@ -207,7 +225,7 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
   }
   const commitKnownSerials = async (): Promise<{ ok: boolean; message?: string }> => {
     await commitKnownRecordAdvance()
-    if (test || !options.advanced.updateSerial || sentLogicalCount <= 0) return { ok: true }
+    if (test || !shouldUpdateSerial || sentLogicalCount <= 0) return { ok: true }
     if (serialResult) return serialResult
     try {
       serialResult = await deps.bumpSerial(printTabKey, { labels: sentLabelCount, records: sentLogicalCount }, printRevision, printPath)
@@ -251,16 +269,31 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       rotate180: options.advanced.rotate180,
       printBorder: options.advanced.printBorder === true
     })
+    const keyboardInputError = findSerialKeyboardInputError(printDoc, keyboardValues)
+    if (keyboardInputError) {
+      deps.setStatus(keyboardInputError)
+      return false
+    }
+    // 初始值来源=键盘输入的序列号：打印后始终回写键盘输入值之后的初始值（不依赖「打印后更新变量数据」勾选）。
+    shouldUpdateSerial = options.advanced.updateSerial || hasKeyboardInitialSerial(printDoc)
     let layout = printLayoutOf(printDoc, printDoc.layout)
     const compiled = compilePrintTemplate(printDoc, { includeSuppressed: options.printNonPrintable })
     const datasetView = activeDatasetView(printDoc, printTab.datasetName)
     const recordCount = datasetView.rows.length
+    const recordsPerLabel = datasetView.recordsPerLabel
+    const selectedRecordIndices = !test && options.singleLogicalLabel !== true && options.recordIndices?.length
+      ? options.recordIndices
+      : undefined
     // Auto-print ignores the print count entirely: one stable reading, one label.
-    let pcount = options.singleLogicalLabel === true || test || options.advanced.currentOnly
+    let pcount = options.singleLogicalLabel === true || test
       ? 1
-      : (options.advanced.autoCount && recordCount > 0
-          ? Math.max(1, recordCount - printTab.recordIdx)
-          : printTab.count)
+      : selectedRecordIndices
+        ? selectedRecordIndices.length
+        : options.advanced.currentOnly
+          ? 1
+          : (options.advanced.autoCount && recordCount > 0
+              ? Math.max(1, Math.ceil((recordCount - printTab.recordIdx) / recordsPerLabel))
+              : printTab.count)
     let scaleValues = providedScaleValues
     const beginContext = runGlobalScript(printDoc.globalScript, createPrintContext({
       doc: printDoc,
@@ -296,7 +329,10 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       test,
       requestedCount: pcount,
       recordStart: printTab.recordIdx,
-      dataset: datasetView.name ? { name: datasetView.name, columns: datasetView.columns, rows: datasetView.rows } : undefined,
+      ...(selectedRecordIndices ? { recordIndices: selectedRecordIndices } : {}),
+      dataset: datasetView.name ? {
+        name: datasetView.name, columns: datasetView.columns, rows: datasetView.rows, recordsPerLabel
+      } : undefined,
       cellsPerPage: layoutCount(layout),
       startSlot: effectiveStartLabel(printer.port.type, printTab.startLabel),
       defaultCopies: printTab.copies,
@@ -412,7 +448,7 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       skippedRecords += invalidRecords.size
     }
     if (skippedRecords) executablePlan.warnings.push(tr('print.status.preflightSkipped', { count: skippedRecords }))
-    recordCursor = { records: executablePlan.records, datasetCount: recordCount }
+    recordCursor = { records: executablePlan.records, datasetCount: recordCount, recordsPerLabel }
     if (!test && recordCount > 0) deps.setStatus(tr('print.status.printing'))
 
     const finishBatchFailure = async (status: PrintLogStatus, message: string): Promise<void> => {
@@ -670,7 +706,7 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
   } finally {
     if (hasSpool) await window.maxlabel.stagePrintCommand(journalId).catch(() => {})
     if (journaledSubmission || hasSpool) {
-      const discard = !submissionPending && (test || !options.advanced.updateSerial || sentLabelCount === 0 || serialResult?.ok === true)
+      const discard = !submissionPending && (test || !shouldUpdateSerial || sentLabelCount === 0 || serialResult?.ok === true)
       await window.maxlabel.printRecovery?.({ jobId: journalId, discard }).catch(() => {})
       if (!discard) await deps.refreshRecovery?.().catch(() => {})
     }

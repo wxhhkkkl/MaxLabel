@@ -8,12 +8,18 @@ export interface DatasetView {
   name?: string
   columns: string[]
   rows: string[][]
+  recordsPerLabel: number
 }
 
 export function activeDatasetView(doc: LabelDoc, preferredName?: string): DatasetView {
   const name = preferredName && doc.datasets?.[preferredName] ? preferredName : Object.keys(doc.datasets ?? {})[0]
   const dataset = name ? doc.datasets?.[name] : undefined
-  return { name, columns: dataset?.columns ?? [], rows: dataset?.rows ?? [] }
+  return {
+    name,
+    columns: dataset?.columns ?? [],
+    rows: dataset?.rows ?? [],
+    recordsPerLabel: Math.max(1, Math.floor(Number(dataset?.recordsPerLabel ?? 1) || 1))
+  }
 }
 
 export function createPrintContext(input: {
@@ -55,8 +61,9 @@ export function createPrintContext(input: {
 }
 
 export function snapshotPrintData(doc: LabelDoc, base: DataCtx, count: number, recordIndices?: number[]): string[] {
+  const stride = Math.max(1, Math.floor(Number((base.activeDataset ? base.datasets[base.activeDataset]?.recordsPerLabel : undefined) ?? 1) || 1))
   return Array.from({ length: count }, (_, index) => {
-    const context: DataCtx = { ...base, labelIndex: index + 1, logicalLabelIndex: index, recordIndex: recordIndices?.[index] ?? (base.recordIndex ?? 0) + index, sharedVars: {}, labelSharedVars: undefined }
+    const context: DataCtx = { ...base, labelIndex: index + 1, logicalLabelIndex: index, recordIndex: recordIndices?.[index] ?? (base.recordIndex ?? 0) + index * stride, sharedVars: {}, labelSharedVars: undefined }
     return doc.objects.map((object) => {
       if (object.type === 'text' || object.type === 'barcode' || object.type === 'rfid') return resolveObjectText(object, context)
       return ''
@@ -91,8 +98,36 @@ function advanceObject(object: LabelObject, count: number | SerialAdvanceCounts,
   return object
 }
 
-export function advanceDocumentSerials(doc: LabelDoc, count: number | SerialAdvanceCounts, datasetName?: string): LabelDoc {
-  const ctx = { activeDataset: activeDatasetView(doc, datasetName).name, datasets: doc.datasets ?? {} }
+/** 正式打印成功后，把每个键盘输入的「文字内容提示」更新为本次最后打印的值（预览与下次占位保持上次值）。 */
+export function persistPrintedKeyboardHints(doc: LabelDoc, values: Record<string, string>): LabelDoc {
+  const updateSource = (source: DataSource | undefined): DataSource | undefined =>
+    source?.kind === 'keyboard' && values[source.label] !== undefined
+      ? { ...source, placeholder: values[source.label] }
+      : source
+  const updateObject = (object: LabelObject): LabelObject => {
+    if (object.type === 'group') {
+      let changed = false
+      const children = object.children.map((child) => {
+        const next = updateObject(child)
+        if (next !== child) changed = true
+        return next
+      })
+      return changed ? { ...object, children } : object
+    }
+    if (!('source' in object) || !object.source) return object
+    const source = updateSource(object.source) ?? object.source
+    const subSources = 'subSources' in object && object.subSources
+      ? object.subSources.map((item) => updateSource(item) ?? item)
+      : undefined
+    if (source === object.source && subSources === (object as { subSources?: DataSource[] }).subSources) return object
+    return { ...object, source, ...(subSources ? { subSources } : {}) } as LabelObject
+  }
+  const objects = doc.objects.map(updateObject)
+  return objects.some((object, index) => object !== doc.objects[index]) ? { ...doc, objects } : doc
+}
+
+export function advanceDocumentSerials(doc: LabelDoc, count: number | SerialAdvanceCounts, datasetName?: string, keyboardValues?: Record<string, string>): LabelDoc {
+  const ctx = { activeDataset: activeDatasetView(doc, datasetName).name, datasets: doc.datasets ?? {}, ...(keyboardValues ? { keyboardValues } : {}) }
   return { ...doc, objects: doc.objects.map((object) => advanceObject(object, count, ctx)) }
 }
 

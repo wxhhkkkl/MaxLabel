@@ -257,6 +257,12 @@ export const TWO_DIMENSIONAL_SYMBOLOGIES: ReadonlySet<string> = new Set([
   'qrcode', 'microqrcode', 'datamatrix', 'pdf417', 'hanxin'
 ])
 
+/** ITF-14 保护框模式：未设置时默认「方框」；旧文档显式 itf14Bearer=false 视为无。 */
+export function itf14BearerModeOf(options?: Pick<BarcodeOptions, 'itf14BearerMode' | 'itf14Bearer'>): 'none' | 'box' | 'bar' {
+  if (options?.itf14BearerMode) return options.itf14BearerMode
+  return options?.itf14Bearer === false ? 'none' : 'box'
+}
+
 export interface BarcodeObj extends BaseObj {
   type: 'barcode'
   symbology: string

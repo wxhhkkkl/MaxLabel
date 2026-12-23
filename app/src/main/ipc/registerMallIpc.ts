@@ -30,6 +30,7 @@ import {
   isMallCaptchaEnabled,
   fetchMallSharedTemplate,
   fetchMallSharedTemplates,
+  createTemplateShare,
   fetchMallTemplate,
   fetchMallTemplates,
   fetchPlatformContent,
@@ -428,6 +429,33 @@ export function registerMallIpc(getWindow: () => BrowserWindow | null): void {
       return { ok: true }
     } catch (error) { return fail(error) }
   })
+  ipcMain.handle('mall:template-share', async (_e, context: unknown, payload: unknown) => {
+    try {
+      const ctx = asContext(context)
+      const p = (payload ?? {}) as Record<string, unknown>
+      const title = typeof p.title === 'string' ? p.title.trim().slice(0, 255) : ''
+      const content = typeof p.content === 'string' ? p.content : ''
+      const previewImage = typeof p.previewImage === 'string' ? p.previewImage : undefined
+      if (!title) return { ok: false, error: '模板名称不能为空' }
+      if (!content) return { ok: false, error: '模板内容不能为空' }
+      if (previewImage && previewImage.length > 8 * 1024 * 1024) return { ok: false, error: '模板示意图过大' }
+      const days = p.expiresInDays === 1 || p.expiresInDays === 7 || p.expiresInDays === 30 ? p.expiresInDays : 7
+      const sharePayload = {
+        title, content, expiresInDays: days,
+        ...(previewImage ? { previewImage } : {}),
+        ...(typeof p.widthMm === 'number' ? { widthMm: p.widthMm } : {}),
+        ...(typeof p.heightMm === 'number' ? { heightMm: p.heightMm } : {})
+      }
+      // 已登录时带上会员令牌，服务端据此记录分享人；未登录仍保持匿名分享。
+      const credential = await readMallCredential(ctx.baseUrl).catch(() => null)
+      const data = credential
+        ? await withMallToken(ctx, (token) => createTemplateShare(ctx, token, sharePayload))
+        : await createTemplateShare(ctx, null, sharePayload)
+      if (!data.url) return { ok: false, error: '商城未返回分享地址' }
+      return { ok: true, ...data }
+    } catch (error) { return fail(error) }
+  })
+
   ipcMain.handle('mall:shared-list', async (_e, context: unknown, keyword?: unknown, category?: unknown) => {
     try {
       const ctx = asContext(context)

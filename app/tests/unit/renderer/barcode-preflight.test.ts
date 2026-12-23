@@ -70,6 +70,13 @@ describe('条码数据预检', () => {
     expect(issues[0].message.length).toBeGreaterThan(0)
   })
 
+  it('PDF417 手动列数容量不足时与 LabelShop 一样自动放宽列数，不判为无效', async () => {
+    const doc = docWithRows([['1234567890']], 'pdf417')
+    const barcode = doc.objects[0] as unknown as { barcodeOptions?: Record<string, unknown> }
+    barcode.barcodeOptions = { eclevel: '8', pdf417Columns: 3, pdf417Rows: 3 }
+    await expect(findInvalidBarcodeRecords({ doc, plan: planFor(doc), ctx: ctxFor(doc) })).resolves.toEqual([])
+  })
+
   it('全部记录合法时不产生问题项', async () => {
     const doc = docWithRows([[VALID_EAN], [VALID_EAN]])
     await expect(findInvalidBarcodeRecords({ doc, plan: planFor(doc), ctx: ctxFor(doc) })).resolves.toEqual([])

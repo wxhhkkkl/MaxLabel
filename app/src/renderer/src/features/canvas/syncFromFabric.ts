@@ -260,7 +260,17 @@ function syncWorldLeaf(object: LabelObject, fabricObject: fabric.Object, scale: 
   // 若直接按渲染宽高回写，模型会变成非正方形并在每次重画后逐轮走样。
   const squareMatrix = !keepBox && object.type === 'barcode' && isSquareMatrixCode((object as BarcodeObj).symbology, (object as BarcodeObj).barcodeOptions)
   const squareSide = squareMatrix ? Math.max(renderedWidth, renderedHeight) : 0
-  const width = keepBox ? object.w : squareMatrix ? squareSide : renderedWidth
+  // 一维码等非方形条码的画布框是「渲染符号」宽度，和对象框 w 可能差半个打印点
+  // （如 22.52mm 框 vs 22.18mm 符号）。只拖高度/上下手柄时横向缩放与自然宽度都没变，
+  // 必须保留模型 w；否则第一次拉高会把 w 改成符号宽、标尺顶部选区色带跟着跳变。
+  const barcodeData = fabricObject as { dataBoxScaleX?: number; dataBoxWidth?: number }
+  const barcodeBaseX = Number(barcodeData.dataBoxScaleX)
+  const barcodeBaseWidth = Number(barcodeData.dataBoxWidth)
+  const horizontalUnchangedBarcode = object.type === 'barcode' && !squareMatrix &&
+    Number.isFinite(barcodeBaseX) && Number.isFinite(barcodeBaseWidth) &&
+    Math.abs(Number(fabricObject.scaleX ?? 1) - barcodeBaseX) < 1e-6 &&
+    Math.abs(Number(fabricObject.width ?? 0) - barcodeBaseWidth) < 1e-6
+  const width = keepBox ? object.w : squareMatrix ? squareSide : horizontalUnchangedBarcode ? object.w : renderedWidth
   const height = keepBox ? object.h : squareMatrix ? squareSide : renderedHeight
   const rotation = round2(affineRotationDegrees(fabricMatrix(matrix)) - affineRotationDegrees(modelToWorld))
   // 画布框 = 模型框的对象（图形/椭圆/线条/表格/图片）：按视觉中心回写未旋转的左上角。
@@ -380,7 +390,16 @@ export function syncFromFabric(object: LabelObject, fabricObject: fabric.Object,
     )
     squareSide = Math.max(0.1, object.w * factor)
   }
-  const width = keepBox ? object.w : squareMatrix ? squareSide : renderedWidth
+  // 同 syncWorldLeaf：一维码只拖高度时横向缩放/自然宽度都没变，保留模型 w，
+  // 否则第一次拉高会把 w 改成符号宽，顶部标尺选区色带会跳一下。
+  const topBarcodeData = fabricObject as { dataBoxScaleX?: number; dataBoxWidth?: number }
+  const topBarcodeBaseX = Number(topBarcodeData.dataBoxScaleX)
+  const topBarcodeBaseWidth = Number(topBarcodeData.dataBoxWidth)
+  const topHorizontalUnchangedBarcode = object.type === 'barcode' && !squareMatrix &&
+    Number.isFinite(topBarcodeBaseX) && Number.isFinite(topBarcodeBaseWidth) &&
+    Math.abs(Number(fabricObject.scaleX ?? 1) - topBarcodeBaseX) < 1e-6 &&
+    Math.abs(Number(fabricObject.width ?? 0) - topBarcodeBaseWidth) < 1e-6
+  const width = keepBox ? object.w : squareMatrix ? squareSide : topHorizontalUnchangedBarcode ? object.w : renderedWidth
   const height = keepBox ? object.h : squareMatrix ? squareSide : renderedHeight
   // 条码/文字的画布框是渲染内容尺寸：位置一律按「模型框」回写（见 modelBoxOffset）。
   // 顶层对象的 x/y 是「未旋转框的左上角」，所以这里在文档坐标里直接减半个框，

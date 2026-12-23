@@ -9,6 +9,8 @@ import { localizePropertyLabel } from '../../../shared/i18n/property.en-US'
 import LText from '../features/i18n/LText'
 
 import type { Dataset, DbConnectionConfig, DbDriver } from '../types'
+import type { ShareContentItem, ShareFolderItem } from '../../../shared/ipcContract'
+import type { AppOptions } from './OptionsDialog'
 import { fileToDataset, type TextEncoding } from '../editor/dataImport'
 import { TEXT_ENCODINGS } from '../editor/encodingCatalog'
 import { uid } from '../types'
@@ -16,6 +18,7 @@ import Modal, { TabPanel, TabPanels } from './Modal'
 import { selectAllFromTable, tableNames, tablesQuery } from './dbTables'
 
 interface Props {
+  options?: Pick<AppOptions, 'mallBaseUrl' | 'mallTenantId'>
   datasets: Record<string, Dataset>
   connections: Record<string, DbConnectionConfig>
   onClose: () => void
@@ -29,7 +32,7 @@ interface Props {
   onRenameField: (name: string, field: string, newField: string) => void
 }
 
-type ImportType = 'file' | 'odbc'
+type ImportType = 'file' | 'odbc' | 'cloud'
 type TextDelimiter = 'auto' | ',' | '\t' | ';'
 interface PendingFileImport {
   file: File
@@ -60,7 +63,7 @@ function blankConn(): DbConnectionConfig {
   return { id: uid(), name: '', driver: 'sqlserver', authMode: 'windows', server: '', database: '', user: '', password: '', timeoutSec: 15, tableName: '' }
 }
 
-export default function DataPanel({ datasets, connections, onClose, onImport, onImportReplace, onImportReplaceAll, onDelete, onConnectionSave, onConnectionDelete, onRenameField }: Props) {
+export default function DataPanel({ options, datasets, connections, onClose, onImport, onImportReplace, onImportReplaceAll, onDelete, onConnectionSave, onConnectionDelete, onRenameField }: Props) {
   const { t, language } = useI18n()
   const { state: entitlement } = useEntitlements()
   const databaseAllowed = entitlement.features.databaseSources && entitlement.editable
@@ -85,6 +88,17 @@ export default function DataPanel({ datasets, connections, onClose, onImport, on
   const [textEncoding, setTextEncoding] = useState<TextEncoding>('auto')
   const [excelSheet, setExcelSheet] = useState('')
   const [excelHasHeader, setExcelHasHeader] = useState(true)
+  /** 原版「单个标签上使用数据条数」：每枚标签使用连续的多条数据库记录，默认 1。 */
+  const [recordsPerLabel, setRecordsPerLabel] = useState(1)
+  const [cloudScope, setCloudScope] = useState<'personal' | 'enterprise'>('personal')
+  const [cloudFolders, setCloudFolders] = useState<ShareFolderItem[]>([])
+  const [cloudFolderId, setCloudFolderId] = useState<number | null>(null)
+  const [cloudFiles, setCloudFiles] = useState<ShareContentItem[]>([])
+  const [cloudBusy, setCloudBusy] = useState(false)
+  const clampRecordsPerLabel = (value: number) => {
+    const n = Math.floor(Number.isFinite(value) ? value : 1)
+    return Math.max(1, Math.min(100000, n))
+  }
   const pendingFile = pendingImport?.file
   const pendingSourcePath = pendingImport?.sourcePath
 
@@ -97,6 +111,7 @@ export default function DataPanel({ datasets, connections, onClose, onImport, on
       ...(!isExcel && textDelimiter !== 'auto' ? { delimiter: textDelimiter } : {}),
       ...(!isExcel ? { encoding: textEncoding } : {}),
       hasHeader: isExcel ? excelHasHeader : textHasHeader,
+      recordsPerLabel,
       ...(isExcel && excelSheet ? { sheetName: excelSheet } : {}),
       ...(pendingSourcePath ? { sourcePath: pendingSourcePath } : {})
     }
@@ -110,7 +125,7 @@ export default function DataPanel({ datasets, connections, onClose, onImport, on
         if (!cancelled) setError(L('导入失败：') + localizeErrorText(language, err instanceof Error ? err.message : String(err)))
       })
     return () => { cancelled = true }
-  }, [pendingFile, pendingSourcePath, textDelimiter, textEncoding, textHasHeader, excelSheet, excelHasHeader, language])
+  }, [pendingFile, pendingSourcePath, textDelimiter, textEncoding, textHasHeader, excelSheet, excelHasHeader, recordsPerLabel, language])
 
   useEffect(() => () => {
     const requestId = requestRef.current
@@ -122,7 +137,8 @@ export default function DataPanel({ datasets, connections, onClose, onImport, on
     e.target.value = ''
     if (!f) return
     try {
-      const d = await fileToDataset(f)
+      setRecordsPerLabel(1)
+      const d = await fileToDataset(f, { recordsPerLabel: 1 })
       if (!d.columns.length) {
         setError(L('文件为空或格式不正确'))
         return
@@ -159,6 +175,7 @@ export default function DataPanel({ datasets, connections, onClose, onImport, on
         ...(!isExcel && textDelimiter !== 'auto' ? { delimiter: textDelimiter } : {}),
         ...(!isExcel ? { encoding: textEncoding } : {}),
         hasHeader: isExcel ? excelHasHeader : textHasHeader,
+        recordsPerLabel: clampRecordsPerLabel(recordsPerLabel),
         ...(isExcel && excelSheet ? { sheetName: excelSheet } : {}),
         ...(pendingImport.sourcePath ? { sourcePath: pendingImport.sourcePath } : {})
       })
@@ -269,8 +286,9 @@ export default function DataPanel({ datasets, connections, onClose, onImport, on
         return
       }
       const name = (targetName ?? conn.datasetName ?? conn.name) || 'dbdata'
+      const perLabel = clampRecordsPerLabel(conn.recordsPerLabel ?? datasets[name]?.recordsPerLabel ?? 1)
       if (!r.rows.length) {
-        const empty = { name, columns: datasets[name]?.columns ?? [], rows: [] }
+        const empty = { name, columns: datasets[name]?.columns ?? [], rows: [], recordsPerLabel: perLabel }
         if (Object.keys(datasets).length > 0 && onImportReplaceAll) onImportReplaceAll(empty)
         else onImportReplace(name, empty)
         setDbMsg(L('查询成功，但返回 0 行'))
@@ -278,7 +296,7 @@ export default function DataPanel({ datasets, connections, onClose, onImport, on
       }
       const columns = Object.keys(r.rows[0])
       const rows = r.rows.map((row) => columns.map((c) => row[c] ?? ''))
-      const imported = { name, columns, rows }
+      const imported = { name, columns, rows, recordsPerLabel: perLabel }
       if (Object.keys(datasets).length > 0 && onImportReplaceAll) onImportReplaceAll(imported)
       else onImportReplace(name, imported)
       setDbMsg(L('✓ 已导入数据集“') + name + L('”（') + rows.length + L(' 行）'))
@@ -291,6 +309,96 @@ export default function DataPanel({ datasets, connections, onClose, onImport, on
         requestRef.current = null
         setBusy(false)
       }
+    }
+  }
+
+  const cloudContext = { baseUrl: options?.mallBaseUrl ?? '', tenantId: options?.mallTenantId ?? 0 }
+  const loadCloudFiles = async (scope: 'personal' | 'enterprise', folderId: number | null) => {
+    setCloudBusy(true)
+    setError('')
+    try {
+      if (!cloudContext.baseUrl) throw new Error(L('请先在「系统设置 → 商城地址」配置商城地址'))
+      let targetFolder = folderId
+      if (scope === 'enterprise') {
+        const foldersResult = await window.maxlabel.share.folders.list(cloudContext)
+        if (!foldersResult.ok) throw new Error(foldersResult.error || L('读取企业模板库失败'))
+        const folders = foldersResult.items ?? []
+        setCloudFolders(folders)
+        if (!folders.length) {
+          setCloudFiles([])
+          throw new Error(L('企业模板库暂无文件夹'))
+        }
+        if (targetFolder == null || !folders.some((f) => f.id === targetFolder)) {
+          targetFolder = folders[0].id
+          setCloudFolderId(targetFolder)
+        }
+      } else {
+        setCloudFolders([])
+        setCloudFolderId(null)
+      }
+      const page = await window.maxlabel.share.content.page(cloudContext, {
+        scope: scope === 'enterprise' ? 2 : 1,
+        ...(scope === 'enterprise' && targetFolder != null ? { folderId: targetFolder } : {}),
+        pageNo: 1,
+        pageSize: 200
+      })
+      if (!page.ok) throw new Error(page.error || L('读取云数据源失败'))
+      const files = (page.items ?? []).filter((item) => item.contentType === 2 || item.contentType === 3 || item.contentType === 4)
+      // 若模板库里存在「数据源」分类，则只展示该分类下的数据文件。
+      const hasDataSourceCategory = files.some((item) => item.category === '数据源')
+      setCloudFiles(hasDataSourceCategory ? files.filter((item) => item.category === '数据源') : files)
+    } catch (error) {
+      setCloudFiles([])
+      setError(L('✗ ') + (error instanceof Error ? error.message : String(error)))
+    } finally {
+      setCloudBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    if (importType !== 'cloud') return
+    void loadCloudFiles(cloudScope, cloudFolderId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [importType, cloudScope])
+
+  const prepareCloudFile = async (item: ShareContentItem) => {
+    setCloudBusy(true)
+    setError('')
+    try {
+      const detail = await window.maxlabel.share.content.get(cloudContext, item.id)
+      if (!detail.ok || !detail.item) throw new Error(detail.error || L('读取云文件失败'))
+      let file: File
+      if (detail.item.storageType === 1 && detail.item.content) {
+        file = new File([detail.item.content], detail.item.name || item.name, { type: 'text/plain;charset=utf-8' })
+      } else if (detail.item.downloadUrl) {
+        const downloaded = await window.maxlabel.downloadShareFile(detail.item.downloadUrl)
+        if (!downloaded.ok || !downloaded.base64) throw new Error(downloaded.error || L('下载云文件失败'))
+        const binary = atob(downloaded.base64)
+        const bytes = new Uint8Array(binary.length)
+        for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+        file = new File([bytes], detail.item.name || item.name)
+      } else {
+        throw new Error(L('该云文件没有可导入的数据'))
+      }
+      const preview = await fileToDataset(file, { recordsPerLabel: 1 })
+      if (!preview.columns.length) throw new Error(L('文件为空或格式不正确'))
+      let sheetNames: string[] = []
+      if (/\.(xlsx|xls)$/i.test(file.name)) {
+        const XLSX = await import('@e965/xlsx')
+        const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', sheetRows: 1 })
+        sheetNames = wb.SheetNames
+      }
+      setRecordsPerLabel(1)
+      setTextDelimiter('auto')
+      setTextHasHeader(true)
+      setExcelHasHeader(true)
+      setExcelSheet(sheetNames[0] ?? '')
+      setPendingImport({ file, preview, sheetNames })
+      setError('')
+    } catch (error) {
+      setError(L('✗ 导入失败：') + localizeErrorText(language, error instanceof Error ? error.message : String(error)))
+    } finally {
+      setCloudBusy(false)
     }
   }
 
@@ -330,6 +438,7 @@ export default function DataPanel({ datasets, connections, onClose, onImport, on
             {([
               ['file', '文本 / EXCEL 文件'],
               ['odbc', 'ODBC 数据源'],
+              ['cloud', '云数据源'],
             ] as Array<[ImportType, string]>).map(([value, label]) => (
               <button
                 key={value}
@@ -347,8 +456,50 @@ export default function DataPanel({ datasets, connections, onClose, onImport, on
       <TabPanels>
       <TabPanel active={importType !== 'odbc'}>
         <>
-          <input ref={fileRef} type="file" accept=".csv,.txt,.tsv,.tab,.xlsx,.xls" style={{ display: 'none' }} onChange={handleFile} />
-          <div data-testid="database-import-workflow" style={{ marginBottom: 10 }}>
+          {importType === 'cloud' && !pendingImport && (
+            <>
+              <div style={{ fontSize: 12, color: '#6B7280', lineHeight: 1.6, marginBottom: 12 }}>
+                <LText text="从个人模板库或企业模板库的「数据源」分类中选择数据文件（TXT / CSV / Excel）导入为数据集。"/>
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
+                {([
+                  ['personal', '个人模板库'],
+                  ['enterprise', '企业模板库']
+                ] as Array<['personal' | 'enterprise', string]>).map(([value, label]) => (
+                  <button key={value} type="button" data-testid={`cloud-data-scope-${value}`} onClick={() => { setPendingImport(null); setCloudScope(value); setCloudFolderId(null) }} style={{ padding: '6px 12px', borderRadius: 6, border: cloudScope === value ? '1px solid #2E6E93' : '1px solid #D5D4CD', background: cloudScope === value ? '#E8F1F6' : '#fff', color: cloudScope === value ? '#2E6E93' : '#4B5563', cursor: 'pointer', fontSize: 12.5, fontFamily: 'inherit' }}>
+                    <LText text={label}/>
+                  </button>
+                ))}
+                {cloudScope === 'enterprise' && cloudFolders.length > 0 && (
+                  <select data-testid="cloud-data-folder" value={cloudFolderId ?? ''} onChange={(e) => { const id = Number(e.target.value); setCloudFolderId(id); void loadCloudFiles('enterprise', id) }} style={{ ...inputStyle, width: 180 }}>
+                    {cloudFolders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+                  </select>
+                )}
+                <button type="button" data-testid="cloud-data-refresh" onClick={() => void loadCloudFiles(cloudScope, cloudFolderId)} disabled={cloudBusy} style={{ padding: '6px 12px', borderRadius: 6, border: '1px solid #D5D4CD', background: '#fff', cursor: 'pointer', fontSize: 12.5 }}>
+                  <LText text="刷新"/>
+                </button>
+              </div>
+              {cloudBusy && <div style={{ fontSize: 12, color: '#6B7280', padding: '12px 0' }}><LText text="正在加载云数据源…"/></div>}
+              {!cloudBusy && cloudFiles.length === 0 && <div style={{ fontSize: 12.5, color: '#9CA3AF', padding: '12px 0' }}><LText text="暂无云数据源文件"/></div>}
+              {cloudFiles.length > 0 && (
+                <div data-testid="cloud-data-file-list" style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+                  {cloudFiles.map((item) => (
+                    <div key={item.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, border: '1px solid #E4E3DD', borderRadius: 6, padding: '7px 9px', background: '#fff' }}>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</div>
+                        <div style={{ fontSize: 11, color: '#6B7280' }}>{item.contentType === 3 ? 'Excel' : item.contentType === 4 ? 'CSV' : 'TXT'} · {item.category || '未分类'}</div>
+                      </div>
+                      <button type="button" data-testid={`cloud-data-import-${item.id}`} disabled={cloudBusy} onClick={() => void prepareCloudFile(item)} style={{ padding: '5px 12px', borderRadius: 6, border: '1px solid #2E6E93', background: '#2E6E93', color: '#fff', cursor: 'pointer', fontSize: 12.5, whiteSpace: 'nowrap' }}>
+                        <LText text="选择"/>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+          {importType === 'file' && <input ref={fileRef} type="file" accept=".csv,.txt,.tsv,.tab,.xlsx,.xls" style={{ display: 'none' }} onChange={handleFile} />}
+          {(importType === 'file' || pendingImport) && <div data-testid="database-import-workflow" style={{ marginBottom: 10 }}>
             <div data-testid="database-import-step" style={{ fontSize: 12, color: '#6B7280', marginBottom: 7 }}>
               {pendingImport
                 ? (/\.(xlsx|xls)$/i.test(pendingImport.file.name) ? L('步骤 3/4：选择数据页并设置首行字段名') : L('步骤 3/4：选择符号类型并设置首行字段名'))
@@ -403,6 +554,23 @@ export default function DataPanel({ datasets, connections, onClose, onImport, on
                     </label>
                   </div>
                 )}
+                <div style={{ marginTop: 10 }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12, color: '#4B5563' }}>
+                    <span style={{ whiteSpace: 'nowrap' }}><LText text="单个标签上使用数据条数"/></span>
+                    <input
+                      data-testid="database-import-records-per-label"
+                      type="number"
+                      min={1}
+                      step={1}
+                      value={recordsPerLabel}
+                      onChange={(e) => setRecordsPerLabel(clampRecordsPerLabel(parseInt(e.target.value, 10) || 1))}
+                      style={{ ...inputStyle, width: 90, marginTop: 0 }}
+                    />
+                  </label>
+                  <div style={{ fontSize: 11, color: '#9CA3AF', marginTop: 4, lineHeight: 1.5 }}>
+                    <LText text="当需要在同一个标签上打印多条记录的数据时，可以将这个数值设置成需要打印的记录的数量。如果设置了单个标签上打印多条记录，在数据源选项中，可以选择使用同一个标签中的第几条记录的数值。"/>
+                  </div>
+                </div>
                 {/* 表格数据预览（原版「数据库访问」对话框的「表格数据」区） */}
                 <div data-testid="database-import-preview" style={{ marginTop: 10, border: '1px solid #D5D4CD', borderRadius: 4, background: '#fff', maxHeight: 168, overflow: 'auto' }}>
                   <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 11.5 }}>
@@ -439,18 +607,20 @@ export default function DataPanel({ datasets, connections, onClose, onImport, on
                 </div>
               </div>
             )}
-          </div>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 14 }}>
-            <button
-              type="button"
-              data-testid="database-import-select"
+          </div>}
+          {importType === 'file' && (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 14 }}>
+              <button
+                type="button"
+                data-testid="database-import-select"
               onClick={() => fileRef.current?.click()}
               style={{ padding: '7px 14px', borderRadius: 8, border: '1px solid #2E6E93', background: '#2E6E93', color: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 600 }}
             >
               {L('选择文件（文本 / EXCEL）')}
             </button>
-            <span style={{ fontSize: 12, color: '#6B7280' }}><LText text="支持逗号/制表符分隔文本、Excel 工作表，首行为列名。导入的数据集随模板保存。"/></span>
-          </div>
+              <span style={{ fontSize: 12, color: '#6B7280' }}><LText text="支持逗号/制表符分隔文本、Excel 工作表，首行为列名。导入的数据集随模板保存。"/></span>
+            </div>
+          )}
           {error && <div style={{ fontSize: 12, color: '#C0392B', marginBottom: 10 }}>{error}</div>}
 
           {names.length === 0 ? (
@@ -470,6 +640,7 @@ export default function DataPanel({ datasets, connections, onClose, onImport, on
                         {n}
                         <span style={{ color: '#6B7280', fontWeight: 400, marginLeft: 8 }}>
                           {formatNumber(d.rows.length, language)}{L(' 行')}{' · '}
+                          {L('每标签 ')}{formatNumber(d.recordsPerLabel ?? 1, language)}{L(' 条记录')}{' · '}
                           {d.columns.slice(0, 6).join(' / ')}
                           {d.columns.length > 6 ? ` … ${L('共 ')}${formatNumber(d.columns.length, language)}${L(' 列')}` : ''}
                         </span>
@@ -694,6 +865,18 @@ export default function DataPanel({ datasets, connections, onClose, onImport, on
                 <div>
                   <div style={{ fontSize: 12, color: '#6B7280', marginBottom: 4 }}><LText text="导入的目标数据集名"/></div>
                   <input data-testid="database-connection-dataset" value={editing.datasetName ?? ''} onChange={(e) => patch({ datasetName: e.target.value })} style={inputStyle} placeholder={L('默认 = 连接名')} />
+                </div>
+                <div>
+                  <div style={{ fontSize: 12, color: '#6B7280', marginBottom: 4 }}><LText text="单个标签上使用数据条数"/></div>
+                  <input
+                    data-testid="database-connection-records-per-label"
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={editing.recordsPerLabel ?? 1}
+                    onChange={(e) => patch({ recordsPerLabel: clampRecordsPerLabel(parseInt(e.target.value, 10) || 1) })}
+                    style={inputStyle}
+                  />
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>

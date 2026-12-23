@@ -168,7 +168,13 @@ export function constrainFabricResize(input: FabricResizeInput): FabricResizeOut
   }
 
   if (hasOutputStep(input.object)) {
-    widthMm = barcodeXSnapped ? Math.round(widthMm * 100) / 100 : snapResizeMm(widthMm)
+    // 一维码只拖上下边手柄时横向没有改动，不能把宽度也吸附到 0.1mm：
+    // 否则第一次拉高会把 22.52mm 的框吸成 22.2/符号宽，顶部标尺选区跟着跳。
+    const preserveBarcodeWidth = input.object.type === 'barcode' &&
+      (input.corner === 'mt' || input.corner === 'mb')
+    widthMm = barcodeXSnapped
+      ? Math.round(widthMm * 100) / 100
+      : preserveBarcodeWidth ? widthMm : snapResizeMm(widthMm)
     heightMm = snapResizeMm(heightMm)
   }
 

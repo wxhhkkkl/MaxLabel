@@ -33,6 +33,34 @@ describe('MSDX round-trip and migration', () => {
     })
   })
 
+  it('normalizes dataset recordsPerLabel to default 1 and preserves multi-record setting', () => {
+    const base = normalizeDocument(sampleDoc({
+      datasets: {
+        单条: { name: '单条', columns: ['名称'], rows: [['甲']] },
+        多条: { name: '多条', columns: ['名称'], rows: [['甲'], ['乙']], recordsPerLabel: 2 }
+      }
+    }))
+    expect(base.datasets?.单条.recordsPerLabel).toBe(1)
+    expect(base.datasets?.多条.recordsPerLabel).toBe(2)
+    const roundTrip = fromDocJson(toMsdx(base))
+    expect(roundTrip.datasets?.多条.recordsPerLabel).toBe(2)
+    expect(roundTrip.datasets?.单条.recordsPerLabel).toBe(1)
+  })
+
+  it('keeps keyboard input content hint through normalization and save/load', () => {
+    const doc = sampleDoc({
+      objects: [{
+        id: 'k', type: 'text', x: 2, y: 2, w: 20, h: 6, rotation: 0,
+        fontFamily: 'Arial', fontSize: 4, bold: false, align: 'left', color: '#000000',
+        source: { kind: 'keyboard', label: '输入项目1', placeholder: '12345678' }
+      }]
+    })
+    const normalized = normalizeDocument(doc)
+    const saved = fromDocJson(toMsdx(normalized))
+    const source = (saved.objects[0] as unknown as { source?: Record<string, unknown> }).source
+    expect(source).toMatchObject({ kind: 'keyboard', label: '输入项目1', placeholder: '12345678' })
+  })
+
   it('redacts database passwords before serialization', () => {
     const source: LabelDoc = {
       ...sampleDoc(),

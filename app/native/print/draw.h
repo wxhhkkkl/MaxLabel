@@ -312,7 +312,7 @@ static void labelText(Graphics& g, Reader& in, const RectF& box, SolidBrush& ink
                              : align == StringAlignmentFar ? localWidth - width : 0.f;
                 if (withSpacing) drawSpacedLine(run, drawLength, x, lineIndex * lineHeight);
                 else if (mixed) drawMixedLine(run, drawLength, x, lineIndex * lineHeight, tight, true);
-                else drawWith(primaryIdx, run, drawLength, PointF(x, lineIndex * lineHeight), nullptr, &fmt);
+                else drawWith(primaryIdx, run, drawLength, PointF(x, lineIndex * lineHeight), nullptr, tight);
             }
             ++lineIndex;
         };

@@ -167,11 +167,14 @@ export async function barcodeToSvgFragment(
   const targetWidthMm = options.barcodeStretch && options.widthMm
     ? options.widthMm
     : barcodeTargetWidthMm(bwipjs, symbology, rb, options, options.widthMm, options.renderDpi)
+  // PDF417 高度由「层数 × 层高 × X 尺寸」自然决定，不能把 `height` 传给 BWIPP：
+  // BWIPP 会用它覆盖整符号高度，导致列数/层数变化时宽高比失真（列数多就被压成细条）。
+  const naturalHeightCode = symbology === 'pdf417'
   const svg = toSvg({
     bcid: rb.bcid,
     text: rb.text,
     scale: BARCODE_RENDER_SCALE,
-    ...(isSquareMatrixCode(symbology, options.barcodeOptions) ? { width: symbolSize, height: symbolSize } : { height: symbolSize }),
+    ...(naturalHeightCode ? {} : isSquareMatrixCode(symbology, options.barcodeOptions) ? { width: symbolSize, height: symbolSize } : { height: symbolSize }),
     ...(targetWidthMm ? { width: targetWidthMm } : {}),
     includetext: customText ? false : options.showText === true,
     ...xmod,

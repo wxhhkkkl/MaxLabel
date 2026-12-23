@@ -81,7 +81,7 @@ export async function createPrintPreviewSession(input: PrintPreviewInput): Promi
   let requestedCount = input.advanced.currentOnly
     ? 1
     : input.autoCount && hasDb
-      ? Math.max(1, datasetView.rows.length - tab.recordIdx)
+      ? Math.max(1, Math.ceil((datasetView.rows.length - tab.recordIdx) / datasetView.recordsPerLabel))
       : Math.max(1, tab.count)
   const initialContext = createPrintContext({ doc, printer, copies: tab.copies, count: requestedCount, keyboardValues: input.keyboardValues, scaleValues: sampledScaleValues ?? input.scaleValues, recordIndex: tab.recordIdx, labelIndex: 1, datasetName: tab.datasetName, allowScript: input.allowScript })
   const beginContext = runGlobalScript(doc.globalScript, initialContext, 1)
@@ -92,7 +92,9 @@ export async function createPrintPreviewSession(input: PrintPreviewInput): Promi
     test: false,
     requestedCount,
     recordStart: tab.recordIdx,
-    dataset: datasetView.name ? { name: datasetView.name, columns: datasetView.columns, rows: datasetView.rows } : undefined,
+    dataset: datasetView.name ? {
+      name: datasetView.name, columns: datasetView.columns, rows: datasetView.rows, recordsPerLabel: datasetView.recordsPerLabel
+    } : undefined,
     cellsPerPage,
     startSlot: effectiveStartLabel(printer.port.type, tab.startLabel),
     defaultCopies: tab.copies,
@@ -171,7 +173,9 @@ export async function buildExportCommand(input: {
     test: true,
     requestedCount: 1,
     recordStart: tab.recordIdx,
-    dataset: datasetView.name ? { name: datasetView.name, columns: datasetView.columns, rows: datasetView.rows } : undefined,
+    dataset: datasetView.name ? {
+      name: datasetView.name, columns: datasetView.columns, rows: datasetView.rows, recordsPerLabel: datasetView.recordsPerLabel
+    } : undefined,
     cellsPerPage: layoutCount(layout),
     startSlot: 1,
     defaultCopies: 1

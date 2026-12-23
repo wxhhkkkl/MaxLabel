@@ -256,18 +256,38 @@ function DataSourceEditor({
               </option>
             ))}
           </select>
-          <select
-            data-testid="inline-database-field"
-            value={source.field}
-            onChange={(e) => onChange({ ...source, field: e.target.value })}
-            style={inputStyle}
-          >
-            {(datasets[source.dataset]?.columns ?? []).map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <select
+              data-testid="inline-database-field"
+              value={source.field}
+              onChange={(e) => onChange({ ...source, field: e.target.value })}
+              style={{ ...inputStyle, flex: 1, minWidth: 0 }}
+            >
+              {(datasets[source.dataset]?.columns ?? []).map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+            {(() => {
+              const perLabel = Math.max(1, Math.floor(Number(datasets[source.dataset]?.recordsPerLabel ?? 1) || 1))
+              if (perLabel <= 1) return null
+              const offset = Math.max(0, Math.min(perLabel - 1, Math.floor(Number(source.recordOffset ?? 0) || 0)))
+              return (
+                <select
+                  data-testid="inline-database-record-offset"
+                  aria-label={L('第几条记录')}
+                  value={String(offset + 1)}
+                  onChange={(e) => onChange({ ...source, recordOffset: Math.max(0, parseInt(e.target.value || '1', 10) - 1) })}
+                  style={{ ...inputStyle, width: 58, flex: '0 0 auto' }}
+                >
+                  {Array.from({ length: perLabel }, (_, index) => (
+                    <option key={index} value={index + 1}>{index + 1}</option>
+                  ))}
+                </select>
+              )
+            })()}
+          </div>
         </>
       )}
 

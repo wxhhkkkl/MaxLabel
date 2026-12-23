@@ -139,10 +139,12 @@ export function normalizeDataset(value: unknown, name: string): Dataset {
   const rawSource = typeof value.sourcePath === 'string' ? value.sourcePath.trim() : ''
   const sourcePath = rawSource && rawSource.length <= 4096 ? rawSource : undefined
   const sourceFormat = normalizeDatasetSourceFormat(value.sourceFormat)
+  const recordsPerLabel = Math.floor(boundedNumber(value.recordsPerLabel, 1, 1, MAX_DATASET_ROWS, `数据集“${name}”.recordsPerLabel`))
   return {
     name: datasetName || name,
     columns,
     rows,
+    recordsPerLabel,
     ...(sourcePath ? { sourcePath } : {}),
     ...(sourceFormat ? { sourceFormat } : {})
   }
@@ -231,6 +233,7 @@ function normalizeDataSource(value: unknown, path: string): DataSource {
       return {
         kind: 'keyboard',
         label: boundedString(value.label, '', 255, `${path}.label`),
+        ...(value.placeholder === undefined ? {} : { placeholder: boundedString(value.placeholder, '', 4096, `${path}.placeholder`) }),
         ...sharedName,
         inputDevice,
         weighProtocol,
@@ -654,6 +657,9 @@ function normalizeConnection(value: unknown, id: string): DbConnectionConfig {
     result.autoRefresh = value.autoRefresh
   }
   if (value.sql !== undefined) result.sql = boundedString(value.sql, '', 4 * 1024 * 1024, `connections.${id}.sql`)
+  if (value.recordsPerLabel !== undefined) {
+    result.recordsPerLabel = Math.floor(boundedNumber(value.recordsPerLabel, 1, 1, MAX_DATASET_ROWS, `connections.${id}.recordsPerLabel`))
+  }
   return result
 }
 

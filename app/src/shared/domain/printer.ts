@@ -286,4 +286,6 @@ export interface DbConnectionConfig {
   tableName?: string
   autoRefresh?: boolean
   sql?: string
+  /** 导入生成的单个标签使用数据条数（原版导入数据库选项），默认 1。 */
+  recordsPerLabel?: number
 }

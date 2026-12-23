@@ -215,6 +215,7 @@ function editorMenus(deps: AppMenuDeps): MenuSection[] {
       { label: '打印(P)...', shortcut: 'Ctrl+P', action: () => deps.handlePrint(false), disabled: deps.isStart || deps.busy },
       { label: '打印预览(V)', action: () => void deps.handlePreview(), disabled: deps.isStart || deps.busy },
       { label: '导出打印机指令文件(E)', action: () => void deps.handleExportCommand(), disabled: deps.isStart || deps.busy },
+      ...(deps.entitlement.features.cloudTemplates ? [{ label: '分享(T)...', action: () => deps.setModal('share'), disabled: deps.isStart || deps.busy }] : []),
       { divider: true, label: '' },
       edit({ label: '标签格式设置(L)...', action: () => deps.setModal(LABEL_FORMAT_SETTINGS_MODAL), disabled: deps.isStart }),
       { label: '安装直连打印机(I)...', action: () => deps.setModal('printersMenu') },

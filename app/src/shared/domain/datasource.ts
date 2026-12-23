@@ -126,11 +126,11 @@ export interface KeyboardSource extends SharedSourceFields {
 export type DataSource = ConstantSource | SerialSource | DateSource | TimeSource | DatabaseSource | ScriptSource | KeyboardSource
 export type TextFormat = 'none' | 'upper' | 'lower' | 'capitalize'
 
-/** 共享变量名：英文字母开头，只能包含英文字母和数字。 */
-export const SHARED_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9]*$/
-/** 输入时清洗共享变量名：去掉符号/空格，并去掉开头的数字（保留后续字母数字）。 */
+/** 共享变量名：可以包含中文、英文字母和数字（允许纯数字）。 */
+export const SHARED_NAME_PATTERN = /^[A-Za-z0-9\u3400-\u4dbf\u4e00-\u9fff]+$/
+/** 输入时清洗共享变量名：去掉符号/空格，保留中文、英文字母和数字。 */
 export function sanitizeSharedName(value: string): string {
-  return value.replace(/[^A-Za-z0-9]/g, '').replace(/^[0-9]+/, '').slice(0, 64)
+  return value.replace(/[^A-Za-z0-9\u3400-\u4dbf\u4e00-\u9fff]/g, '').slice(0, 64)
 }
 export function isValidSharedName(value: string): boolean {
   return value === '' || SHARED_NAME_PATTERN.test(value)
@@ -180,6 +180,8 @@ export interface Dataset {
   name: string
   columns: string[]
   rows: string[][]
+  /** 单个标签上使用的数据记录条数（原版「单个标签上使用数据条数」），默认 1。 */
+  recordsPerLabel?: number
   /** 导入时的本地源文件路径（CSV/TXT/Excel）；用于「查看文件」，可选且随模板保存。 */
   sourcePath?: string
   sourceFormat?: DatasetSourceFormat
@@ -301,6 +303,46 @@ function dateInRegion(now: number, region?: string): Date {
   }
 }
 
+export interface SerialKeyboardInitialParse {
+  ok: boolean
+  value?: number
+  width?: number
+  error?: string
+}
+
+/** 序列号字符集（默认 0123456789）。 */
+export function serialCharsetOf(s: Pick<SerialSource, 'charset'>): string {
+  return s.charset && s.charset.length > 1 ? s.charset : '0123456789'
+}
+
+/**
+ * 解析键盘输入的序列号初始值：
+ * - 十进制（或纯数字字符集）：仅允许数字，显示位数按输入本身长度（输入 12 → 12/13/14，不再补成 012）；
+ * - 0 开头的其它进制：按普通进位制解析，每位必须属于该字符集；
+ * - 字母等双射进制：每位必须属于字符集。
+ */
+export function parseSerialKeyboardInitial(s: Pick<SerialSource, 'charset'>, rawValue: string | undefined): SerialKeyboardInitialParse {
+  const raw = (rawValue ?? '').trim()
+  const charset = serialCharsetOf(s)
+  if (!raw) return { ok: false, error: '请输入序列号初始值' }
+  if (/^\d+$/.test(charset)) {
+    if (!/^\d+$/.test(raw)) return { ok: false, error: `输入值“${raw}”不符合数字字符集 ${charset}` }
+    return { ok: true, value: Number.parseInt(raw, 10), width: raw.length }
+  }
+  const chars = Array.from(raw)
+  const indexes = chars.map((char) => charset.indexOf(char))
+  const bad = chars.find((_, i) => indexes[i] < 0)
+  if (bad !== undefined) return { ok: false, error: `输入值“${raw}”包含字符“${bad}”，不符合字符集 ${charset}` }
+  if (charset[0] === '0') {
+    let value = 0
+    for (const index of indexes) value = value * charset.length + index
+    return { ok: true, value, width: raw.length }
+  }
+  let value = 0
+  for (const index of indexes) value = value * charset.length + index + 1
+  return { ok: true, value, width: raw.length }
+}
+
 export function serialInitialValue(s: SerialSource, ctx?: DataCtx): number {
   const initialNumber = (raw: string | undefined): number => {
     if (raw === undefined || raw.trim() === '') return s.current
@@ -309,6 +351,8 @@ export function serialInitialValue(s: SerialSource, ctx?: DataCtx): number {
   }
   if (s.initialValueSource === 'keyboard' && ctx) {
     const raw = ctx.keyboardValues?.[s.initialValueField ?? '']
+    const parsed = parseSerialKeyboardInitial(s, raw)
+    if (parsed.ok && parsed.value !== undefined) return parsed.value
     return initialNumber(raw)
   }
   if (s.initialValueSource === 'database' && ctx) {
@@ -319,7 +363,7 @@ export function serialInitialValue(s: SerialSource, ctx?: DataCtx): number {
   return s.current
 }
 
-type SerialContext = Pick<DataCtx, 'activeDataset' | 'datasets'>
+type SerialContext = Pick<DataCtx, 'activeDataset' | 'datasets'> & { keyboardValues?: Record<string, string> }
 
 export function serialUsesRecords(s: SerialSource, ctx?: SerialContext): boolean {
   return s.repeatBasis === 'record' && Boolean(ctx?.activeDataset && ctx.datasets[ctx.activeDataset]?.rows.length)
@@ -330,9 +374,13 @@ export function serialSequenceIndex(s: SerialSource, labelIndex: number, ctx?: D
   const repeat = Math.max(1, Math.floor(s.repeat ?? 1))
   const useRecordBasis = serialUsesRecords(s, ctx)
   // 标签数基准 + 每条记录复位：用本条记录内的标签序号（0 基），而不是整单的物理标签号。
+  // 单签拷贝共享同一个逻辑标签序号（logicalLabelIndex），所以拷贝输出同一个序列号；
+  // 只有没有逻辑序号的单张渲染才退回物理 labelIndex。
   const base = s.resetEachRecord && !useRecordBasis && ctx?.recordLabelIndex !== undefined
     ? Math.max(0, ctx.recordLabelIndex)
-    : Math.max(0, labelIndex - 1)
+    : ctx?.logicalLabelIndex !== undefined
+      ? Math.max(0, ctx.logicalLabelIndex)
+      : Math.max(0, labelIndex - 1)
   const index = useRecordBasis ? Math.max(0, ctx?.logicalLabelIndex ?? ctx?.recordIndex ?? 0) : Math.floor(base / repeat)
   return s.resetEachRecord && useRecordBasis ? 0 : index
 }
@@ -353,11 +401,44 @@ export function serialNumberText(s: SerialSource, value: number): string {
 }
 
 export function serialText(s: SerialSource, labelIndex: number, ctx?: DataCtx): string {
-  const value = serialInitialValue(s, ctx) + s.step * serialSequenceIndex(s, labelIndex, ctx)
+  const keyboardRaw = s.initialValueSource === 'keyboard' && ctx
+    ? ctx.keyboardValues?.[s.initialValueField ?? '']
+    : undefined
+  const keyboardParsed = s.initialValueSource === 'keyboard' && keyboardRaw !== undefined
+    ? parseSerialKeyboardInitial(s, keyboardRaw)
+    : null
+  const initial = keyboardParsed?.ok && keyboardParsed.value !== undefined
+    ? keyboardParsed.value
+    : serialInitialValue(s, ctx)
+  const rawValue = initial + s.step * serialSequenceIndex(s, labelIndex, ctx)
+  const value = Number.isFinite(rawValue) ? rawValue : 0
   const cs = s.charset && s.charset.length > 1 ? s.charset : ''
+  const width = Math.max(1, Math.floor(s.digits ?? 1))
+  const keyboardWidth = keyboardParsed?.ok ? keyboardParsed.width : undefined
   if (cs && !/^\d+$/.test(cs)) {
     const len = cs.length
-    let n = Math.max(1, Math.floor(value))
+    if (cs[0] === '0') {
+      // 0 开头的进制（16/36 等）：按普通进位制，减量下溢在指定位数内回绕到最大值；
+      // 增量正常进位，例如 F → 10、FF → 100。
+      const range = len ** (keyboardWidth ?? width)
+      let n = Math.floor(value)
+      if (n < 0) n = ((n % range) + range) % range
+      let out = ''
+      let v = n
+      do {
+        out = cs[v % len] + out
+        v = Math.floor(v / len)
+      } while (v > 0)
+      const pad = keyboardWidth ?? serialPadWidth(s)
+      if (pad > 0) out = out.padStart(pad, '0')
+      return s.prefix + out
+    }
+    // 字母表等不含 0 的双射进制（A=1…Z=26）：0/负数时按当前位数回绕到最大表示（如 A 减量 → Z）。
+    const letterWidth = Math.max(1, keyboardWidth ?? (serialPadWidth(s) || 1))
+    let maxValue = 0
+    for (let i = 1; i <= letterWidth; i += 1) maxValue += len ** i
+    let n = Math.floor(value)
+    if (n <= 0) n = (((n - 1) % maxValue) + maxValue) % maxValue + 1
     let out = ''
     while (n > 0) {
       out = cs[(n - 1) % len] + out
@@ -365,7 +446,15 @@ export function serialText(s: SerialSource, labelIndex: number, ctx?: DataCtx): 
     }
     return s.prefix + out
   }
-  return s.prefix + serialNumberText(s, value)
+  // 十进制：增量自然进位（999 → 1000）；减量下溢不出现负数，在指定位数内回绕（001 → 000 → 999）。
+  const effectiveWidth = keyboardWidth ?? width
+  let numericValue = value
+  if (numericValue < 0) {
+    const range = 10 ** effectiveWidth
+    numericValue = ((numericValue % range) + range) % range
+  }
+  const pad = keyboardWidth ?? serialPadWidth(s)
+  return s.prefix + (pad > 0 ? String(numericValue).padStart(pad, '0') : String(numericValue))
 }
 
 function scriptValues(ctx: DataCtx, state = 0): Record<string, string | number | boolean> {
@@ -661,8 +750,20 @@ export function advanceSerial(source: DataSource, count: number | SerialAdvanceC
   if (source.resetEachRecord) return source
   const counts = typeof count === 'number' ? { labels: count, records: count } : count
   const repeat = Math.max(1, Math.floor(source.repeat ?? 1))
-  const advances = serialUsesRecords(source, ctx) ? Math.max(0, counts.records) : Math.ceil(Math.max(0, counts.labels) / repeat)
-  return { ...source, current: source.current + source.step * advances }
+  // 序列号按打印数量（逻辑标签数，不含单签拷贝）推进；拷贝不额外增加序列号。
+  const logicalLabels = Math.max(0, counts.records)
+  const advances = serialUsesRecords(source, ctx) ? logicalLabels : Math.ceil(logicalLabels / repeat)
+  // 初始值来自键盘输入时，从本次输入的起始值继续推进（而不是从模板里旧的 current 开始），
+  // 并采用输入本身的位数（输入 12 → 下次初始值 13，而不是 001 的 1）。
+  const keyboardParsed = source.initialValueSource === 'keyboard' && ctx?.keyboardValues
+    ? parseSerialKeyboardInitial(source, ctx.keyboardValues[source.initialValueField ?? ''])
+    : null
+  const base = keyboardParsed?.ok && keyboardParsed.value !== undefined ? keyboardParsed.value : source.current
+  return {
+    ...source,
+    current: base + source.step * advances,
+    ...(keyboardParsed?.ok && keyboardParsed.width ? { digits: keyboardParsed.width } : {})
+  }
 }
 
 export function sourceLabel(s?: DataSource): string {

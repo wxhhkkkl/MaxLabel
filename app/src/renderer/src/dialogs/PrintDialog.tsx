@@ -3,6 +3,7 @@ import { useI18n } from '../features/i18n/useI18n'
 import PrintAdvancedDialog from './PrintAdvancedDialog'
 import { nextStartLabel } from './printStartLabel'
 import { useDialogDrag } from '../features/shell/useDialogDrag'
+import { parseRecordSelection, type PrintRecordRange } from '../../../shared/print/recordSelection'
 
 import type { PrintAdvancedSettings } from '../../../shared/domain/printSettings'
 import type { PageLayout } from '../../../shared/print/layout'
@@ -21,6 +22,11 @@ type Props = {
   setCopies: (value: number) => void
   /** 接入数据集时的总记录数；未接入为 undefined，不显示汇总行。 */
   recordTotal?: number
+  /** 打印范围：全部记录，或按所选记录（如 1,2,5-10,30）。 */
+  printRange: PrintRecordRange
+  setPrintRange: (value: PrintRecordRange) => void
+  selectedRecords: string
+  setSelectedRecords: (value: string) => void
   startRecord: number
   setStartRecord: (value: number) => void
   startLabel: number
@@ -39,7 +45,7 @@ type Props = {
   onTestPrint: () => void
   onHelp: () => void
   onClose: () => void
-  onPrint: (count?: number) => void
+  onPrint: (count?: number, recordIndices?: number[]) => void
 }
 
 function CheckOption({ testId, checked, disabled = false, onChange, children }: { testId?: string; checked: boolean; disabled?: boolean; onChange: (value: boolean) => void; children: React.ReactNode }) {
@@ -69,6 +75,18 @@ export default function PrintDialog(props: Props) {
   const flatSheet = props.labelLayout?.mediaType === 1
   const startPos = props.labelLayout?.startPos ?? 'tl'
   const printOrder = props.labelLayout?.printOrder ?? 'row'
+  const hasDatabase = props.recordTotal !== undefined
+  const selectedMode = hasDatabase && props.printRange === 'selected'
+  const parsedSelection = selectedMode ? parseRecordSelection(props.selectedRecords, props.recordTotal ?? 0) : { indices: [] as number[] }
+  const selectionError = selectedMode ? parsedSelection.error : undefined
+  const selectionErrorText = selectionError === 'empty'
+    ? t('print.dialog.selectionEmpty')
+    : selectionError === 'invalid'
+      ? t('print.dialog.selectionInvalid')
+      : selectionError === 'out-of-range'
+        ? t('print.dialog.selectionOutOfRange', { max: props.recordTotal ?? 0 })
+        : ''
+  const canPrint = !selectedMode || (!selectionError && parsedSelection.indices.length > 0)
 
   return (
     <>
@@ -99,8 +117,26 @@ export default function PrintDialog(props: Props) {
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'center', fontSize: 13 }}>
                   <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     {t('print.dialog.count')}
-                    <input data-testid="print-dialog-count" type="number" min={1} max={99999} value={props.count} disabled={props.advanced.currentOnly} onChange={(event) => setNumber(event.target.value, props.count, props.setCount)} style={inputStyle} />
+                    <input data-testid="print-dialog-count" type="number" min={1} max={99999} value={props.count} disabled={props.advanced.currentOnly || selectedMode} onChange={(event) => setNumber(event.target.value, props.count, props.setCount)} style={inputStyle} />
                   </label>
+                  {hasDatabase && (
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <select
+                        data-testid="print-dialog-range"
+                        aria-label={t('print.dialog.range')}
+                        value={props.printRange}
+                        onChange={(event) => {
+                          const next = event.target.value as PrintRecordRange
+                          props.setPrintRange(next)
+                          if (next === 'selected' && props.advanced.currentOnly) props.setAdvanced({ currentOnly: false })
+                        }}
+                        style={{ ...inputStyle, width: 104 }}
+                      >
+                        <option value="all">{t('print.dialog.rangeAll')}</option>
+                        <option value="selected">{t('print.dialog.rangeSelected')}</option>
+                      </select>
+                    </label>
+                  )}
                   <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     {t('print.dialog.copies')}
                     <input data-testid="print-dialog-copies" type="number" min={1} max={99999} value={props.copies} onChange={(event) => setNumber(event.target.value, props.copies, props.setCopies)} style={inputStyle} />
@@ -111,14 +147,32 @@ export default function PrintDialog(props: Props) {
                     {t('print.dialog.recordTotal', { count: props.recordTotal })}
                   </div>
                 )}
-                <div style={{ marginTop: 10, display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'center', fontSize: 13 }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    {t('print.dialog.startRecord')}
-                    <input data-testid="print-dialog-start-record" aria-label={t('print.dialog.startRecord')} type="number" min={1} max={99999} value={props.startRecord} onChange={(event) => setNumber(event.target.value, props.startRecord, props.setStartRecord)} style={inputStyle} />
-                  </label>
-                </div>
+                {selectedMode ? (
+                  <>
+                    <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                      <span style={{ whiteSpace: 'nowrap' }}>{t('print.dialog.selectedRecords')}:</span>
+                      <input
+                        data-testid="print-dialog-selected-records"
+                        aria-label={t('print.dialog.selectedRecords')}
+                        value={props.selectedRecords}
+                        onChange={(event) => props.setSelectedRecords(event.target.value)}
+                        placeholder={t('print.dialog.selectedRecordsHint')}
+                        style={{ flex: 1, minWidth: 0, padding: '6px 8px', border: '1px solid #C8C6BF', fontSize: 13, boxSizing: 'border-box' }}
+                      />
+                      <span style={{ color: '#6B7280', fontSize: 12, whiteSpace: 'nowrap' }}>{t('print.dialog.selectedRecordsHint')}</span>
+                    </div>
+                    {selectionErrorText && <div data-testid="print-dialog-selection-error" style={{ marginTop: 6, fontSize: 12, color: '#C0392B' }}>{selectionErrorText}</div>}
+                  </>
+                ) : (
+                  <div style={{ marginTop: 10, display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'center', fontSize: 13 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      {t('print.dialog.startRecord')}
+                      <input data-testid="print-dialog-start-record" aria-label={t('print.dialog.startRecord')} type="number" min={1} max={99999} value={props.startRecord} onChange={(event) => setNumber(event.target.value, props.startRecord, props.setStartRecord)} style={inputStyle} />
+                    </label>
+                  </div>
+                )}
                 <div style={{ marginTop: 10 }}>
-                  <CheckOption testId="print-option-current-only" checked={props.advanced.currentOnly} onChange={(value) => props.setAdvanced({ currentOnly: value })}>{t('print.dialog.currentOnly')}</CheckOption>
+                  <CheckOption testId="print-option-current-only" checked={props.advanced.currentOnly} disabled={selectedMode} onChange={(value) => props.setAdvanced({ currentOnly: value })}>{t('print.dialog.currentOnly')}</CheckOption>
                 </div>
               </section>
 
@@ -139,12 +193,7 @@ export default function PrintDialog(props: Props) {
                   {t('print.dialog.startLabel')}
                   <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>{t('print.dialog.startLabel')}</span>
                 </div>
-                {props.commandOutput ? (
-                  <div data-testid="print-dialog-start-disabled" style={{ minHeight: 108, display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid #E1E0DB', color: '#9CA3AF', fontSize: 13, textAlign: 'center', padding: 12, boxSizing: 'border-box' }}>
-                    {t('print.dialog.commandNoStart')}
-                  </div>
-                ) : (
-                  <div data-testid="print-start-label-grid" style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: 4, border: '1px solid #1A1B1C', padding: 5 }}>
+                <div data-testid="print-start-label-grid" style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: 4, border: '1px solid #1A1B1C', padding: 5 }}>
                     {Array.from({ length: rows * cols }, (_, visualIndex) => {
                       // 与「标签格式设置」预览同一套编号：起始角决定从哪个角落起排，
                       // 打印顺序决定按行还是按列递增；格子的序号就是拼版槽位号。
@@ -160,14 +209,13 @@ export default function PrintDialog(props: Props) {
                       const displayNumber = used ? slot : slot - props.startLabel + 1
                       return <button key={slot} type="button" disabled={used} data-testid={`print-start-label-${slot}`} aria-label={`${t('print.dialog.startLabel')} ${slot}`} onClick={() => props.setStartLabel(nextStartLabel(props.startLabel, slot))} style={{ height: 50, minWidth: 0, border: '1px solid #1A1B1C', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, background: used ? '#F2F1EC' : selected ? '#E4EFF7' : '#fff', cursor: used ? 'default' : 'pointer', color: used ? '#B0AFA9' : '#1A1B1C' }}>{displayNumber}</button>
                     })}
-                  </div>
-                )}
-                {!props.commandOutput && props.startLabel > 1 && (
+                </div>
+                {props.startLabel > 1 && (
                   <button type="button" data-testid="print-start-label-clear" onClick={() => props.setStartLabel(1)} style={{ marginTop: 8, padding: 0, border: 'none', background: 'none', color: '#2E6E93', fontSize: 12, cursor: 'pointer' }}>
                     {t('print.dialog.clearStart')}
                   </button>
                 )}
-                <CheckOption testId="print-option-track-start" checked={props.advanced.trackStartLabel} disabled={props.commandOutput} onChange={(value) => props.setAdvanced({ trackStartLabel: value })}>{t('print.dialog.trackStart')}</CheckOption>
+                <CheckOption testId="print-option-track-start" checked={props.advanced.trackStartLabel} onChange={(value) => props.setAdvanced({ trackStartLabel: value })}>{t('print.dialog.trackStart')}</CheckOption>
               </aside>
             )}
           </div>
@@ -176,7 +224,17 @@ export default function PrintDialog(props: Props) {
             <button type="button" data-testid="print-dialog-preview" onClick={props.onPreview} style={{ minWidth: 100, padding: '9px 16px', border: '1px solid #C8C6BF', background: '#fff', fontSize: 13, cursor: 'pointer' }}>{t('print.dialog.preview')}</button>
             <button type="button" data-testid="print-dialog-test-print" onClick={props.onTestPrint} style={{ minWidth: 100, padding: '9px 16px', border: '1px solid #C8C6BF', background: '#fff', fontSize: 13, cursor: 'pointer' }}>{t('print.dialog.testPrint')}</button>
             <button type="button" onClick={props.onClose} style={{ minWidth: 100, padding: '9px 16px', border: '1px solid #C8C6BF', background: '#fff', fontSize: 13, cursor: 'pointer' }}>{t('print.dialog.cancel')}</button>
-            <button type="button" data-testid="print-dialog-submit" onClick={() => props.onPrint(props.count)} style={{ minWidth: 100, padding: '9px 16px', border: '1px solid #2E6E93', background: '#2E6E93', color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>{t('print.dialog.print')}</button>
+            <button
+              type="button"
+              data-testid="print-dialog-submit"
+              disabled={!canPrint}
+              onClick={() => {
+                if (!canPrint) return
+                if (selectedMode) props.onPrint(parsedSelection.indices.length, parsedSelection.indices)
+                else props.onPrint(props.count)
+              }}
+              style={{ minWidth: 100, padding: '9px 16px', border: '1px solid #2E6E93', background: '#2E6E93', color: '#fff', fontSize: 13, fontWeight: 600, cursor: canPrint ? 'pointer' : 'not-allowed', opacity: canPrint ? 1 : 0.5 }}
+            >{t('print.dialog.print')}</button>
             <button type="button" data-testid="print-dialog-help" onClick={props.onHelp} style={{ minWidth: 100, padding: '9px 16px', border: '1px solid #C8C6BF', background: '#fff', fontSize: 13, cursor: 'pointer' }}>{t('print.dialog.help')}</button>
           </div>
         </div>

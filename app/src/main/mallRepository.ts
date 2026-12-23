@@ -493,6 +493,17 @@ export async function deleteMallTemplate(context: MallContext, token: string, id
   await requestMall<boolean>(context, token, 'DELETE', `/member/cloud-template/delete${query({ id })}`)
 }
 
+/** 文件 → 分享：把当前模板上传到 maxLabelMall 生成公开分享地址。 */
+export async function createTemplateShare(
+  context: MallContext,
+  token: string | null,
+  payload: { title: string; content: string; previewImage?: string; expiresInDays?: number; widthMm?: number; heightMm?: number }
+): Promise<{ url?: string; token?: string }> {
+  const data = await requestMall<{ shareUrl?: string; url?: string; token?: string } | null>(
+    context, token, 'POST', '/member/template-share/create', payload, 16 * 1024 * 1024)
+  return { url: data?.shareUrl ?? data?.url, token: data?.token }
+}
+
 export async function fetchMallSharedTemplates(
   context: MallContext,
   token: string,

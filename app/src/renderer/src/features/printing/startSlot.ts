@@ -4,12 +4,12 @@ import type { PageLayout } from '../../../../shared/print/layout'
 /**
  * 打印计划的起始槽位（1-based）。
  *
- * 起始标签只对 Windows 驱动打印有效；命令直连（USB/TCP/COM/文件）在对话框里
- * 明确不支持选择起始标签。此时必须忽略标签页里残留的 startLabel，否则会从
- * 第 N 枚开始排，表现为前面的标签空白。
+ * 平张多枚标签纸无论走 Windows 驱动还是命令输出（USB/TCP/COM/文件）都支持从
+ * 指定的起始标签槽位开始；卷筒/条幅只有 1 个拼版位置，startSlot 会在计划里被夹为 0。
  */
-export function effectiveStartLabel(portType: PortType, startLabel: number): number {
-  return portType === 'driver' ? startLabel : 1
+export function effectiveStartLabel(_portType: PortType, startLabel: number): number {
+  if (!Number.isFinite(startLabel) || startLabel < 1) return 1
+  return Math.floor(startLabel)
 }
 
 /**
@@ -28,7 +28,7 @@ export function nextTrackedStartLabel(startLabel: number, physicalCount: number,
 
 /**
  * 本次打印后是否推进起始槽位；不适用时返回 undefined。
- * 只有平张 + Windows 驱动端口 + 多拼版位置才有“下一张纸从第几个位置开始”的概念。
+ * 只有平张 + 多拼版位置（驱动打印或命令输出）才有“下一张纸从第几个位置开始”的概念。
  */
 export function nextStartLabelAfterPrint(
   portType: PortType,
@@ -36,7 +36,7 @@ export function nextStartLabelAfterPrint(
   startLabel: number,
   physicalCount: number
 ): number | undefined {
-  if (portType !== 'driver' || layout?.mediaType !== 1) return undefined
+  if (layout?.mediaType !== 1) return undefined
   const cells = Math.max(1, layout.rows ?? 1) * Math.max(1, layout.cols ?? 1)
   if (cells <= 1) return undefined
   return nextTrackedStartLabel(effectiveStartLabel(portType, startLabel), physicalCount, cells)

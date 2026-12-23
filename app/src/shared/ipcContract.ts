@@ -31,11 +31,12 @@ export const IPC_CHANNELS = Object.freeze({
   mallEnterpriseRole: 'mall:enterprise-role',
   mallSmsSend: 'mall:sms-send', mallCaptchaEnabled: 'mall:captcha-enabled', mallCaptchaGet: 'mall:captcha-get', mallCaptchaCheck: 'mall:captcha-check',
   mallWechatCreate: 'mall:wechat-create', mallWechatQuery: 'mall:wechat-query', mallWechatComplete: 'mall:wechat-complete', mallWechatAbandon: 'mall:wechat-abandon',
-  mallTemplateList: 'mall:template-list', mallTemplateLoad: 'mall:template-load', mallTemplateSave: 'mall:template-save', mallTemplateDelete: 'mall:template-delete',
+  mallTemplateList: 'mall:template-list', mallTemplateLoad: 'mall:template-load', mallTemplateSave: 'mall:template-save', mallTemplateDelete: 'mall:template-delete', mallTemplateShare: 'mall:template-share',
   mallPurchasedLabels: 'mall:purchased-labels', mallOpenProduct: 'mall:open-product',
   mallSaveTextFile: 'mall:save-text-file',
   mallSharedList: 'mall:shared-list', mallSharedLoad: 'mall:shared-load',
   shareOverview: 'share:overview',
+  shareFileDownload: 'share:file-download',
   shareContentPage: 'share:content-page', shareContentGet: 'share:content-get',
   shareContentCreate: 'share:content-create', shareContentUpload: 'share:content-upload',
   shareContentUpdate: 'share:content-update', shareContentDelete: 'share:content-delete', shareContentMine: 'share:content-mine',
@@ -442,6 +443,16 @@ export interface NativeTextRasterResult extends IpcErrorFields {
 }
 
 /** Renderer 与 preload 共享的唯一 IPC 门面契约。 */
+export interface TemplateShareCreatePayload {
+  title: string
+  /** 有效期天数：1 天 / 7 天(1 周) / 30 天(1 个月)。 */
+  expiresInDays?: number
+  content: string
+  previewImage?: string
+  widthMm?: number
+  heightMm?: number
+}
+
 export interface MaxLabelAPI {
   printLabel(payload: DriverPrintPayload, jobId?: string, receipt?: PrintBatchReceipt): Promise<PrintTransportResult>
   /** 打印用 GDI 文本光栅化（Windows）；失败时渲染层回退浏览器渲染。 */
@@ -591,6 +602,7 @@ export interface MaxLabelAPI {
       load(context: MallContext, id: number): Promise<{ ok: boolean; item?: MallTemplateContent; error?: string } & IpcErrorFields>
       save(context: MallContext, payload: { id?: number; name: string; content: string; widthMm?: number; heightMm?: number; category?: string; keywords?: string }): Promise<{ ok: boolean; id?: number; error?: string } & IpcErrorFields>
       delete(context: MallContext, id: number): Promise<{ ok: boolean; error?: string } & IpcErrorFields>
+      createShare(context: MallContext, payload: TemplateShareCreatePayload): Promise<{ ok: boolean; url?: string; token?: string; error?: string } & IpcErrorFields>
     }
     shared: {
       list(context: MallContext, keyword?: string, category?: string): Promise<{ ok: boolean; items?: MallSharedTemplate[]; error?: string } & IpcErrorFields>
@@ -601,6 +613,8 @@ export interface MaxLabelAPI {
     /** 「去购买」：按关键字搜索商品并打开详情页（无匹配则打开商城搜索页）。 */
     openProduct(context: MallContext, keyword: string): Promise<{ ok: boolean; url?: string; productId?: number; error?: string } & IpcErrorFields>
   }
+  /** 下载商城共享内容里的数据文件（Excel/CSV 等对象存储直链）。 */
+  downloadShareFile(url: string): Promise<{ ok: boolean; base64?: string; contentType?: string; error?: string } & IpcErrorFields>
   share: {
     overview(context: MallContext): Promise<{ ok: boolean; overview?: ShareSpaceOverview; error?: string } & IpcErrorFields>
     content: {

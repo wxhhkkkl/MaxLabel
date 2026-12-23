@@ -5,7 +5,7 @@ export interface ArcTextLayoutInput {
   widthsPx: readonly number[]
   /** 字符之间的额外间距（毫米换算后的像素）。 */
   gapPx?: number
-  /** 弧度（度）；缺省 360° 整圆。 */
+  /** 弧度（度）；缺省或 0 都按 360° 整圆处理。 */
   extentDeg?: number
   /** 字身高度（与半径同一单位）：自动半径时给内圈留出字形高度，避免相邻字的内侧相互挤压。 */
   heightPx?: number
@@ -38,7 +38,10 @@ export interface ArcTextLayout {
 export function layoutArcText(input: ArcTextLayoutInput): ArcTextLayout {
   const widths = input.widthsPx.map((width) => Math.max(0, width))
   const count = widths.length
-  const extent = Math.min(360, Math.max(1, input.extentDeg ?? DEFAULT_ARC_EXTENT_DEG))
+  const rawExtent = input.extentDeg ?? DEFAULT_ARC_EXTENT_DEG
+  const extent = !Number.isFinite(rawExtent) || rawExtent === 0
+    ? DEFAULT_ARC_EXTENT_DEG
+    : Math.min(360, Math.max(1, rawExtent))
   const fullCircle = extent >= 360 - 1e-6
   const gap = Math.max(0, input.gapPx ?? 0)
   const angle = input.angleDeg ?? 0

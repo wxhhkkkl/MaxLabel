@@ -1,7 +1,7 @@
 import type bwipjs from 'bwip-js'
-import { BARCODE_HRI_LINE_HEIGHT, barcodeHumanTextBlockMm, barcodeHumanTextOffsetMm, type BarcodeObj } from '../../../shared/domain/objects'
+import { BARCODE_HRI_LINE_HEIGHT, barcodeHumanTextBlockMm, barcodeHumanTextOffsetMm, itf14BearerModeOf, type BarcodeObj } from '../../../shared/domain/objects'
 import { code39HasMod43Check, displayBarcodeText, eanCheckDigit, normalizeBarcodeValue, readableBarcodeText, splitEanAddon, usesTwentyFiveOptions } from '../../../shared/domain/barcodeCharset'
-import { PDF417_DEFAULT_ROW_HEIGHT, pdf417AutoColumns } from '../../../shared/print/pdf417'
+import { PDF417_DEFAULT_ROW_HEIGHT, PDF417_MAX_ROWS, pdf417AutoColumns, pdf417Rows } from '../../../shared/print/pdf417'
 import { fitBarcodeHumanText } from '../../../shared/print/barcodeHri'
 import { pdf417RawCodewords } from './pdf417Compaction'
 import { dmVersionToSize, isSquareMatrixCode, isTwoDimensional } from './barcodeTypes'
@@ -814,7 +814,7 @@ function renderOneDimensionalCanvas(opts: {
   // 保护条只画上下两条；方框再加左右两边；左右各留「空白区」× X 的空白（真机截图）。
   if (opts.bcid === 'itf14') {
     const bo = opts.barcodeOptions
-    const mode = bo?.itf14BearerMode ?? (bo?.itf14Bearer ? 'box' : 'none')
+    const mode = itf14BearerModeOf(bo)
     if (mode !== 'none') {
       const quietPx = Math.max(0, Math.round((bo?.itf14QuietRatio ?? 10) * actualModuleMm * opts.dpm))
       const ratio = bo?.itf14BearerRatio && bo.itf14BearerRatio > 0 ? bo.itf14BearerRatio : 5
@@ -874,7 +874,9 @@ export async function renderBarcodeCanvasAtDpi(bar: BarcodeObj, text: string, dp
   const hriText = customText ? displayBarcodeText(bar.symbology, rb.displayText ?? rb.text, bo) : ''
   const ean = customText && bo?.humanPosition !== 'above' && !bo?.inverse ? eanHriSpec(bar.symbology, hriText, rb.addonText) : null
   const fixedWidthMm = bo?.xSizeFixed || bar.barcodeStretch ? bar.w : undefined
-  const style = ean ? eanTextStyle(ean, bar, bar.h, dpi, barcodeModuleMm(bo), fixedWidthMm, bo?.humanOffsetMm) : bar
+  const style = ean && (bar.barcodeStretch === true || bo?.xSizeFixed === true)
+    ? eanTextStyle(ean, bar, bar.h, dpi, barcodeModuleMm(bo), fixedWidthMm, bo?.humanOffsetMm)
+    : bar
   const reservedText = customText && !square ? humanTextBlockMm(style, bo) : 0
   const availableHeightMm = bar.h - reservedText
   const symbolMm = square ? availableHeightMm : Math.max(oneDim ? 1 : 2, availableHeightMm)
@@ -924,7 +926,7 @@ export async function renderBarcodeCanvasAtDpi(bar: BarcodeObj, text: string, dp
       bcid: rb.bcid,
       text: rb.text,
       scale,
-      ...(square ? { width: symbolMm, height: symbolMm } : { height: symbolMm }),
+      ...(bar.symbology === 'pdf417' ? {} : square ? { width: symbolMm, height: symbolMm } : { height: symbolMm }),
       ...(targetWidthMm ? { width: targetWidthMm } : {}),
       includetext: false,
       foregroundcolor: (bar.color ?? '#000000').replace('#', ''),
@@ -1612,9 +1614,16 @@ function applyPdf417AutoColumns(
   text: string,
   options: Record<string, unknown>
 ): void {
-  if (!bwipjs || symbology !== 'pdf417' || options.columns !== undefined) return
+  if (!bwipjs || symbology !== 'pdf417') return
   const counts = pdf417CodewordCounts(bwipjs, text, options)
   if (!counts) return
+  // 手动列数在容量上可行时优先保留；若该列数需要超过 90 层（例如纠错级别 8 需要
+  // 512 个纠错码字，3 列至少 173 层），原版 LabelShop 会自动放宽列数而不是报错，
+  // 这里同样回退到 2:1 自动列数，避免显示「条码无效」。
+  if (options.columns !== undefined) {
+    const requested = Math.floor(Number(options.columns))
+    if (Number.isFinite(requested) && requested >= 1 && pdf417Rows(counts.data, counts.ec, requested) <= PDF417_MAX_ROWS) return
+  }
   const rowHeight = typeof options.rowmult === 'number' && options.rowmult > 0
     ? options.rowmult
     : PDF417_DEFAULT_ROW_HEIGHT
@@ -1868,7 +1877,7 @@ async function renderBarcodeCanvas(symbology: string, text: string, heightMm: nu
     ? eanHriSpec(symbology, hriText, rb.addonText) : null
   const printerDpi = opts?.renderDpi && opts.renderDpi > 0 ? opts.renderDpi : 203
   const fixedWidthMm = bo?.xSizeFixed || opts?.barcodeStretch ? opts?.widthMm ?? heightMm : undefined
-  const hriStyle = ean && opts?.humanTextStyle
+  const hriStyle = ean && opts?.humanTextStyle && (opts.barcodeStretch === true || bo?.xSizeFixed === true)
     ? eanTextStyle(ean, opts.humanTextStyle, heightMm, printerDpi, opts.moduleWidthMm || barcodeModuleMm(bo), fixedWidthMm, bo?.humanOffsetMm)
     : opts?.humanTextStyle ? clampHumanTextToCanvas(opts.humanTextStyle, hriText) : undefined
   const customText = opts?.showText === true && opts.barcodeOptions?.humanPosition !== 'none' && hriStyle !== undefined
@@ -1915,7 +1924,8 @@ async function renderBarcodeCanvas(symbology: string, text: string, heightMm: nu
       scale: BARCODE_RENDER_SCALE,
       // 方形二维码必须同时给 width/height：只给 height 时 bwip 会把 QR 横向固定、纵向拉成矩形
       // （实测 height=10 → 84×42，新建出来就是“扁的”）。
-      ...(isSquareMatrixCode(symbology, opts?.barcodeOptions) ? { width: symbolSize, height: symbolSize } : { height: symbolSize }),
+      // PDF417 高度由层数/层高/X 尺寸自然决定，传 height 会把整符号压成与对象框等高的扁条。
+      ...(symbology === 'pdf417' ? {} : isSquareMatrixCode(symbology, opts?.barcodeOptions) ? { width: symbolSize, height: symbolSize } : { height: symbolSize }),
       // 一维码按「X 尺寸」锁定总宽，避免预览把 10 mil 画成 1 点（0.353mm）。
       ...(targetWidthMm ? { width: targetWidthMm } : {}),
       includetext: opts?.showText === true,
@@ -2004,6 +2014,32 @@ export async function measureBarcodeFrameMm(bar: BarcodeObj, text: string, dpi =
   }
 }
 
+/**
+ * 同步版一维码码区宽度（毫米）：优先用已加载的 bwip-js 按同一套模块数/整数打印点
+ * 口径立即算出，用于属性页改 X 尺寸后同步收对象框，避免标尺/选框与条码实际宽度不一致。
+ */
+export function measureLinearBarcodeFrameWidthMmSync(bar: BarcodeObj, text: string, dpi = 203): number | null {
+  if (isTwoDimensional(bar.symbology) || isSquareMatrixCode(bar.symbology, bar.barcodeOptions)) return null
+  const bwip = loadedBwipModule()
+  if (!bwip || !text.trim()) return null
+  try {
+    const bo = bar.barcodeOptions
+    const rb = resolveBarcode(bar.symbology, text, bo)
+    const extra = bar as BarcodeObj & { moduleWidthMm?: number; wideRatio?: number }
+    const moduleMm = extra.moduleWidthMm && extra.moduleWidthMm > 0 ? extra.moduleWidthMm : barcodeModuleMm(bo)
+    const modules = barcodeSymbolModules(bwip, rb.bcid, rb.text, { barcodeOptions: bo }, {
+      ...(extra.moduleWidthMm && extra.moduleWidthMm > 0 ? { xsize: extra.moduleWidthMm } : {}),
+      ...(extra.wideRatio && extra.wideRatio > 0 ? { w2n: extra.wideRatio } : {})
+    })
+    if (!modules) return null
+    const dpm = dpi / 25.4
+    const moduleDots = Math.max(1, Math.round(moduleMm * dpm))
+    return modules * moduleDots / dpm
+  } catch {
+    return null
+  }
+}
+
 /** 按目标 DPI 高分辨率生成条码（用于批量导出），可含边空与内容文字，zoom 为放大倍数 */
 export async function barcodeToDataURLEx(
   symbology: string,
@@ -2051,6 +2087,7 @@ export async function barcodeToDataURLEx(
         text: rb.text,
         scale,
         ...(() => {
+          if (symbology === 'pdf417') return {}
           const symbolSize = Math.max(2, heightMm - (customText && !isSquareMatrixCode(symbology, opts.barcodeOptions) ? humanTextBlockMm({ ...hriStyle!, symbology }, opts.barcodeOptions) : 0))
           return isSquareMatrixCode(symbology, opts.barcodeOptions) ? { width: symbolSize, height: symbolSize } : { height: symbolSize }
         })(),

@@ -5,7 +5,7 @@ import {
   parseDongleReportResponse
 } from '@main/dongle/dongleReport'
 import { maskIdentifier } from '@main/dongle/dongleReader'
-import type { DongleState } from '../../src/shared/domain/entitlement'
+import type { DongleState } from '../../../src/shared/domain/entitlement'
 
 const rawValid = {
   present: true,

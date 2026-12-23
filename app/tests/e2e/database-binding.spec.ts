@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, expect } from '@playwright/test'
@@ -157,5 +157,48 @@ test('模版无名默认列（字段 1）在新数据集同样排除首行时按
     await expect(w.locator('[data-testid="database-field"]')).toHaveValue('列1')
   } finally {
     await launched.close()
+  }
+})
+
+test('数据源绑定数据库字段时，示例显示当前记录的字段值并随记录指针切换', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'maxlabel-db-example-'))
+  const path = join(dir, 'db-example.msdx')
+  await writeFile(path, JSON.stringify({
+    format: 'maxlabel-msdx', version: 3, app: 'MaxLabel',
+    doc: {
+      version: 3, name: '数据库示例', widthMm: 60, heightMm: 40,
+      datasets: {
+        执行结果10: { name: '执行结果10', columns: ['customer_id'], rows: [['C001'], ['C002']] }
+      },
+      objects: [{
+        id: 'text-1', type: 'text', x: 4, y: 4, w: 40, h: 8, rotation: 0,
+        fontFamily: 'Arial', fontSize: 5, bold: false, align: 'left', color: '#000000',
+        source: { kind: 'database', dataset: '执行结果10', field: 'customer_id', recordOffset: 0 }
+      }]
+    }
+  }), 'utf8')
+  const launched = await launchApp({ MAXLABEL_OPEN_PATH: path })
+  const w = launched.window
+  try {
+    await openFixture(w)
+    await w.locator('[data-testid="template-edit-area"]').click({ position: { x: 60, y: 40 } })
+    await w.keyboard.press('Control+A')
+    await w.locator('[data-testid="format-props"]').click()
+    await w.locator('[data-testid="object-props-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="object-props-tab-datasource"]').click()
+    await expect(w.locator('[data-testid="source-example"]')).toContainText('C001')
+    await expect(w.locator('[data-testid="source-example"]')).not.toContainText('customer_id')
+    await w.locator('[data-testid="object-props-cancel"]').click()
+    await w.locator('[data-testid="object-props-dialog"]').waitFor({ state: 'hidden', timeout: 10_000 })
+
+    await w.locator('[data-testid="print-record-next"]').click()
+    await expect(w.locator('[data-testid="print-record-position"]')).toHaveText('[ 2 / 2 ]')
+    await w.locator('[data-testid="format-props"]').click()
+    await w.locator('[data-testid="object-props-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="object-props-tab-datasource"]').click()
+    await expect(w.locator('[data-testid="source-example"]')).toContainText('C002')
+  } finally {
+    await launched.close()
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
   }
 })

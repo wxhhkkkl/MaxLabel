@@ -1,7 +1,7 @@
 import * as fabric from 'fabric'
 import type { BarcodeObj, DataCtx, ImageObj, LabelObject } from '../types'
 import { resolveObjectText, resolveObjectColor, resolveColorChangePlan } from '../types'
-import { isHorizontalMultilineText, isSingleLineText, lineDashPatternMm, resolveImageDataSourcePath, singleLineTextValue, verticalText } from '../../../shared/domain/objects'
+import { isHorizontalMultilineText, isSingleLineText, itf14BearerModeOf, lineDashPatternMm, resolveImageDataSourcePath, singleLineTextValue, verticalText } from '../../../shared/domain/objects'
 import { shapeIsOpen, shapePath } from '../../../shared/domain/shapes'
 import { tableColXs, tableRowYs, tableSegmentHidden } from '../../../shared/table'
 import { BARCODE_PIXELS_PER_MM, barcodeImageWithMeta, cachedQrModules, humanTextBlockMm, renderBarcodeCanvasAtDpi } from '../editor/barcode'
@@ -1033,10 +1033,9 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
       // X 尺寸失去作用，所以这类码制强制走位图通路（与打印同一套几何）。
       const matrixGridCode = isSquareMatrixCode(o.symbology, (o as { barcodeOptions?: import('../types').BarcodeOptions }).barcodeOptions)
       // ITF14 的保护框/保护条由位图通路按真机模式与粗细叠加；矢量片段不画。
-      const itf14Bearer = o.symbology === 'itf14' && (() => {
-        const opts = (o as { barcodeOptions?: import('../types').BarcodeOptions }).barcodeOptions
-        return (opts?.itf14BearerMode ?? (opts?.itf14Bearer ? 'box' : 'none')) !== 'none'
-      })()
+      const itf14Bearer = o.symbology === 'itf14' && itf14BearerModeOf(
+        (o as { barcodeOptions?: import('../types').BarcodeOptions }).barcodeOptions
+      ) !== 'none'
       if (options.barcodePrintDpi && matrixGridCode) {
         const dpm = options.barcodePrintDpi / 25.4
         const result = await renderBarcodeCanvasAtDpi({ ...o, color: blocks ? '#000000' : barcodePlan.colors[0] },

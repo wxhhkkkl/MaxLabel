@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { effectiveStartLabel, nextStartLabelAfterPrint, nextTrackedStartLabel } from '@/features/printing/startSlot'
 
 describe('打印起始槽位', () => {
-  it('只有 Windows 驱动打印才使用起始标签', () => {
+  it('驱动打印使用起始标签', () => {
     expect(effectiveStartLabel('driver', 3)).toBe(3)
   })
 
-  it('命令直连忽略残留的起始标签，从第 1 枚开始', () => {
+  it('命令输出方式同样使用起始标签', () => {
     for (const port of ['usb', 'tcp', 'com', 'bluetooth', 'file', 'lpt', 'cloudbox'] as const) {
-      expect(effectiveStartLabel(port, 2)).toBe(1)
+      expect(effectiveStartLabel(port, 2)).toBe(2)
     }
   })
 })
@@ -33,7 +33,7 @@ describe('自动跟踪起始标签位置', () => {
   })
 })
 
-describe('自动跟踪只在平张驱动打印时生效', () => {
+describe('自动跟踪只在平张多拼版时生效', () => {
   const flat = { rows: 2, cols: 4, mediaType: 1 as const }
 
   it('平张 + 驱动端口：推进到下一个槽位', () => {
@@ -45,8 +45,9 @@ describe('自动跟踪只在平张驱动打印时生效', () => {
     expect(nextStartLabelAfterPrint('driver', { ...flat, mediaType: 2 }, 1, 5)).toBeUndefined()
   })
 
-  it('命令直连端口不跟踪', () => {
-    expect(nextStartLabelAfterPrint('usb', flat, 1, 5)).toBeUndefined()
+  it('命令输出端口同样跟踪（平张多拼版）', () => {
+    expect(nextStartLabelAfterPrint('usb', flat, 1, 5)).toBe(6)
+    expect(nextStartLabelAfterPrint('file', flat, 4, 5)).toBe(1)
   })
 
   it('只有一个位置的平张没有可选槽位', () => {

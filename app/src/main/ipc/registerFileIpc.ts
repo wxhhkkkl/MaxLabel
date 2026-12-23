@@ -188,6 +188,19 @@ export function registerFileIpc(getWindow: () => BrowserWindow | null): void {
       return { ok: false, message: String((error as { message?: string }).message ?? error), messageKey: 'error.fileAccess' }
     }
   })
+  ipcMain.handle('share:file-download', async (_event, url: unknown) => {
+    try {
+      const target = String(url ?? '').trim()
+      if (!target || target.length > 4096) throw new Error('下载地址无效')
+      const parsed = new URL(target)
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('下载地址无效')
+      const result = await httpGetBinary(target, 30000, 64 * 1024 * 1024)
+      if (result.status !== 200) throw new Error(`下载失败（HTTP ${result.status}）`)
+      return { ok: true, base64: result.body.toString('base64'), contentType: result.contentType }
+    } catch (error) {
+      return { ok: false, error: String((error as { message?: string }).message ?? error) }
+    }
+  })
   ipcMain.handle('image:fetchCloud', async (_event, reference: unknown) => {
     return fetchCloudImage(reference, {
       getBinary: (url) => httpGetBinary(url),

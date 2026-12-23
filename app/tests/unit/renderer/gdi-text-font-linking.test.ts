@@ -6,7 +6,7 @@ import { resolvePrintPageScene } from '@shared/print/scene'
 import { buildGdiPrintJob } from '@/print/gdiJob'
 import { dataCtx, printerConfig } from '../../helpers/factories'
 
-function docWithText(value: string, extra: Partial<LabelDoc['objects'][number] & object> = {}): LabelDoc {
+function docWithText(value: string, extra: Record<string, unknown> = {}): LabelDoc {
   return {
     version: 2,
     name: 'font-linking',
@@ -17,11 +17,11 @@ function docWithText(value: string, extra: Partial<LabelDoc['objects'][number] &
       fontFamily: 'Arial, 宋体', fontSize: 3, bold: false, align: 'left', color: '#000000',
       source: { kind: 'constant', value },
       ...extra
-    }]
+    } as LabelDoc['objects'][number]]
   }
 }
 
-async function textOpOf(value: string, extra: Partial<LabelDoc['objects'][number] & object> = {}): Promise<GdiTextOp> {
+async function textOpOf(value: string, extra: Record<string, unknown> = {}): Promise<GdiTextOp> {
   const prepared = prepareDocumentForPrint(docWithText(value, extra), {})
   const scene = resolvePrintPageScene(prepared, dataCtx())
   const job = await buildGdiPrintJob(

@@ -27,6 +27,10 @@ interface Props {
   disabledDist: boolean
   onAlign: (m: AlignMode) => void
   onRotate: (deg: RotateMode) => void
+  /** 标签查看旋转：与右键「标签旋转」共用，不依赖选中对象。 */
+  onRotateLabel: (deg: 90 | 180 | 270) => void
+  /** 起始页等不可旋转标签时禁用标签旋转按钮。 */
+  disabledLabel?: boolean
   onSame: (m: SameMode) => void
   onCenter: (m: CenterMode) => void
   onDist: (m: DistMode) => void
@@ -71,6 +75,7 @@ export default function AlignBar(props: Props) {
   const dm = props.disabledAlign
   const ds = props.disabledSize
   const dd = props.disabledDist
+  const dl = props.disabledLabel === true
   return (
     <div data-testid="align-bar" style={{ background: 'var(--app-bar-bg, #FFFFFF)', color: 'var(--app-bar-text, #1A1B1C)', borderBottom: '1px solid #E4E3DD', padding: '3px 8px', display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap', boxSizing: 'border-box', userSelect: 'none' }}>
       {/* 同格式栏：原版对齐栏行首无文字标题，直接是图标（真机 96-probe2.png）。 */}
@@ -86,6 +91,10 @@ export default function AlignBar(props: Props) {
       <Btn title="左旋90度" disabled={d} iconColor={I.ICON_COLORS.transform} onClick={() => props.onRotate(270)}><I.IRotateLeft /></Btn>
       <Btn title="旋转180度" disabled={d} iconColor={I.ICON_COLORS.transform} onClick={() => props.onRotate(180)}><I.IRotate180 /></Btn>
       <Btn title="右旋90度" disabled={d} iconColor={I.ICON_COLORS.transform} onClick={() => props.onRotate(90)}><I.IRotateRight /></Btn>
+      {/* 标签旋转（查看角度）：与画布右键「标签旋转」一致 */}
+      <Btn title="标签左旋转90度" disabled={dl} iconColor={I.ICON_COLORS.view} onClick={() => props.onRotateLabel(270)}><I.ILabelRotateLeft /></Btn>
+      <Btn title="标签旋转180度" disabled={dl} iconColor={I.ICON_COLORS.view} onClick={() => props.onRotateLabel(180)}><I.ILabelRotate180 /></Btn>
+      <Btn title="标签右旋转90度" disabled={dl} iconColor={I.ICON_COLORS.view} onClick={() => props.onRotateLabel(90)}><I.ILabelRotateRight /></Btn>
       <Sep />
       {/* 尺寸：帮助 label_object_align_size.html 要求选中两个及以上对象 */}
       <Btn title="水平同宽" disabled={ds} iconColor={I.ICON_COLORS.size} onClick={() => props.onSame('w')}><I.ISameW /></Btn>

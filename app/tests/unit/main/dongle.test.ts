@@ -137,7 +137,7 @@ describe('dongle watcher', () => {
   it('polls every 10 seconds by default', async () => {
     vi.useFakeTimers()
     try {
-      const reader = { read: vi.fn(async () => ({ present: false, valid: false, reason: 'absent' })) }
+      const reader = { read: vi.fn(async () => ({ present: false, valid: false, reason: 'absent' as const })) }
       const watcher = createDongleWatcher(reader, { onChange: vi.fn(), now: () => 0 })
       watcher.start()
       await vi.advanceTimersByTimeAsync(0)
