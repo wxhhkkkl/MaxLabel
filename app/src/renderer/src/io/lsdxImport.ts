@@ -383,17 +383,13 @@ function paperShapeFromLsdx(form: Element | null): 'rect' | 'roundRect' | 'ellip
 
 /**
  * 原版保存的打印机名 → 指令集。同族机型复用现有引擎（EZPL/GPLZ/BPLZ→ZPL、PPLA→TSPL、BPLA→BPLA 等）；
- * 本机找不到 / 不认识的打印机名按 TSPL 兜底并告警，提示用户安装或重新选择打印机。
+ * 本机找不到 / 不认识的打印机名按 TSPL 兜底；暂不在导入时弹窗提醒（用户可稍后在打印机设置里改）。
  */
-function commandSetFromPrinterName(name: string, warnings: string[]): CommandSet {
+function commandSetFromPrinterName(name: string): CommandSet {
   const family = printerLanguageFamily(name)
   const driver = commandSetForLanguageFamily(family)
   if (driver) return driver
   if (family === 'other' && /ZEBRA|斑马/i.test(name)) return 'zpl'
-  if (name) {
-    const note = '当前系统中未找到或未识别打印机「' + name + '」，已暂时按 TSPL 绑定；请安装该打印机，或在「打印机设置」中选择正确的打印机'
-    if (!warnings.includes(note)) warnings.push(note)
-  }
   return 'tspl'
 }
 
@@ -751,7 +747,7 @@ export async function importLsdx(xml: string, suggestedName?: string, options: L
   const printer: PrinterConfig | undefined = lsdxPrinterName || lsdxPrinterDpi > 0
     ? {
         ...defaultPrinterConfig(),
-        driver: commandSetFromPrinterName(lsdxPrinterName, warnings),
+        driver: commandSetFromPrinterName(lsdxPrinterName),
         ...(lsdxPrinterDpi > 0 ? { dpi: lsdxPrinterDpi } : {}),
         ...(lsdxPrinterName ? { printerName: lsdxPrinterName, model: lsdxPrinterName } : {}),
         port: { type: 'driver', encoding: 'utf8' }

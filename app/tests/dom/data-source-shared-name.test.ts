@@ -69,18 +69,29 @@ describe('数据源编辑器的共享变量名', () => {
 
   it('单行文本的常量内容禁止输入/粘贴换行，多行文本保留换行', () => {
     const singleChanges: DataSource[] = []
-    const single = mount({ kind: 'constant', value: 'AB' }, (next) => singleChanges.push(next), { singleLine: true })
+    const onConfirm = vi.fn()
+    const single = mount({ kind: 'constant', value: 'AB' }, (next) => singleChanges.push(next), { singleLine: true, onConfirm })
     const singleArea = single.querySelector<HTMLTextAreaElement>('[data-testid="constant-source-value"]')!
     typeTextarea(singleArea, 'A\nB')
     expect(singleChanges.at(-1)).toEqual({ kind: 'constant', value: 'AB' })
     const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
     act(() => { singleArea.dispatchEvent(enter) })
     expect(enter.defaultPrevented).toBe(true)
+    // 单行文本在常量内容里按回车 = 点击确认按钮。
+    expect(onConfirm).toHaveBeenCalledTimes(1)
 
     const multiChanges: DataSource[] = []
     const multi = mount({ kind: 'constant', value: 'AB' }, (next) => multiChanges.push(next))
     const multiArea = multi.querySelector<HTMLTextAreaElement>('[data-testid="constant-source-value"]')!
     typeTextarea(multiArea, 'A\nB')
-    expect(multiChanges.at(-1)).toEqual({ kind: 'constant', value: 'A\nB' })
+    // 多行文本的换行在数据源里统一存成 <CR><LF> 记号，画布/打印解码后仍按正常换行显示。
+    expect(multiChanges.at(-1)).toEqual({ kind: 'constant', value: 'A<CR><LF>B' })
+
+    // 多行文本按回车插入换行记号，而不是在编辑框里换行。
+    multiArea.setSelectionRange(2, 2)
+    const multiEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    act(() => { multiArea.dispatchEvent(multiEnter) })
+    expect(multiEnter.defaultPrevented).toBe(true)
+    expect(multiChanges.at(-1)).toEqual({ kind: 'constant', value: 'AB<CR><LF>' })
   })
 })

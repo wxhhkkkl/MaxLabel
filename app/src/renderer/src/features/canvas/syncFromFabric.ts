@@ -4,6 +4,7 @@ import { round2 } from '../../types'
 import { isSquareMatrixCode, isTwoDimensional } from '../../editor/barcodeTypes'
 import { affineRotationDegrees, applyAffine, identityAffine, invertAffine, multiplyAffine, rotationAround, type Affine2D } from '../../../../shared/domain/transform'
 import { snapXSizeMil } from '../../../../shared/print/barcodeXSize'
+import { isEanUpcStandardHumanText, scaleBarcodeHri } from '../../../../shared/domain/objects'
 
 function matrixPoint(matrix: number[], x: number, y: number): { x: number; y: number } {
   return { x: matrix[0] * x + matrix[2] * y + matrix[4], y: matrix[1] * x + matrix[3] * y + matrix[5] }
@@ -465,8 +466,18 @@ export function syncFromFabric(object: LabelObject, fabricObject: fabric.Object,
   if (object.type === 'barcode') {
     const moved = modelMoveDelta(object, fabricObject, scale)
     if (moved) return { ...object, ...moved } as LabelObject
+    // 只有 EAN/UPC 标准布局（有保护条脚）随 X 尺寸/宽度同步缩放人读文字，
+    // 撑满两侧保护条之间的区间；其他条码保持原字号。
+    const dataScaleX = Math.abs(Number((fabricObject as { dataBoxScaleX?: number }).dataBoxScaleX ?? 1)) || 1
+    const dataScaleY = Math.abs(Number((fabricObject as { dataBoxScaleY?: number }).dataBoxScaleY ?? 1)) || 1
+    const widthFactor = Math.abs(Number(fabricObject.scaleX ?? 1)) / dataScaleX
+    const heightFactor = Math.abs(Number(fabricObject.scaleY ?? 1)) / dataScaleY
+    const scaleHri = object.showText === true &&
+      isEanUpcStandardHumanText(object.symbology, object.barcodeOptions)
+    const hri = scaleHri ? scaleBarcodeHri(object, widthFactor, heightFactor) : null
     return {
       ...base,
+      ...(hri ? { fontSize: hri.fontSize, fontWidthScale: hri.fontWidthScale, h: hri.h } : {}),
       ...boxTopLeft(),
       ...syncQrXSize(object, fabricObject, width, height),
       ...syncBarcodeStretch(object, fabricObject, width)

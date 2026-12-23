@@ -1,5 +1,5 @@
 import { defaultPrinterConfig, type DbConnectionConfig, type PrinterConfig } from './printer'
-import { COLOR_CHANGE_MODES, isLineDashStyle } from './objects'
+import { COLOR_CHANGE_MODES, DEFAULT_ARC_EXTENT_DEG, isLineDashStyle } from './objects'
 import { isRectShape } from './shapes'
 import type { BarcodeOptions, ColorChangeConfig, LabelObject } from './objects'
 import type { DataSource, Dataset, KeyboardSource, WeighProtocol, WeighUnit } from './datasource'
@@ -455,7 +455,7 @@ function normalizeObject(value: unknown, path: string, ids: Set<string>, nextId:
       ...(value.arc === true ? { arc: true } : {}),
       ...(value.lineSpacing === undefined ? {} : { lineSpacing: boundedNumber(value.lineSpacing, 1.2, 0.1, 100, `${path}.lineSpacing`) }),
       ...(value.arcAngle === undefined ? {} : { arcAngle: boundedNumber(value.arcAngle, 0, -360, 360, `${path}.arcAngle`) }),
-      ...(value.arcExtent === undefined ? {} : { arcExtent: boundedNumber(value.arcExtent, 180, 0, 360, `${path}.arcExtent`) }),
+      ...(value.arcExtent === undefined ? {} : { arcExtent: boundedNumber(value.arcExtent, DEFAULT_ARC_EXTENT_DEG, 0, 360, `${path}.arcExtent`) }),
       ...(value.arcRadius === undefined ? {} : { arcRadius: boundedNumber(value.arcRadius, 0, 0, 10000, `${path}.arcRadius`) }),
       ...(value.arcDir === 'ccw' ? { arcDir: 'ccw' as const } : {}),
       ...(value.arcTextDir === 'in' ? { arcTextDir: 'in' as const } : {}),

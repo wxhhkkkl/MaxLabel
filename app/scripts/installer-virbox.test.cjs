@@ -46,4 +46,22 @@ check('build/virbox.exe 是有效的 Windows 可执行文件（存在时）', ()
   assert.deepStrictEqual([...head], [0x4d, 0x5a], 'build/virbox.exe 不是 PE 可执行文件')
 })
 
+check('prepare-virbox.cjs 把 API 密码写入原生桥接头文件而不是明文 config.json', () => {
+  const prepare = fs.readFileSync(path.join(appRoot, 'scripts', 'prepare-virbox.cjs'), 'utf8')
+  assert.ok(prepare.includes('virbox_secret.generated.h'), '未生成原生读锁凭据头文件')
+  assert.ok(!/writeFileSync\([^)]*legacyConfig/.test(prepare), '不应把密码写入 config.json')
+  assert.ok(prepare.includes('rmSync(legacyConfig'), '准备成功后应删除旧的明文 config.json')
+})
+
+check('Virbox Protector 加壳脚本存在并在 prepare 中按凭据可选执行', () => {
+  const protectPath = path.join(appRoot, 'scripts', 'protect-dongle-core.cjs')
+  assert.ok(fs.existsSync(protectPath), '缺少 scripts/protect-dongle-core.cjs')
+  const protect = fs.readFileSync(protectPath, 'utf8')
+  assert.ok(protect.includes('virboxprotector_con'), '未调用 virboxprotector_con')
+  assert.ok(protect.includes('--str-enc=1'), '默认应开启字符串加密')
+  assert.ok(protect.includes('--detect-dbg=1'), '默认应开启反调试')
+  const prepare = fs.readFileSync(path.join(appRoot, 'scripts', 'prepare-virbox.cjs'), 'utf8')
+  assert.ok(prepare.includes('protectVirbox'), 'prepare-virbox 未调用加壳步骤')
+})
+
 console.log('installer virbox checks passed')

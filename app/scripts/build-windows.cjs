@@ -12,7 +12,7 @@ if (!fs.existsSync(virboxInstaller)) {
   process.exit(1)
 }
 
-// 026：准备精锐5 读锁 DLL 与配置（native/virbox/，已 .gitignore）
+// 026：准备精锐5 读锁 DLL、原生桥接与（可选）Virbox Protector 加壳（native/virbox/，已 .gitignore）
 execFileSync(process.execPath, [path.resolve(__dirname, 'prepare-virbox.cjs')], {
   cwd: path.resolve(__dirname, '..'),
   stdio: 'inherit',

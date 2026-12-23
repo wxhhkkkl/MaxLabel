@@ -11,6 +11,7 @@ import { initEntitlementService, setDongleState, stopEntitlementService, clearEn
 import { setMallKickedHandler } from './mallAuth'
 import { createConfiguredReader, createDongleWatcher } from './dongle/dongleReader'
 import { createVirboxVendorReader } from './dongle/vendorDongleReader'
+import { configureVirboxRuntime } from './dongle/virboxRuntime'
 import { createDongleReportController } from './dongle/dongleReport'
 import { registerFileIpc } from './ipc/registerFileIpc'
 import { registerLogIpc } from './ipc/registerLogIpc'
@@ -164,6 +165,11 @@ secureHandle(
 
 // ---------- 应用生命周期 ----------
 app.whenReady().then(async () => {
+  configureVirboxRuntime({
+    packaged: app.isPackaged,
+    appPath: app.getAppPath(),
+    userDataPath: app.getPath('userData')
+  })
   if (process.platform === 'win32') {
     const root = app.isPackaged ? process.resourcesPath : join(__dirname, '../../native/bin', 'x64')
     configureWindowsPrint(root, app.getPath('userData'))

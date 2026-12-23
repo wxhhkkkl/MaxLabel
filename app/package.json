@@ -46,6 +46,7 @@
     "files": [
       "out/**/*",
       "package.json",
+      "native/virbox/*.dll",
       "node_modules/iconv-lite/**/*",
       "node_modules/serialport/**/*",
       "node_modules/@serialport/**/*",
@@ -75,7 +76,15 @@
       "provider": "generic",
       "url": "https://new.yuwangchenfa.com/updates/"
     },
-    "beforePack": "./scripts/build-print-core.cjs",
+    "beforePack": "./scripts/before-pack.cjs",
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    },
     "asar": true,
     "npmRebuild": true,
     "win": {
@@ -83,10 +92,6 @@
         {
           "from": "native/bin/${arch}/MaxLabelPrint.exe",
           "to": "MaxLabelPrint.exe"
-        },
-        {
-          "from": "native/virbox",
-          "to": "virbox"
         }
       ],
       "icon": "build/icon.png",

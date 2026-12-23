@@ -196,13 +196,14 @@ export interface DongleWatcher {
 }
 
 export function createDongleWatcher(reader: DongleReader, options: DongleWatcherOptions): DongleWatcher {
-  const intervalMs = Math.max(250, options.intervalMs ?? 1000)
+  const intervalMs = Math.max(250, options.intervalMs ?? 10_000)
   const now = options.now ?? Date.now
   let timer: ReturnType<typeof setInterval> | null = null
+  let pendingRead: Promise<DongleState> | null = null
   let lastKey: string | null = null
   let state: DongleState = { present: false, valid: false, reason: 'absent', checkedAt: new Date(now()).toISOString() }
 
-  const readNow = async (): Promise<DongleState> => {
+  const performRead = async (): Promise<DongleState> => {
     const result = await reader.read().catch((): DongleReadResult => ({ present: false, valid: false, reason: 'unreadable' }))
     const next: DongleState = {
       present: result.present,
@@ -219,6 +220,12 @@ export function createDongleWatcher(reader: DongleReader, options: DongleWatcher
       options.onChange(next)
     }
     return next
+  }
+
+  const readNow = (): Promise<DongleState> => {
+    if (pendingRead) return pendingRead
+    pendingRead = performRead().finally(() => { pendingRead = null })
+    return pendingRead
   }
 
   return {

@@ -8,7 +8,7 @@ import { PT_TO_MM } from '../editor/FormatBar'
 import { useSystemFonts } from '../features/fonts/useSystemFonts'
 import { prepareQrIcon, qrIconSizePct } from '../editor/qrIcon'
 import { normalizeBarcodeValue, validateBarcodeContent } from '../../../shared/domain/barcodeCharset'
-import { LINE_DASH_PRESETS, TWO_DIMENSIONAL_SYMBOLOGIES, isSingleLineText, lineDashPatternMm, resolveImageDataSourcePath } from '../../../shared/domain/objects'
+import { DEFAULT_ARC_EXTENT_DEG, LINE_DASH_PRESETS, TWO_DIMENSIONAL_SYMBOLOGIES, isSingleLineText, lineDashPatternMm, isEanUpcStandardHumanText, resolveImageDataSourcePath, scaleBarcodeHri } from '../../../shared/domain/objects'
 import { resolveSourceText } from '../../../shared/domain/datasource'
 import { sourcePreview } from './DataSourceEditor'
 import { SHAPE_CATEGORIES, SHAPE_LABELS, type RectShape } from '../../../shared/domain/shapes'
@@ -164,7 +164,7 @@ interface Props {
   printerDpi?: number
   /** 当前打印机端口：驱动端口不读打印机内建字体，需要提示并自动回退为屏幕字体。 */
   printerPortType?: PortType
-  /** 介质：0 卷筒 / 1 平张 / 2 条幅。缩减量只在平张打印时出现。 */
+  /** 介质：0 卷筒 / 1 平张 / 2 条幅。 */
   mediaType?: 0 | 1 | 2
   /** 文档里已用过的共享变量名（真机「变量共享名称」是可编辑组合框，可从已有名里选） */
   docSharedNames?: string[]
@@ -500,7 +500,7 @@ function resizeTableCols(table: TableObj, cols: number): Partial<TableObj> {
 }
 
 /** 对象属性对话框（双击对象 / 右键"属性" / Alt+Enter）：按对象类型细分页签 */
-export default function ObjectPropsDialog({ obj: initialObj, datasets, connections, allowMultipleDatabaseConnections, onPatch: applyPatch, onClose, initialTab, colorIndexTable, onPatchDoc: applyDocPatch, labelWidthMm, labelHeightMm, printerSupportsColor = true, printerDriver, printerBrand, printerDpi = 203, printerPortType, mediaType, docSharedNames = [], docKeyboardLabels = [], layers = [], onHelp }: Props) {
+export default function ObjectPropsDialog({ obj: initialObj, datasets, connections, allowMultipleDatabaseConnections, onPatch: applyPatch, onClose, initialTab, colorIndexTable, onPatchDoc: applyDocPatch, labelWidthMm, labelHeightMm, printerSupportsColor = true, printerDriver, printerBrand, printerDpi = 203, printerPortType, docSharedNames = [], docKeyboardLabels = [], layers = [], onHelp }: Props) {
   const { t, language } = useI18n()
   const fontNames = useSystemFonts()
   const { state: entitlement } = useEntitlements()
@@ -931,6 +931,10 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
               lengthLimit={(obj as { lengthLimit?: import("../../../shared/domain/datasource").LengthLimit }).lengthLimit}
               substr={(obj as { substr?: import("../../../shared/domain/datasource").Substr }).substr}
               singleLine={type === 'text' && isSingleLineText(obj as TextObj)}
+              onConfirm={() => {
+                commitGeom()
+                commit()
+              }}
               onPatch={onPatch}
             />
           ) : (
@@ -1159,7 +1163,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                         checked={textKind === o.value}
                         // 单行没有折行宽度：切回单行时清掉多行遗留的 lineWidth，
                         // 否则渲染仍会按 Textbox 走，撑满的单行规则不生效。
-                        onChange={() => onPatch({ textType: o.value, arc: o.value === 'circle', ...(o.value === 'single' ? { lineWidth: undefined } : {}) } as never)}
+                        onChange={() => onPatch({ textType: o.value, arc: o.value === 'circle', ...(o.value === 'circle' ? { arcExtent: (textObj as { arcExtent?: number }).arcExtent ?? DEFAULT_ARC_EXTENT_DEG } : {}), ...(o.value === 'single' ? { lineWidth: undefined } : {}) } as never)}
                       />
                       <MCaption text={o.caption}/>
                     </label>
@@ -1169,14 +1173,17 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
               <fieldset data-testid="text-group-props" style={BARCODE_GROUP_STYLE}>
                 <legend style={BARCODE_LEGEND_STYLE}><LText text="属性"/></legend>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, alignItems: 'start' }}>
-                  <FormField label="水平对齐(&A):">
-                    <select data-testid="text-align" accessKey="a" data-access-suffix="(A)" value={(textObj as { align?: string }).align ?? 'left'} onChange={(e) => onPatch({ align: e.target.value } as never)} style={selStyle}>
-                      <option value="left"><LText text="左对齐"/></option>
-                      <option value="center"><LText text="居中"/></option>
-                      <option value="right"><LText text="右对齐"/></option>
-                      <option value="justify"><LText text="撑满"/></option>
-                    </select>
-                  </FormField>
+                  {/* 圆形文字沿圆周排布，没有水平对齐；属性页不提供该功能。 */}
+                  {textKind !== 'circle' && (
+                    <FormField label="水平对齐(&A):">
+                      <select data-testid="text-align" accessKey="a" data-access-suffix="(A)" value={(textObj as { align?: string }).align ?? 'left'} onChange={(e) => onPatch({ align: e.target.value } as never)} style={selStyle}>
+                        <option value="left"><LText text="左对齐"/></option>
+                        <option value="center"><LText text="居中"/></option>
+                        <option value="right"><LText text="右对齐"/></option>
+                        <option value="justify"><LText text="撑满"/></option>
+                      </select>
+                    </FormField>
+                  )}
                   <FormField label="行宽度(&W):">
                     <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <input
@@ -1250,7 +1257,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                   )}
                   {/* 帮助 label_object_page_text.html：`文字停靠` 是「撑满」的细化选项，
                       单行撑满同样可以选两端/左侧/右侧/居中（短文本按停靠摆放，两端补字间距）。 */}
-                  {(textKind === 'multi' || textObj.align === 'justify') && (
+                  {(textKind === 'multi' || (textKind !== 'circle' && textObj.align === 'justify')) && (
                     <FormField label="文字停靠(&P)">
                       <select data-testid="text-dock" accessKey="p" data-access-suffix="(P)" value={textObj.textDock ?? 'both'} onChange={(e) => onPatch({ textDock: e.target.value as TextObj['textDock'] })} style={selStyle}>
                         <option value="both"><LText text="两端"/></option>
@@ -1300,7 +1307,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                   {textKind === 'circle' && (
                     <>
                       <FormField label="弧度(&R):">
-                        <input data-testid="text-arc-extent" accessKey="r" data-access-suffix="(R)" type="number" min={0} max={360} value={(textObj as { arcExtent?: number }).arcExtent ?? 180} onChange={(e) => onPatch({ arcExtent: Math.max(0, Math.min(360, parseInt(e.target.value || '0', 10))) } as never)} style={numStyle} />
+                        <input data-testid="text-arc-extent" accessKey="r" data-access-suffix="(R)" type="number" min={0} max={360} value={(textObj as { arcExtent?: number }).arcExtent ?? DEFAULT_ARC_EXTENT_DEG} onChange={(e) => onPatch({ arcExtent: Math.max(0, Math.min(360, parseInt(e.target.value || '0', 10))) } as never)} style={numStyle} />
                       </FormField>
                       <FormField label="角度(&E):">
                         <input data-testid="text-arc-angle" accessKey="e" data-access-suffix="(E)" type="number" min={0} max={360} value={(textObj as { arcAngle?: number }).arcAngle ?? 0} onChange={(e) => onPatch({ arcAngle: Math.max(0, Math.min(360, parseInt(e.target.value || '0', 10))) } as never)} style={numStyle} />
@@ -1494,9 +1501,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                     <legend style={BARCODE_LEGEND_STYLE}><LText text="尺寸"/></legend>
                     <div style={{
                       display: 'grid',
-                      gridTemplateColumns: mediaType === 1
-                        ? '1.15fr 1.1fr 1.15fr'
-                        : W2N_SYMBOLOGIES.has(barcodeObj.symbology) ? '1fr 1fr 1fr' : '1.15fr 1.15fr',
+                      gridTemplateColumns: W2N_SYMBOLOGIES.has(barcodeObj.symbology) ? '1fr 1fr 1fr' : '1.15fr 1.1fr 1.15fr',
                       gap: 12,
                       alignItems: 'center'
                     }}>
@@ -1517,10 +1522,25 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                             patchBo(nextOptions)
                           } else {
                             // 选具体 X 尺寸时解除横向拉伸，否则显示宽度仍被对象框锁死，X 改了也看不出来。
-                            onPatch({ barcodeStretch: false, barcodeOptions: { ...bo, ...nextOptions } } as never)
+                            // 一维码改 X 尺寸：人读文字字号跟着等比放大/缩小，字组始终撑满保护条脚之间的区间；
+                            // 对象框高度补上文字块差值，码高（柱体高度）保持不变。
+                            const currentXMm = bo.xSizeFixed === true
+                              ? 0
+                              : bo.xSizeMm && bo.xSizeMm > 0
+                                ? bo.xSizeMm
+                                : bo.xSizeMil && bo.xSizeMil > 0 ? bo.xSizeMil * 0.0254 : 0.254
+                            const hri = currentXMm > 0 && isEanUpcStandardHumanText(barcodeObj.symbology, bo)
+                              ? scaleBarcodeHri(barcodeObj, mil * 0.0254 / currentXMm, 1)
+                              : null
+                            if (hri) setH(String(hri.h))
+                            onPatch({
+                              barcodeStretch: false,
+                              barcodeOptions: { ...bo, ...nextOptions },
+                              ...(hri ? { fontSize: hri.fontSize, fontWidthScale: hri.fontWidthScale, h: hri.h } : {})
+                            } as never)
                           }
                           // 缩减量上限随最细条（X 尺寸）变化：已开启缩减时同步到新上限。
-                          if (mediaType === 1 && mil !== undefined && barcodeReductionMm > 0) {
+                          if (mil !== undefined && barcodeReductionMm > 0) {
                             const ladder = barcodeReductionLadder(mil, printerDpi)
                             const maxMil = ladder[ladder.length - 1] ?? 0
                             if (barcodeReductionMm / 0.0254 > maxMil) {
@@ -1608,10 +1628,10 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                       </span>
                     </FormField>
                     )}
-                    {/* 真机条码页的「缩减量」：所有码制都有，下拉只有 0mil / 5mil 两档（.lsdx 的 reduction 属性）。
+                    {/* 真机条码页的「缩减量」：下拉按最细条宽给 0/5/10… mil 档（.lsdx 的 reduction 属性）。
+                        不按介质隐藏：卷筒与平张都保留该设置入口。
                         真机原文 `缩减量(&M):`（`probe-60-barcode-props-tree.txt` (1316,611) 是 ComboBox）。 */}
-                    {mediaType === 1 && (
-                      <FormField inline label="缩减量(&M):">
+                    <FormField inline label="缩减量(&M):">
                         <select
                           data-testid="barcode-reduction"
                           value={barcodeReductionOption}
@@ -1623,7 +1643,6 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                           ))}
                         </select>
                       </FormField>
-                    )}
                     </div>
                   </fieldset>
                   </>

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
-import type { LabelDoc, LabelObject } from '../../types'
-import { findObjectById, removeObjectById, reorderObjectById, updateObjectById, updateObjectsById } from '../../../../shared/domain/objects'
+import type { DataCtx, LabelDoc, LabelObject, PrinterConfig } from '../../types'
+import { findObjectById, flattenObjects, isHorizontalMultilineText, isSingleLineText, removeObjectById, reorderObjectById, updateObjectById, updateObjectsById } from '../../../../shared/domain/objects'
 import { updateObjectWithSharedSources } from '../../../../shared/domain/sharedSources'
+import { fitTextObjectFrame } from '../../rendering/fabricObjects'
 import {
   DEFAULT_LAYER_ID,
   activeLayerAfterDelete,
@@ -36,10 +37,92 @@ interface Deps {
   setStatus: (status: string) => void
   tr: (key: string, params?: Record<string, string | number>) => string
   language: Language
+  activeTab?: DocTab
+  keyboardValues?: Record<string, string>
+  allowScript?: boolean
+}
+
+/** 会改变文字排版尺寸的字段（用于判断对象框是否需要重新适配）。 */
+const TEXT_LAYOUT_FIT_KEYS = [
+  'source', 'subSources', 'fontFamily', 'fontSize', 'bold', 'italic', 'underline', 'strikeout',
+  'fontWidthScale', 'charSpacing', 'printerFont', 'textType', 'vertical', 'format', 'substr',
+  'lengthLimit', 'charTemplate', 'lineSpacing', 'lineSpacingMm'
+]
+
+/** 文字排版签名：画布拖动结束后只有这些字段变了才需要重新适配对象框。 */
+function textLayoutSignature(object: LabelObject): string {
+  if (object.type !== 'text') return ''
+  return JSON.stringify({
+    w: object.w, h: object.h, fontFamily: object.fontFamily, fontSize: object.fontSize,
+    bold: object.bold, italic: object.italic, underline: object.underline, strikeout: object.strikeout,
+    fontWidthScale: object.fontWidthScale, charSpacing: object.charSpacing, printerFont: object.printerFont,
+    textType: object.textType, vertical: object.vertical, lineWidth: object.lineWidth, align: object.align,
+    lineSpacing: object.lineSpacing, lineSpacingMm: object.lineSpacingMm,
+    source: object.source, subSources: object.subSources, format: object.format, substr: object.substr,
+    lengthLimit: object.lengthLimit, charTemplate: object.charTemplate
+  })
+}
+
+/** 文字对象实际发生变化时，判断是否只涉及排版尺寸以外的东西（如对齐/移动）。 */
+function textLayoutFieldsChanged(previous: LabelObject, current: LabelObject): boolean {
+  if (previous.type !== 'text' || current.type !== 'text') return false
+  if (current.vertical || current.arc || current.textType === 'circle') return false
+  const keys = isHorizontalMultilineText(current)
+    // 多行文本：宽度设置/拉伸也会改变折行高度。
+    ? [...TEXT_LAYOUT_FIT_KEYS, 'w', 'h', 'lineWidth']
+    : (isSingleLineText(current) && current.lineWidth === undefined ? TEXT_LAYOUT_FIT_KEYS : [])
+  if (!keys.length) return false
+  const prev = previous as unknown as Record<string, unknown>
+  const next = current as unknown as Record<string, unknown>
+  return keys.some((key) => JSON.stringify(prev[key]) !== JSON.stringify(next[key]))
+}
+
+function fitTextAfterPatch(
+  before: LabelObject[],
+  after: LabelObject[],
+  ctx: DataCtx,
+  printer?: PrinterConfig
+): LabelObject[] {
+  const beforeById = new Map(flattenObjects(before).map((object) => [object.id, object]))
+  const visit = (object: LabelObject): LabelObject => {
+    if (object.type === 'group') {
+      const children = object.children.map(visit)
+      return children.some((child, index) => child !== object.children[index]) ? ({ ...object, children } as LabelObject) : object
+    }
+    if (object.type !== 'text') return object
+    const previous = beforeById.get(object.id)
+    if (!previous || previous === object) return object
+    return textLayoutFieldsChanged(previous, object) ? fitTextObjectFrame(object, ctx, printer) : object
+  }
+  return after.map(visit)
+}
+
+function fitTextAfterCanvasSync(
+  before: LabelObject[],
+  after: LabelObject[],
+  ctx: DataCtx,
+  printer?: PrinterConfig
+): LabelObject[] {
+  const beforeSignatures = new Map(
+    flattenObjects(before)
+      .filter((object) => object.type === 'text')
+      .map((object) => [object.id, textLayoutSignature(object)])
+  )
+  const visit = (object: LabelObject): LabelObject => {
+    if (object.type === 'group') {
+      const children = object.children.map(visit)
+      return children.some((child, index) => child !== object.children[index]) ? ({ ...object, children } as LabelObject) : object
+    }
+    if (object.type !== 'text') return object
+    const previous = beforeSignatures.get(object.id)
+    if (previous === undefined || previous === textLayoutSignature(object)) return object
+    return fitTextObjectFrame(object, ctx, printer)
+  }
+  return after.map(visit)
 }
 
 /** All interactive document/object mutations share this command surface. */
-export function useDocumentCommands({ active, doc, selectedObj, selectedIds, patchTab, applyDocument, activeLayerId, setActiveLayer, setStatus, tr, language }: Deps) {
+export function useDocumentCommands({ active, doc, selectedObj, selectedIds, patchTab, applyDocument, activeLayerId, setActiveLayer, setStatus, tr, language, activeTab, keyboardValues, allowScript }: Deps) {
   const clipboardRef = useRef<LabelObject[]>([])
   const clipboardReadVersion = useRef(0)
   /** 连续粘贴同一份剪贴板时，每个副本比上一个再错开 1mm；剪贴板内容变化或重新复制时重置。 */
@@ -132,21 +215,56 @@ export function useDocumentCommands({ active, doc, selectedObj, selectedIds, pat
     }).catch((error) => setStatus(tr('status.imageImportFailed', { message: localizeErrorText(language, error instanceof Error ? error.message : String(error)) })))
   }, [active, applyDocument, newObjectLayerId, patchTab, setStatus, tr, language])
 
+  const fitContext = useCallback((current: LabelDoc): DataCtx => {
+    const datasetName = activeTab?.datasetName && current.datasets?.[activeTab.datasetName] ? activeTab.datasetName : Object.keys(current.datasets ?? {})[0]
+    const dataset = datasetName ? current.datasets?.[datasetName] : undefined
+    const recordIndex = Math.max(0, activeTab?.recordIdx ?? 0)
+    return {
+      labelIndex: 1,
+      recordIndex,
+      copy: 1,
+      count: 1,
+      totalLabels: 1,
+      title: current.name,
+      printerName: '',
+      datasets: current.datasets ?? {},
+      sharedVars: {},
+      keyboardValues: keyboardValues ?? {},
+      previewKeyboard: true,
+      allowScript: allowScript === true,
+      globalScript: current.globalScript,
+      now: Date.now(),
+      recordRow: dataset?.rows[recordIndex],
+      activeDataset: datasetName
+    }
+  }, [activeTab?.datasetName, activeTab?.recordIdx, keyboardValues, allowScript])
+
   const updateObject = useCallback((id: string, patch: Partial<LabelObject>) => {
     // 改数据源的补丁要同时推给同名共享变量的其它对象（最后一个修改为准）。
-    applyDocument((doc) => ({ ...doc, objects: updateObjectWithSharedSources(doc.objects, id, patch) }), { coalesceKey: `object:${id}` })
-  }, [applyDocument])
+    applyDocument((current) => {
+      const updated = updateObjectWithSharedSources(current.objects, id, patch)
+      const objects = fitTextAfterPatch(current.objects, updated, fitContext(current), current.printer)
+      return { ...current, objects }
+    }, { coalesceKey: `object:${id}` })
+  }, [applyDocument, fitContext])
 
   /** 多选格式操作：同一份补丁应用到所有选中对象（粗体/字体/字号/颜色…）。 */
   const updateObjects = useCallback((ids: string[], patch: Partial<LabelObject>) => {
     if (!ids.length) return
     const key = `objects:${[...ids].sort().join(',')}`
-    applyDocument((doc) => ({ ...doc, objects: updateObjectsById(doc.objects, ids, patch) }), { coalesceKey: key })
-  }, [applyDocument])
+    applyDocument((current) => {
+      const updated = updateObjectsById(current.objects, ids, patch)
+      const objects = fitTextAfterPatch(current.objects, updated, fitContext(current), current.printer)
+      return { ...current, objects }
+    }, { coalesceKey: key })
+  }, [applyDocument, fitContext])
 
   const handleSync = useCallback((objects: LabelObject[]) => {
-    applyDocument((doc) => ({ ...doc, objects }))
-  }, [applyDocument])
+    applyDocument((current) => ({
+      ...current,
+      objects: fitTextAfterCanvasSync(current.objects, objects, fitContext(current), current.printer)
+    }))
+  }, [applyDocument, fitContext])
 
   const deleteObject = useCallback((id: string) => {
     applyDocument((doc) => ({ ...doc, objects: removeObjectById(doc.objects, id) }))

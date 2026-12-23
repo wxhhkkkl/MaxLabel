@@ -134,7 +134,44 @@ describe('dongle watcher', () => {
     expect(onChange).toHaveBeenCalledTimes(1)
   })
 
-  it('detects a change within one 1-second polling interval', async () => {
+  it('polls every 10 seconds by default', async () => {
+    vi.useFakeTimers()
+    try {
+      const reader = { read: vi.fn(async () => ({ present: false, valid: false, reason: 'absent' })) }
+      const watcher = createDongleWatcher(reader, { onChange: vi.fn(), now: () => 0 })
+      watcher.start()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(reader.read).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(9_999)
+      expect(reader.read).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(reader.read).toHaveBeenCalledTimes(2)
+      watcher.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not start a second read while the previous read is still running', async () => {
+    vi.useFakeTimers()
+    try {
+      let resolveRead: ((value: DongleReadResult) => void) | undefined
+      const reader = { read: vi.fn(() => new Promise<DongleReadResult>(resolve => { resolveRead = resolve })) }
+      const watcher = createDongleWatcher(reader, { onChange: vi.fn(), intervalMs: 1000, now: () => 0 })
+      watcher.start()
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(reader.read).toHaveBeenCalledTimes(1)
+      resolveRead?.({ present: false, valid: false, reason: 'absent' })
+      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(reader.read).toHaveBeenCalledTimes(2)
+      watcher.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('detects a change within one configured polling interval', async () => {
     vi.useFakeTimers()
     try {
       let valid = false

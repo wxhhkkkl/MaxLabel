@@ -3,10 +3,12 @@ import type { DataSource, Dataset, DbConnectionConfig, ScriptSource } from '../t
 import type { KeyboardSource } from '../../../shared/domain/datasource'
 import {
   DEFAULT_SCRIPT_LANGUAGE,
+  LINE_BREAK_TOKEN,
   PREDEFINED_SCRIPTS,
   SCRIPT_LANGUAGE_LABELS,
   SCRIPT_SCOPE_LABELS,
   checkScriptSyntax,
+  encodeLineBreakTokens,
   type ScriptLanguageName,
   type ScriptScope
 } from '../../../shared/domain/datasource'
@@ -48,6 +50,8 @@ interface Props {
   layout?: 'panel' | 'fields'
   /** 单行文本对象：常量内容不允许输入/粘贴换行。 */
   singleLine?: boolean
+  /** 单行文本常量内容里按回车 = 点击属性对话框的确认按钮。 */
+  onConfirm?: () => void
 }
 
 const inputStyle: React.CSSProperties = {
@@ -248,7 +252,7 @@ function ScriptFields({ source, onChange }: { source: ScriptSource; onChange: (s
 /** 非打印 ASCII 字符（ASCII 1–31）插入条，对应帮助的"支持直接输入非打印 ASCII 字符"。 */
 
 /** 数据源编辑器：主数据源 + 附加数据源（子串）连接；支持多子串添加/删除/排序 */
-export default function DataSourceEditor({ source, datasets, connections = {}, allowMultipleDatabaseConnections = false, onChange, subSources = [], onSubSources, sharedNames = [], keyboardLabels = [], layout = 'panel', singleLine = false }: Props) {
+export default function DataSourceEditor({ source, datasets, connections = {}, allowMultipleDatabaseConnections = false, onChange, subSources = [], onSubSources, sharedNames = [], keyboardLabels = [], layout = 'panel', singleLine = false, onConfirm }: Props) {
   const { t, language } = useI18n()
   const { state: entitlement } = useEntitlements()
   const features = entitlement.features
@@ -285,6 +289,7 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
     : String(serialCurrent)
   // 插入位置：没动过光标时按「追加到末尾」处理，别默认插到开头。
   const constantCaretRef = useRef<number | null>(null)
+  const constantAreaRef = useRef<HTMLTextAreaElement | null>(null)
   const [scaleTest, setScaleTest] = useState<ScaleTestResult | null>(null)
   const [scaleTesting, setScaleTesting] = useState(false)
 
@@ -388,6 +393,37 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
     else if (editIdx !== null && editIdx > idx) setEditIdx(editIdx - 1)
   }
 
+  // 多行文本：编辑框里把回车显示为 <CR><LF> 记号（与原版一致），画布/打印解码后按正常换行渲染。
+  const constantDisplayValue = singleLine
+    ? ((curSource as { value?: string }).value ?? '')
+    : encodeLineBreakTokens((curSource as { value?: string }).value ?? '')
+  const patchConstantDisplay = (next: string) => {
+    const value = singleLine ? singleLineTextValue(next) : encodeLineBreakTokens(next)
+    curOnChange({ ...(curSource as object), kind: 'constant', value } as DataSource)
+  }
+  const insertConstantDisplay = (text: string, caretIndex?: number | null) => {
+    const area = constantAreaRef.current
+    const useDomSelection = caretIndex === undefined
+    // 「插入字符」弹窗没有光标记录（null）时按追加到末尾处理，别默认插到开头。
+    const startAt = useDomSelection
+      ? (area?.selectionStart ?? constantDisplayValue.length)
+      : caretIndex === null ? constantDisplayValue.length : caretIndex
+    const start = Math.min(Math.max(0, startAt), constantDisplayValue.length)
+    const end = useDomSelection
+      ? Math.min(Math.max(start, area?.selectionEnd ?? start), constantDisplayValue.length)
+      : start
+    patchConstantDisplay(constantDisplayValue.slice(0, start) + text + constantDisplayValue.slice(end))
+    const caret = start + text.length
+    constantCaretRef.current = caret
+    setTimeout(() => {
+      const nextArea = constantAreaRef.current
+      if (nextArea) {
+        nextArea.focus()
+        nextArea.setSelectionRange(caret, caret)
+      }
+    }, 0)
+  }
+
   return (
     <div data-testid="data-source-editor" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {layout === 'fields' && (
@@ -469,16 +505,30 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
           {/* 020 现场：常量内容改成多行文本框 —— 长文本和插字符都要看得见、好改 */}
           <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
             <textarea
+              ref={constantAreaRef}
               data-testid="constant-source-value"
               style={{ ...inputStyle, minHeight: 96, resize: 'vertical', lineHeight: 1.5, fontFamily: 'inherit' }}
-              value={(curSource as { value?: string }).value ?? ''}
-              onChange={(e) => {
-                const raw = e.target.value
-                const value = singleLine ? singleLineTextValue(raw) : raw
-                curOnChange({ ...(curSource as object), kind: 'constant', value } as DataSource)
-              }}
+              value={constantDisplayValue}
+              onChange={(e) => patchConstantDisplay(e.target.value)}
               onKeyDown={(e) => {
-                if (singleLine && e.key === 'Enter' && !e.nativeEvent.isComposing) e.preventDefault()
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  if (singleLine) {
+                    // 单行文本不允许换行：回车等同点击属性对话框的确认按钮。
+                    onConfirm?.()
+                    return
+                  }
+                  // 多行文本回车插入 <CR><LF> 记号（画布解码后正常换行）。
+                  insertConstantDisplay(LINE_BREAK_TOKEN)
+                }
+              }}
+              onPaste={(e) => {
+                if (singleLine) return
+                const pasted = e.clipboardData?.getData('text') ?? ''
+                if (/[\r\n]/.test(pasted)) {
+                  e.preventDefault()
+                  insertConstantDisplay(encodeLineBreakTokens(pasted))
+                }
               }}
               onSelect={(e) => { constantCaretRef.current = e.currentTarget.selectionStart ?? 0 }}
             />
@@ -493,13 +543,7 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
           </div>
           {insertCharOpen && (
             <InsertCharDialog
-              onInsert={(token) => {
-                const value = (curSource as { value?: string }).value ?? ''
-                const caret = constantCaretRef.current
-                const at = caret === null ? value.length : Math.min(Math.max(0, caret), value.length)
-                curOnChange({ ...(curSource as object), kind: 'constant', value: `${value.slice(0, at)}${token}${value.slice(at)}` } as DataSource)
-                constantCaretRef.current = at + token.length
-              }}
+              onInsert={(token) => insertConstantDisplay(token, constantCaretRef.current)}
               onClose={() => setInsertCharOpen(false)}
             />
           )}

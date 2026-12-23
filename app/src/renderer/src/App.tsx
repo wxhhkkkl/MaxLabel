@@ -650,7 +650,8 @@ export default function App() {
     moveObjectsToLayerById
   } = useDocumentCommands({
     active, doc, selectedObj, selectedIds, patchTab, applyDocument,
-    activeLayerId, setActiveLayer, setStatus, tr, language: options.language
+    activeLayerId, setActiveLayer, setStatus, tr, language: options.language,
+    activeTab, keyboardValues, allowScript
   })
 
   // 帮助 config_general.html：「不选中非打印对象」开启时具有非打印输出属性的对象不能被选中，

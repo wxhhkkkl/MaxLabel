@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { launchApp, openFixture } from './fixtures/electron-app'
@@ -174,7 +174,7 @@ test('EAN-13 使用标准 HRI 布局（首位在左静区、分组、保护条�
   }
 })
 
-test('EAN-13 人读文字与柱体之间留有可见间隙', async () => {
+test('EAN-13 有脚条码的数字紧贴柱体并填满保护条脚区间', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'maxlabel-ean-gap-'))
   const path = join(dir, 'ean.msdx')
   await writeFile(path, template(), 'utf8')
@@ -187,13 +187,71 @@ test('EAN-13 人读文字与柱体之间留有可见间隙', async () => {
       const canvas = document.querySelectorAll('canvas')[0] as HTMLCanvasElement
       const context = canvas.getContext('2d')!
       const data = context.getImageData(0, 0, canvas.width, canvas.height).data
+      const dark = (x: number, y: number) => {
+        const i = (y * canvas.width + x) * 4
+        return data[i + 3] > 128 && data[i] < 128
+      }
       const counts: number[] = []
       for (let y = 0; y < canvas.height; y++) {
         let count = 0
-        for (let x = 0; x < canvas.width; x++) {
-          const i = (y * canvas.width + x) * 4
-          if (data[i + 3] > 128 && data[i] < 128) count++
+        for (let x = 0; x < canvas.width; x++) if (dark(x, y)) count++
+        counts.push(count)
+      }
+      const max = Math.max(...counts)
+      let barBottom = -1
+      for (let y = 0; y < counts.length; y++) if (counts[y] >= max * 0.9) barBottom = y
+      let textTop = -1
+      for (let y = barBottom + 1; y < counts.length; y++) {
+        if (counts[y] > max * 0.2) { textTop = y; break }
+      }
+      let textBottom = -1
+      for (let y = counts.length - 1; y >= 0; y--) {
+        if (counts[y] > 0) { textBottom = y; break }
+      }
+      // 主柱体底下一行只有保护条脚：取这些列，看脚底是否延伸到数字底部。
+      const guardColumns: number[] = []
+      for (let x = 0; x < canvas.width; x++) if (dark(x, barBottom + 1)) guardColumns.push(x)
+      let guardBottom = -1
+      for (const x of guardColumns) {
+        for (let y = counts.length - 1; y >= 0; y--) {
+          if (dark(x, y)) { if (y > guardBottom) guardBottom = y; break }
         }
+      }
+      return { barBottom, textTop, textBottom, guardBottom, gap: textTop - barBottom - 1 }
+    })
+    expect(gap.textTop).toBeGreaterThan(gap.barBottom)
+    // 垂直偏移默认 0：数字墨迹顶部紧贴柱体底边（不再强加 1mm 间隙）。
+    expect(gap.gap).toBeLessThanOrEqual(2)
+    // 保护条脚延伸到数字底部，数字填满保护条脚之间的区间。
+    expect(gap.guardBottom).toBeGreaterThanOrEqual(gap.textBottom - 2)
+  } finally {
+    await launched.close()
+  }
+})
+
+test('旧模板残留垂直偏移时 EAN-13 数字仍紧贴柱体', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'maxlabel-ean-legacy-offset-'))
+  const path = join(dir, 'ean.msdx')
+  const doc = JSON.parse(template())
+  doc.doc.objects[0].barcodeOptions.humanOffsetMm = 1.5
+  await writeFile(path, JSON.stringify(doc), 'utf8')
+  const launched = await launchApp({ MAXLABEL_OPEN_PATH: path })
+  const w = launched.window
+  try {
+    await openFixture(w)
+    await w.waitForTimeout(800)
+    const gap = await w.evaluate(() => {
+      const canvas = document.querySelectorAll('canvas')[0] as HTMLCanvasElement
+      const context = canvas.getContext('2d')!
+      const data = context.getImageData(0, 0, canvas.width, canvas.height).data
+      const dark = (x: number, y: number) => {
+        const i = (y * canvas.width + x) * 4
+        return data[i + 3] > 128 && data[i] < 128
+      }
+      const counts: number[] = []
+      for (let y = 0; y < canvas.height; y++) {
+        let count = 0
+        for (let x = 0; x < canvas.width; x++) if (dark(x, y)) count++
         counts.push(count)
       }
       const max = Math.max(...counts)
@@ -206,9 +264,158 @@ test('EAN-13 人读文字与柱体之间留有可见间隙', async () => {
       return { barBottom, textTop, gap: textTop - barBottom - 1 }
     })
     expect(gap.textTop).toBeGreaterThan(gap.barBottom)
-    // 数据柱体与数字墨迹之间至少留 3 个画布像素（约 0.2mm 以上；默认目标 1mm）。
-    expect(gap.gap).toBeGreaterThanOrEqual(3)
+    expect(gap.gap).toBeLessThanOrEqual(2)
   } finally {
     await launched.close()
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+  }
+})
+
+test('EAN-13 纵向拉伸后数字仍贴住柱体并随高度放大', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'maxlabel-ean-stretch-'))
+  const path = join(dir, 'ean.msdx')
+  await writeFile(path, template(), 'utf8')
+  const launched = await launchApp({ MAXLABEL_OPEN_PATH: path })
+  const w = launched.window
+  try {
+    await openFixture(w)
+    const row = w.locator('[data-object-id="ean"]')
+    await expect(row).toBeVisible({ timeout: 10_000 })
+    await row.click()
+    await expect(w.locator('[data-active-fabric-selection]')).toBeVisible({ timeout: 10_000 })
+    const heightBefore = Number(await row.getAttribute('data-object-h'))
+    const measure = () => w.evaluate(() => {
+      const canvas = document.querySelectorAll('canvas')[0] as HTMLCanvasElement
+      const context = canvas.getContext('2d')!
+      const data = context.getImageData(0, 0, canvas.width, canvas.height).data
+      const dark = (x: number, y: number) => {
+        const i = (y * canvas.width + x) * 4
+        return data[i + 3] > 128 && data[i] < 128
+      }
+      const counts: number[] = []
+      for (let y = 0; y < canvas.height; y++) {
+        let count = 0
+        for (let x = 0; x < canvas.width; x++) if (dark(x, y)) count++
+        counts.push(count)
+      }
+      const max = Math.max(...counts)
+      let barBottom = -1
+      for (let y = 0; y < counts.length; y++) if (counts[y] >= max * 0.9) barBottom = y
+      let textTop = -1
+      for (let y = barBottom + 1; y < counts.length; y++) {
+        if (counts[y] > max * 0.2) { textTop = y; break }
+      }
+      let textBottom = -1
+      for (let y = counts.length - 1; y >= 0; y--) {
+        if (counts[y] > 0) { textBottom = y; break }
+      }
+      const guardColumns: number[] = []
+      for (let x = 0; x < canvas.width; x++) if (dark(x, barBottom + 1)) guardColumns.push(x)
+      let guardBottom = -1
+      for (const x of guardColumns) {
+        for (let y = counts.length - 1; y >= 0; y--) {
+          if (dark(x, y)) { if (y > guardBottom) guardBottom = y; break }
+        }
+      }
+      return { gap: textTop - barBottom - 1, guardBottom, textBottom, inkHeight: textBottom - textTop + 1 }
+    })
+    const before = await measure()
+    const selRaw = await w.locator('[data-active-fabric-selection]').first().getAttribute('data-active-fabric-selection')
+    const sel = (JSON.parse(selRaw ?? '{}') as { boxes?: Array<{ left: number; top: number; width: number; height: number }> }).boxes?.[0]
+    const trRaw = await w.locator('[data-active-fabric-transform]').first().getAttribute('data-active-fabric-transform')
+    const zoom = Number((JSON.parse(trRaw ?? '{}') as { zoom?: number }).zoom ?? 1)
+    const canvasBox = await w.locator('canvas').first().boundingBox()
+    if (!sel || !canvasBox) throw new Error('no selection/canvas')
+    // 拖下中手柄把条码拉高。
+    const x = canvasBox.x + (sel.left + sel.width / 2) * zoom
+    const y = canvasBox.y + (sel.top + sel.height) * zoom
+    await w.mouse.move(x, y)
+    await w.mouse.down()
+    await w.mouse.move(x, y + 50, { steps: 6 })
+    await w.mouse.up()
+    await w.waitForTimeout(700)
+    expect(Number(await row.getAttribute('data-object-h'))).toBeGreaterThan(heightBefore + 1)
+
+    const result = await measure()
+    expect(result.gap).toBeLessThanOrEqual(2)
+    expect(result.guardBottom).toBeGreaterThanOrEqual(result.textBottom - 2)
+    // EAN/UPC 标准布局纵向拉伸时字号随高度放大，继续保持贴合。
+    expect(result.inkHeight).toBeGreaterThan(before.inkHeight * 1.05)
+  } finally {
+    await launched.close()
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+  }
+})
+
+test('EAN-13 两组数字按 7 模块字符格均匀撑满保护条脚之间的区间', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'maxlabel-ean-even-'))
+  const path = join(dir, 'ean.msdx')
+  await writeFile(path, template(), 'utf8')
+  const launched = await launchApp({ MAXLABEL_OPEN_PATH: path })
+  const w = launched.window
+  try {
+    await openFixture(w)
+    await w.waitForTimeout(800)
+    const measure = await w.evaluate(() => {
+      const canvas = document.querySelectorAll('canvas')[0] as HTMLCanvasElement
+      const context = canvas.getContext('2d')!
+      const data = context.getImageData(0, 0, canvas.width, canvas.height).data
+      const dark = (x: number, y: number) => {
+        const i = (y * canvas.width + x) * 4
+        return data[i + 3] > 128 && data[i] < 128
+      }
+      const columns: Array<{ x: number; end: number; len: number }> = []
+      for (let x = 0; x < canvas.width; x++) {
+        let start = -1
+        let best = 0
+        let bestEnd = -1
+        for (let y = 0; y < canvas.height; y++) {
+          if (dark(x, y)) {
+            if (start < 0) start = y
+            if (y - start + 1 > best) { best = y - start + 1; bestEnd = y }
+          } else start = -1
+        }
+        if (best > 0) columns.push({ x, end: bestEnd, len: best })
+      }
+      const maxRun = Math.max(...columns.map((c) => c.len))
+      const bars = columns.filter((c) => c.len > maxRun * 0.5)
+      const barBottom = Math.min(...bars.map((c) => c.end))
+      const barLeft = Math.min(...bars.map((c) => c.x))
+      const barRight = Math.max(...bars.map((c) => c.x))
+      const modulePx = (barRight - barLeft + 1) / 95
+      const interiorLeft = barLeft + 3 * modulePx
+      const interiorRight = barLeft + 46 * modulePx
+      const textColumns: number[] = []
+      for (let x = Math.ceil(interiorLeft + 1); x < Math.floor(interiorRight - 1); x++) {
+        if (bars.some((c) => c.x === x && c.end > barBottom + 2)) continue
+        if (anyTextColumn(x)) textColumns.push(x)
+      }
+      function anyTextColumn(x: number): boolean {
+        for (let y = barBottom + 2; y < canvas.height; y++) if (dark(x, y)) return true
+        return false
+      }
+      const runs: Array<{ start: number; end: number }> = []
+      let start = -1
+      let prev = -1
+      for (const x of textColumns) {
+        if (start < 0) start = x
+        else if (x - prev > modulePx * 1.5) { runs.push({ start, end: prev }); start = x }
+        prev = x
+      }
+      if (start >= 0) runs.push({ start, end: prev })
+      const centers = runs.map((r) => (r.start + r.end) / 2)
+      const expected = [6.5, 13.5, 20.5, 27.5, 34.5, 41.5].map((m) => barLeft + m * modulePx)
+      return { modulePx, centers, expected, interiorWidth: interiorRight - interiorLeft }
+    })
+    expect(measure.centers.length).toBe(6)
+    const maxErr = Math.max(...measure.centers.map((c, i) => Math.abs(c - measure.expected[i])))
+    expect(maxErr).toBeLessThan(Math.max(2, measure.modulePx * 0.6))
+    // 最左/最右数字中心相距 35 个模块，均匀分布在 43 模块宽的保护条脚区间内。
+    const span = measure.centers[measure.centers.length - 1] - measure.centers[0]
+    expect(span / measure.modulePx).toBeCloseTo(35, 0)
+    expect(span).toBeGreaterThan(measure.interiorWidth * 0.75)
+  } finally {
+    await launched.close()
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
   }
 })

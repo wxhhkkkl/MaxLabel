@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  createVirboxRawReader,
   createVirboxVendorReader,
+  evaluateVirboxQuery,
   formatExpiresAt,
   mapVirboxError,
   parseEnumDeviceJson,
@@ -49,6 +51,126 @@ describe('virbox info parsing', () => {
     const epoch = Math.floor(date.getTime() / 1000)
     expect(formatExpiresAt(epoch)).toBe('2027-12-17 23:59:59')
     expect(formatExpiresAt(undefined)).toBeUndefined()
+  })
+})
+
+describe('virbox native query evaluation', () => {
+  const endTime = Math.floor(new Date(2027, 11, 19, 0, 0, 0).getTime() / 1000)
+
+  it('treats a successful login with valid lock, license and module as valid', () => {
+    expect(evaluateVirboxQuery({
+      initRet: 0,
+      loginRet: 0,
+      lockInfo: JSON.stringify({ shell_num: ' a7f900000001 ' }),
+      licenseInfo: JSON.stringify({ license_id: 20261208, end_time: endTime, enable: true }),
+      moduleRet: 0
+    })).toEqual({
+      present: true,
+      valid: true,
+      lockNo: 'A7F900000001',
+      expiresAt: '2027-12-19 00:00:00'
+    })
+  })
+
+  it('rejects a lock when the module check fails or the license is disabled/locked', () => {
+    expect(evaluateVirboxQuery({
+      initRet: 0,
+      loginRet: 0,
+      lockInfo: JSON.stringify({ shell_num: 'A7F900000001' }),
+      licenseInfo: JSON.stringify({ enable: true }),
+      moduleRet: 0x2200000e
+    })).toMatchObject({ present: true, valid: false, reason: 'rejected', lockNo: 'A7F900000001' })
+
+    expect(evaluateVirboxQuery({
+      initRet: 0,
+      loginRet: 0,
+      lockInfo: JSON.stringify({ shell_num: 'A7F900000001' }),
+      licenseInfo: JSON.stringify({ enable: false }),
+      moduleRet: 0
+    })).toMatchObject({ present: true, valid: false })
+
+    expect(evaluateVirboxQuery({
+      initRet: 0,
+      loginRet: 0,
+      lockInfo: JSON.stringify({ shell_num: 'A7F900000001' }),
+      licenseInfo: JSON.stringify({ enable: true, lock_time: 1 }),
+      moduleRet: 0
+    })).toMatchObject({ present: true, valid: false })
+  })
+
+  it('maps init failures to the vendor error reason', () => {
+    expect(evaluateVirboxQuery({ initRet: 0x51004005 })).toEqual({
+      present: false,
+      valid: false,
+      reason: 'expired'
+    })
+    expect(evaluateVirboxQuery({ initRet: 0x02000003 })).toEqual({
+      present: false,
+      valid: false,
+      reason: 'unreadable'
+    })
+  })
+
+  it('uses device enumeration when login fails to distinguish unwritten and absent locks', () => {
+    expect(evaluateVirboxQuery({
+      initRet: 0,
+      loginRet: 0x13000020,
+      enumRet: 0,
+      enumInfo: JSON.stringify([{ shell_num: 'A7F900000001' }])
+    })).toEqual({
+      present: true,
+      valid: false,
+      reason: 'unwritten',
+      lockNo: 'A7F900000001'
+    })
+    expect(evaluateVirboxQuery({
+      initRet: 0,
+      loginRet: 0x05000005,
+      enumRet: 0,
+      enumInfo: '[]'
+    })).toEqual({ present: false, valid: false, reason: 'absent' })
+  })
+
+  it('never reports valid when the native bridge failed to load', () => {
+    expect(evaluateVirboxQuery({ loadError: true })).toEqual({ present: false, valid: false, reason: 'unsupported' })
+    expect(evaluateVirboxQuery(null)).toEqual({ present: false, valid: false, reason: 'unsupported' })
+  })
+})
+
+describe('virbox raw native reader', () => {
+  it('returns unsupported on non-Windows platforms without querying the native bridge', async () => {
+    let queried = false
+    const read = createVirboxRawReader({
+      platform: 'darwin',
+      query: () => { queried = true; return null }
+    })
+    await expect(read()).resolves.toEqual({ present: false, valid: false, reason: 'unsupported' })
+    expect(queried).toBe(false)
+  })
+
+  it('returns unsupported when the native bridge throws or is unavailable', async () => {
+    const read = createVirboxRawReader({
+      platform: 'win32',
+      query: () => { throw new Error('bridge missing') }
+    })
+    await expect(read()).resolves.toEqual({ present: false, valid: false, reason: 'unsupported' })
+  })
+
+  it('evaluates the native query result', async () => {
+    const read = createVirboxRawReader({
+      platform: 'win32',
+      query: async () => {
+        await Promise.resolve()
+        return {
+          initRet: 0,
+          loginRet: 0,
+          lockInfo: JSON.stringify({ shell_num: 'A7F900000001' }),
+          licenseInfo: JSON.stringify({ enable: true }),
+          moduleRet: 0
+        }
+      }
+    })
+    await expect(read()).resolves.toMatchObject({ present: true, valid: true, lockNo: 'A7F900000001' })
   })
 })
 

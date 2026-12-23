@@ -1,5 +1,5 @@
 import type bwipjs from 'bwip-js'
-import { BARCODE_HRI_LINE_HEIGHT, barcodeHumanTextBlockMm, type BarcodeObj } from '../../../shared/domain/objects'
+import { BARCODE_HRI_LINE_HEIGHT, barcodeHumanTextBlockMm, barcodeHumanTextOffsetMm, type BarcodeObj } from '../../../shared/domain/objects'
 import { code39HasMod43Check, displayBarcodeText, eanCheckDigit, normalizeBarcodeValue, readableBarcodeText, splitEanAddon, usesTwentyFiveOptions } from '../../../shared/domain/barcodeCharset'
 import { PDF417_DEFAULT_ROW_HEIGHT, pdf417AutoColumns } from '../../../shared/print/pdf417'
 import { fitBarcodeHumanText } from '../../../shared/print/barcodeHri'
@@ -101,7 +101,7 @@ export function oneDimensionalGrid(
  * 「对象左边缘起、宽 = 模块数 × X 尺寸」的条码区，而不是整张栅格图或对象框。
  */
 export function oneDimHumanTextOrigin(
-  bar: Pick<BarcodeObj, 'x' | 'y' | 'w' | 'h' | 'fontSize' | 'barcodeAlign' | 'barcodeOptions'>,
+  bar: Pick<BarcodeObj, 'x' | 'y' | 'w' | 'h' | 'fontSize' | 'barcodeAlign' | 'barcodeOptions'> & { symbology?: string },
   codeWidthMm: number,
   textWidthMm: number
 ): { xMm: number; yMm: number } {
@@ -109,7 +109,7 @@ export function oneDimHumanTextOrigin(
   const block = barcodeHumanTextBlockMm(bar, bo)
   const barHeightMm = Math.max(1, bar.h - block)
   const above = bo?.humanPosition === 'above'
-  const yMm = above ? bar.y : bar.y + barHeightMm + Math.max(0, bo?.humanOffsetMm ?? 0)
+  const yMm = above ? bar.y : bar.y + barHeightMm + barcodeHumanTextOffsetMm(bar, bo)
   const align = bar.barcodeAlign ?? 'left'
   const codeLeftMm = align === 'left'
     ? bar.x
@@ -127,7 +127,7 @@ export function oneDimHumanTextOrigin(
 
 /** 供人识读字符占用的高度（毫米）。对象框高度是**含文字**的整高，柱体要给文字让出这一截，
  *  否则整张图永远比对象框高一个固定字高：拖动缩小后再重建会「长回原高度」。 */
-export function humanTextBlockMm(style: Pick<BarcodeTextStyle, 'fontSize'>, options?: { humanOffsetMm?: number }): number {
+export function humanTextBlockMm(style: Pick<BarcodeTextStyle, 'fontSize'> & { symbology?: string }, options?: { humanOffsetMm?: number; humanPosition?: string; inverse?: boolean }): number {
   return barcodeHumanTextBlockMm(style, options)
 }
 
@@ -430,28 +430,12 @@ export function eanHriInkTopOffsetPx(fontAscentPx: number, glyphAscentPx: number
 }
 
 /**
- * EAN/UPC 人读文字与柱体的目标可见间隙（毫米）。
- *
- * LabelShop 的 EAN HRI 默认留约 1mm 垂直偏移（.lsdx 的 `ready=100`）；复刻版此前
- * 垂直偏移默认 0，数字墨迹顶部正好顶住柱体底边，看起来像文字压住了条码。
- * 在原有文字块高度内下移即可，不额外增高对象框；小字号放不下时按行高余量收缩。
+ * EAN/UPC 人读文字与柱体的可见间隙（像素）：严格按「垂直偏移」设置，不再强加 1mm 最小间距。
+ * 标准 EAN/UPC 的 HRI 应紧贴柱体底部、填满保护条脚之间的区间（垂直偏移默认 0；
+ * 原版 .lsdx 导入时 EAN/UPC 会写 0.2mm）。
  */
-export const EAN_HRI_MIN_GAP_MM = 1
-
-/**
- * EAN/UPC 人读文字相对柱体的有效可见间隙（像素）。
- * 默认 1mm；但不能超过文字行高的剩余空间（textHeight − 墨迹高度），小字号时自动收缩。
- * 用户设置的垂直偏移更大时以用户为准。
- */
-export function eanHriGapPx(
-  requestedMm: number,
-  pixelsPerMm: number,
-  textHeightPx: number,
-  inkHeightPx: number
-): number {
-  const requested = Math.max(0, Math.round((Number.isFinite(requestedMm) ? requestedMm : 0) * pixelsPerMm))
-  const maxVisible = Math.max(0, textHeightPx - inkHeightPx)
-  return Math.max(Math.min(Math.round(EAN_HRI_MIN_GAP_MM * pixelsPerMm), maxVisible), requested)
+export function eanHriGapPx(requestedMm: number, pixelsPerMm: number): number {
+  return Math.max(0, Math.round((Number.isFinite(requestedMm) ? requestedMm : 0) * pixelsPerMm))
 }
 
 function drawEanHumanTextLayout(
@@ -459,7 +443,7 @@ function drawEanHumanTextLayout(
   spec: EanHriSpec,
   pixelsPerMm: number,
   style: BarcodeTextStyle,
-  options?: import('../types').BarcodeOptions,
+  _options?: import('../types').BarcodeOptions,
   color = '#000000',
   transparent = false
 ): HumanTextLayout {
@@ -468,17 +452,19 @@ function drawEanHumanTextLayout(
   const fontSize = Math.max(1, (style.fontSize ?? (8 * 25.4) / 72) * pixelsPerMm)
   const font = `${style.italic ? 'italic ' : ''}${style.bold ? 'bold ' : ''}${fontSize}px ${JSON.stringify(style.fontFamily ?? 'Arial')}`
   measure.font = font
-  const spacing = (style.charSpacing ?? 0) * pixelsPerMm
   const widthScale = Math.max(0.1, style.fontWidthScale ?? 1)
   const textHeight = Math.ceil(fontSize * BARCODE_HRI_LINE_HEIGHT)
   const glyphMetrics = measure.measureText('0')
-  const inkHeightPx = Math.ceil(
-    Number(glyphMetrics.actualBoundingBoxAscent) + Number(glyphMetrics.actualBoundingBoxDescent)
-  )
-  const requestedGapPx = Math.max(0, Math.round((options?.humanOffsetMm ?? 0) * pixelsPerMm))
-  // 可见间隙默认 1mm（LabelShop 的 EAN HRI 贴法）；但不能超过文字行高的剩余空间，
-  // 否则小字号会把数字底部裁掉。仍在原文字块高度内，对象框/打印 HRI 块尺寸不变。
-  const gap = eanHriGapPx(options?.humanOffsetMm ?? 0, pixelsPerMm, textHeight, inkHeightPx)
+  const glyphAscentRaw = Number(glyphMetrics.actualBoundingBoxAscent)
+  const glyphDescentRaw = Number(glyphMetrics.actualBoundingBoxDescent)
+  const glyphAscent = Number.isFinite(glyphAscentRaw) && glyphAscentRaw > 0 ? glyphAscentRaw : fontSize * 0.75
+  const glyphDescent = Number.isFinite(glyphDescentRaw) && glyphDescentRaw > 0 ? glyphDescentRaw : fontSize * 0.25
+  const inkHeightPx = Math.ceil(glyphAscent + glyphDescent)
+  const fontAscentRaw = Number(glyphMetrics.fontBoundingBoxAscent)
+  const fontAscent = Number.isFinite(fontAscentRaw) && fontAscentRaw > 0 ? fontAscentRaw : glyphAscent
+  // EAN/UPC 标准布局始终让数字贴住柱体底部、填满保护条脚区间（不受旧模板遗留的垂直偏移影响）。
+  const requestedGapPx = 0
+  const gap = 0
   // bwip 画布可能带左右静区/1px 边：以实际墨迹为条码柱体，否则按整张画布宽算模块会逐列累积错位。
   const ink = barcodeInkBounds(canvas)
   const symbolLeft = ink?.left ?? 0
@@ -507,9 +493,10 @@ function drawEanHumanTextLayout(
   if (!transparent) { context.fillStyle = '#ffffff'; context.fillRect(0, 0, output.width, output.height) }
   context.drawImage(canvas, symbolLeft, 0, symbolWidth, canvas.height, barX, barY, symbolWidth, canvas.height)
   // 保护条向下延伸：只加在 guardModules 的黑色模块列上，文字分组避开这些列。
+  // 保护条脚应一直延伸到数字墨迹底部，让数字贴着柱体底边并填满保护条脚之间的区间。
   const guardHeight = Math.min(
     output.height - mainInkBottom,
-    Math.max(0, canvas.height - mainInkBottom) + gap + Math.round(textHeight * 0.35)
+    Math.max(0, canvas.height - mainInkBottom) + gap + inkHeightPx
   )
   if (guardHeight > 0) {
     // 缩减量（BWR）已经把柱体黑条右边缘收窄；保护条脚的宽度也必须取**实际柱体宽度**，
@@ -568,35 +555,54 @@ function drawEanHumanTextLayout(
       else { context.fillStyle = '#ffffff'; context.fillRect(addonX0, mainInkBottom, addonWidth, canvas.height - mainInkBottom) }
     }
   }
-  // 让数字墨迹顶部正好落在「柱底 + 垂直偏移」处，而不是文本框顶部。
-  const textTop = eanHriInkTopOffsetPx(
-    Number(glyphMetrics.fontBoundingBoxAscent),
-    Number(glyphMetrics.actualBoundingBoxAscent)
-  )
-  const drawGroup = (text: string, centerX: number) => {
+  // 用字母基线定位：基线 = 墨迹顶部（柱底 + 垂直偏移）+ 字形墨迹上伸，数字墨迹顶部严格贴柱底。
+  // EAN/UPC 标准布局每位数字居中落在自己的 7 模块字符格内（如 EAN-13 左组 6 位中心分别在
+  // 模块 6.5/13.5/.../41.5），数字自然均匀撑满两侧保护条脚之间的区间，不随字号缩小挤在中间。
+  const drawGroup = (text: string, centerModule: number) => {
     const chars = Array.from(text)
-    const rawWidth = Math.max(1, measure.measureText(text).width + Math.max(0, chars.length - 1) * spacing)
+    const centerX = barX + centerModule * modulePx
+    const cellPitch = 7 * modulePx
+    const charCenters = chars.length > 1
+      ? chars.map((_, index) => centerX + (index - (chars.length - 1) / 2) * cellPitch)
+      : [centerX]
+    const advances = chars.map((char) => measure.measureText(char).width)
+    const glyphLefts = charCenters.map((cx, index) => cx - (advances[index] * widthScale) / 2)
+    const glyphRights = charCenters.map((cx, index) => cx + (advances[index] * widthScale) / 2)
+    const groupLeft = Math.min(...glyphLefts)
+    const groupRight = Math.max(...glyphRights)
+    const groupWidth = Math.max(1, groupRight - groupLeft)
+    const baseY = canvas.height + gap
     context.save()
-    context.translate(centerX - (rawWidth * widthScale) / 2, canvas.height + gap)
-    context.scale(widthScale, 1)
-    if (style.reverse) { context.fillStyle = color; context.fillRect(0, 0, rawWidth, textHeight) }
+    if (style.reverse) {
+      context.fillStyle = color
+      context.fillRect(groupLeft, baseY, groupWidth, textHeight)
+    }
     context.font = font
     context.fillStyle = style.reverse ? '#ffffff' : color
-    context.textBaseline = 'top'
-    if (spacing === 0) context.fillText(text, 0, textTop)
-    else {
-      let x = 0
-      for (const char of chars) { context.fillText(char, x, textTop); x += context.measureText(char).width + spacing }
+    context.textBaseline = 'alphabetic'
+    context.textAlign = 'center'
+    for (let index = 0; index < chars.length; index += 1) {
+      context.save()
+      context.translate(charCenters[index], baseY)
+      context.scale(widthScale, 1)
+      context.fillText(chars[index], 0, glyphAscent)
+      context.restore()
     }
     context.strokeStyle = context.fillStyle
     context.lineWidth = Math.max(1, fontSize / 16)
-    for (const y of [style.underline ? textTop + fontSize * 1.02 : undefined, style.strikeout ? textTop + fontSize * 0.6 : undefined]) {
+    for (const y of [
+      style.underline ? glyphAscent + fontSize * 1.02 - fontAscent : undefined,
+      style.strikeout ? glyphAscent + fontSize * 0.6 - fontAscent : undefined
+    ]) {
       if (y === undefined) continue
-      context.beginPath(); context.moveTo(0, y); context.lineTo(rawWidth, y); context.stroke()
+      context.beginPath()
+      context.moveTo(groupLeft, baseY + y)
+      context.lineTo(groupRight, baseY + y)
+      context.stroke()
     }
     context.restore()
   }
-  for (const group of spec.groups) drawGroup(group.text, barX + group.centerModule * modulePx)
+  for (const group of spec.groups) drawGroup(group.text, group.centerModule)
   return {
     canvas: output,
     barX,
@@ -740,7 +746,34 @@ function renderOneDimensionalCanvas(opts: {
     context.fillRect(0, 0, canvas.width, canvas.height)
   }
   context.imageSmoothingEnabled = false
-  context.drawImage(source, 0, 0, source.width, source.height, 0, 0, widthPx, heightPx)
+  // EAN/UPC 带附加码时，bwip 生成的源图画布比主码柱体高（附加码柱体画得更长），
+  // 直接整张拉伸会把主码柱体压矮、底部留白，HRI 文字就被挤到下方形成空隙。
+  // 这里按主码柱体实际底边裁掉源图多余的底部再缩放到目标高度，主码柱体填满文字区上方的码高。
+  let sourceDrawHeight = source.height
+  if (['ean13', 'ean8', 'upca', 'upce'].includes(opts.bcid) && /\s/.test(opts.text)) {
+    const sourceContext = source.getContext('2d')
+    if (sourceContext) {
+      const sourceData = sourceContext.getImageData(0, 0, source.width, source.height).data
+      const isInk = (index: number): boolean => {
+        if (sourceData[index + 3] <= 128) return false
+        return !(sourceData[index] > 245 && sourceData[index + 1] > 245 && sourceData[index + 2] > 245)
+      }
+      let firstInkColumn = -1
+      for (let x = 0; x < source.width && firstInkColumn < 0; x += 1) {
+        for (let y = 0; y < source.height; y += 1) {
+          if (isInk((y * source.width + x) * 4)) { firstInkColumn = x; break }
+        }
+      }
+      if (firstInkColumn >= 0) {
+        let bottom = -1
+        for (let y = source.height - 1; y >= 0; y -= 1) {
+          if (isInk((y * source.width + firstInkColumn) * 4)) { bottom = y; break }
+        }
+        if (bottom > 0 && bottom + 1 < source.height) sourceDrawHeight = bottom + 1
+      }
+    }
+  }
+  context.drawImage(source, 0, 0, source.width, sourceDrawHeight, 0, 0, widthPx, heightPx)
   // BWR：按选中的缩减量缩黑条；上限由最细黑条决定（至少留 5mil）。
   // 实际窄条 = 打印机整数点取整后的宽度；BWR 上限也必须按它算。
   const actualModuleMm = opts.fixedWidthMm && opts.fixedWidthMm > 0 && modules > 0
@@ -1734,7 +1767,7 @@ async function renderBarcodeCanvas(symbology: string, text: string, heightMm: nu
   const inverse = opts?.barcodeOptions?.inverse === true
   const oneDim = !isTwoDimensional(symbology)
   const reservedText = customText && !isSquareMatrixCode(symbology, opts?.barcodeOptions)
-    ? humanTextBlockMm(hriStyle!, opts?.barcodeOptions)
+    ? humanTextBlockMm({ ...hriStyle!, symbology }, opts?.barcodeOptions)
     : 0
   const symbolSize = Math.max(oneDim ? 1 : 2, heightMm - reservedText)
   let canvas: HTMLCanvasElement
@@ -1880,7 +1913,7 @@ export async function barcodeToDataURLEx(
         text: rb.text,
         scale,
         ...(() => {
-          const symbolSize = Math.max(2, heightMm - (customText && !isSquareMatrixCode(symbology, opts.barcodeOptions) ? humanTextBlockMm(hriStyle!, opts.barcodeOptions) : 0))
+          const symbolSize = Math.max(2, heightMm - (customText && !isSquareMatrixCode(symbology, opts.barcodeOptions) ? humanTextBlockMm({ ...hriStyle!, symbology }, opts.barcodeOptions) : 0))
           return isSquareMatrixCode(symbology, opts.barcodeOptions) ? { width: symbolSize, height: symbolSize } : { height: symbolSize }
         })(),
         includetext: opts.showText,

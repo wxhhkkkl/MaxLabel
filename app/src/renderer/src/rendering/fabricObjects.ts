@@ -1,7 +1,7 @@
 import * as fabric from 'fabric'
 import type { BarcodeObj, DataCtx, ImageObj, LabelObject } from '../types'
 import { resolveObjectText, resolveObjectColor, resolveColorChangePlan } from '../types'
-import { isSingleLineText, lineDashPatternMm, resolveImageDataSourcePath, singleLineTextValue, verticalText } from '../../../shared/domain/objects'
+import { isHorizontalMultilineText, isSingleLineText, lineDashPatternMm, resolveImageDataSourcePath, singleLineTextValue, verticalText } from '../../../shared/domain/objects'
 import { shapeIsOpen, shapePath } from '../../../shared/domain/shapes'
 import { tableColXs, tableRowYs, tableSegmentHidden } from '../../../shared/table'
 import { BARCODE_PIXELS_PER_MM, barcodeImageWithMeta, cachedQrModules, humanTextBlockMm, renderBarcodeCanvasAtDpi } from '../editor/barcode'
@@ -12,12 +12,14 @@ import { VectorUnsupportedError } from '../print/vectorSupport'
 import { layoutTextForEditor } from '../print/nativeText'
 import { charSpacingPermille, gdiFontFamily, nativeTextAppliesSmall } from '../../../shared/print/nativeText'
 import { fitSingleLineJustify } from '../../../shared/print/justifyText'
+import { layoutArcText } from '../../../shared/print/arcText'
 import { printerFontDisplayFamily, printerFontEntry, printerFontSimulation, tsplBitmapFontDisplayMm } from '../../../shared/print/printerFontCatalog'
 import type { PrinterConfig } from '../../../shared/domain/printer'
 import { printerBrandOf } from '../features/shell/installedPrinters'
 import { buildFragmentOps, drawFragmentOps, type FragmentOp } from './svgFragmentDraw'
 import { lineHeightFactorForText } from './textMetrics'
 import { imageDrawSize } from './imageFit'
+import { PX_PER_MM, round2 } from '../../../shared/domain/units'
 
 export interface ObjectRenderOptions {
   ctx?: DataCtx
@@ -85,6 +87,66 @@ function wrapsByGrapheme(text: string): boolean {
   return CJK_TEXT.test(text)
 }
 
+/**
+ * 按当前文字内容计算对象框尺寸（毫米）：
+ * - 单行（非撑满）：外边框随文字多少自动变化，宽高贴合实测字形；
+ * - 多行：宽度由用户设定/拉伸，高度随折行自动计算（不能纵向拉伸高度）；
+ * - 竖排/圆形/单行撑满保留各自的对象框规则。
+ * 测量口径与 makeObject 的渲染参数一致（字体、字宽、字距、行高、打印机字体模拟）。
+ */
+export function fitTextObjectFrame<T extends LabelObject>(object: T, ctx?: DataCtx, printer?: PrinterConfig): T {
+  if (object.type !== 'text') return object
+  if (object.vertical || object.arc || object.textType === 'circle') return object
+  try {
+    const rawText = resolveObjectText(object, ctx)
+    const textContent = isSingleLineText(object) ? singleLineTextValue(rawText) : rawText
+    const displayTextObject = withPrinterDisplayFont(object, printer)
+    const fontSize = Number(displayTextObject.fontSize ?? object.fontSize)
+    if (!(fontSize > 0)) return object
+    const fontFamily = String(displayTextObject.fontFamily ?? object.fontFamily ?? 'Arial')
+    const simulator = object.printerFont ? printerFontSimulation(object.printerFont) : null
+    const simulatorScaleX = simulator ? (simulator.widthDots / simulator.heightDots) / 0.6 : 1
+    const scaleX = Math.max(0.01, (object.fontWidthScale ?? 1) * simulatorScaleX)
+    const lineHeight = object.lineSpacingMm !== undefined
+      ? lineHeightFactorForText(fontFamily, fontSize, object.lineSpacingMm, object.bold === true, object.italic === true)
+      : (object.lineSpacing ?? 1.16)
+    const options = {
+      fontSize: Math.max(1, fontSize * PX_PER_MM),
+      fontFamily,
+      fontWeight: object.bold ? 'bold' as const : 'normal' as const,
+      fontStyle: object.italic ? 'italic' as const : 'normal' as const,
+      underline: object.underline ?? false,
+      linethrough: (object as { strikeout?: boolean }).strikeout ?? false,
+      charSpacing: charSpacingPermille(object.charSpacing, fontSize),
+      _fontSizeMult: FABRIC_TEXT_FONT_SIZE_MULT,
+      lineHeight,
+      scaleX
+    }
+    if (!isHorizontalMultilineText(object)) {
+      // 单行撑满以「行宽度」为边框，不随文字宽度自动缩放。
+      if (object.align === 'justify') return object
+      const probe = new fabric.Text(textContent, options as never)
+      const w = round2(Math.max(0.1, (probe.width * scaleX) / PX_PER_MM))
+      const h = round2(Math.max(0.1, probe.height / PX_PER_MM))
+      if (w === object.w && h === object.h) return object
+      return { ...object, w, h } as T
+    }
+    const wrapWidth = object.lineWidth ?? object.w
+    if (!(wrapWidth > 0)) return object
+    const wrapWidthScale = Math.max(0.01, object.fontWidthScale ?? 1)
+    const probe = new fabric.Textbox(textContent, {
+      ...options,
+      width: (wrapWidth / wrapWidthScale) * PX_PER_MM,
+      splitByGrapheme: wrapsByGrapheme(textContent)
+    } as never)
+    const h = round2(Math.max(0.1, probe.height / PX_PER_MM))
+    if (h === object.h) return object
+    return { ...object, h } as T
+  } catch {
+    return object
+  }
+}
+
 type CharBound = { left: number; width: number; kernedWidth?: number }
 type FabricTextInternals = {
   _textLines?: string[][]
@@ -106,9 +168,10 @@ const baseTextboxRenderChars = (fabric.Textbox.prototype as unknown as FabricTex
  * 只在 textAlign 为 justify 时生效，其它对齐方式保持 fabric 原行为。
  */
 /**
- * 单行文本的水平对齐：对象框（模型框）位置与宽度固定，文字在框内按 align 对齐；
- * 内容比框宽时对象框向两侧等量扩到内容宽度（框位置不随对齐方式变化），
- * 画布、SVG 与打印都按「模型框」作为文字对齐区域（与 LabelShop 一致）。
+ * 单行文本的水平对齐：对象框（模型框）位置与宽度固定，文字在框内按 align 对齐，
+ * 超出框的字形照常画在框外（与 LabelShop、打印场景同一口径）。
+ * 选框/手柄仍按模型框绘制；getCoords 把溢出字形一起算进交互/对齐/越界包围盒，
+ * 这样左对齐的溢出文本从选框左边起、不会像被挤到右边，溢出部分也仍可点选。
  */
 class SingleLineFrameText extends fabric.Text {
   /** 模型框宽度（局部文本单位，未乘 scaleX）。 */
@@ -122,6 +185,39 @@ class SingleLineFrameText extends fabric.Text {
     if (this.frameAlign === 'center') return frameLeft + (frameWidth - lineWidth) / 2
     if (this.frameAlign === 'right') return frameLeft + frameWidth - lineWidth
     return frameLeft
+  }
+  /** 模型框 ∪ 溢出字形的场景包围盒四角（Fabric 命中、对齐与越界提示共用）。 */
+  getCoords(): fabric.Point[] {
+    const frameWidth = this.frameWidthLocal > 0 ? this.frameWidthLocal : Number(this.width ?? 0)
+    const boxWidth = Number(this.width ?? frameWidth)
+    const frameLeft = -boxWidth / 2 + (boxWidth - frameWidth) / 2
+    let left = frameLeft
+    let right = frameLeft + frameWidth
+    const textLines = (this as unknown as FabricTextInternals)._textLines
+    const lineCount = Math.max(1, textLines?.length ?? 1)
+    for (let i = 0; i < lineCount; i += 1) {
+      const lineWidth = this.getLineWidth(i)
+      const offset = this.frameAlign === 'center'
+        ? (frameWidth - lineWidth) / 2
+        : this.frameAlign === 'right' ? frameWidth - lineWidth : 0
+      left = Math.min(left, frameLeft + offset)
+      right = Math.max(right, frameLeft + offset + lineWidth)
+    }
+    const height = Number(this.height ?? 0)
+    const top = -height / 2
+    const bottom = height / 2
+    const m = this.calcTransformMatrix()
+    const point = (x: number, y: number) => new fabric.Point(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
+    return [point(left, top), point(right, top), point(right, bottom), point(left, bottom)]
+  }
+  /** 渲染内容（含溢出字形）的场景包围盒，供越界提示/对齐命令读取。 */
+  getContentBounds(): { left: number; top: number; width: number; height: number } {
+    const coords = this.getCoords()
+    const xs = coords.map((p) => p.x)
+    const ys = coords.map((p) => p.y)
+    const left = Math.min(...xs)
+    const top = Math.min(...ys)
+    return { left, top, width: Math.max(1, Math.max(...xs) - left), height: Math.max(1, Math.max(...ys) - top) }
   }
 }
 
@@ -601,20 +697,21 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
       // 输出（打印位图）保持原来的内容框 + 对齐锚点，与 GDI/指令打印逐像素一致。
       const frameAlignedSingle = singleLineFrame && !singleLineJustify && !options.output
       const textDock = (o.textDock ?? 'both') as 'both' | 'left' | 'right' | 'center'
-      /** 单行非撑满：对象框按内容扩到至少模型框宽，但始终以模型框中心为中心（位置不随对齐变化），
-       *  文字在模型框范围内左/中/右对齐。 */
+      /** 单行非撑满：对象框（蓝框）就是模型框，文字在模型框内按 align 对齐，溢出部分画在框外。
+       *  不能把对象框按内容宽度对称扩宽：左对齐文字仍从模型框左边起，选框向左扩会让文字
+       *  看起来像跑到右边（现场「单行文本选择左对齐，却出现在右边」）。 */
       const applySingleLineFrame = (target: fabric.Text) => {
         const scaleX = Math.max(0.01, Math.abs(Number(target.scaleX ?? 1)))
-        const contentWidthPx = Number(target.width ?? 0) * scaleX
         const frameWidthPx = Math.max(1, o.w * sc)
-        const boxWidthPx = Math.max(frameWidthPx, contentWidthPx)
         if (target instanceof SingleLineFrameText) {
           target.frameWidthLocal = frameWidthPx / scaleX
           target.frameAlign = align === 'center' ? 'center' : align === 'right' ? 'right' : 'left'
         }
         target.set({
-          width: boxWidthPx / scaleX,
-          left: (o.x + o.w / 2) * sc - boxWidthPx / 2
+          width: frameWidthPx / scaleX,
+          left: (o.x + o.w / 2) * sc - frameWidthPx / 2,
+          // 溢出字形画在对象框外，对象缓存画布只按框大小开，会把溢出部分裁掉。
+          objectCaching: false
         })
         target.setCoords()
       }
@@ -662,24 +759,49 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
       }
       if (o.arc || o.textType === 'circle') {
         const chars = Array.from(textContent)
-        const radius = (o.arcRadius && o.arcRadius > 0 ? o.arcRadius : o.w / 2) * sc
-        const extent = Math.min(360, Math.max(1, o.arcExtent ?? 180))
-        const items = chars.map((char, i) => {
-          const fraction = chars.length <= 1 ? 0.5 : i / (chars.length - 1)
-          const angle = (o.arcAngle ?? 0) - 90 + (fraction - 0.5) * extent * (o.arcDir === 'ccw' ? -1 : 1)
-          const radians = angle * Math.PI / 180
-          return new fabric.Text(char, {
-            left: radius * Math.cos(radians), top: radius * Math.sin(radians),
-            originX: 'center', originY: 'center', angle: angle + 90 + (o.arcTextDir === 'in' ? 180 : 0),
-            fontSize: textObject.fontSize * sc, fontFamily: textObject.fontFamily, fontWeight: o.bold ? 'bold' : 'normal',
-            fontStyle: o.italic ? 'italic' : 'normal', underline: o.underline, linethrough: o.strikeout,
-            scaleX: (o.fontWidthScale ?? 1) * simulatorScaleX, charSpacing: o.charSpacing ?? 0,
-            fill: o.reverse ? '#ffffff' : (charColors?.[i] ?? colorPlan.colors[0]),
-            backgroundColor: o.reverse ? '#000000' : (o.backgroundTransparent ? '' : (o.backgroundColor ?? ''))
+        if (!chars.length) return null
+        const items = chars.map((char, i) => new fabric.Text(char, {
+          left: 0, top: 0,
+          originX: 'center', originY: 'center', angle: 0,
+          fontSize: textObject.fontSize * sc, fontFamily: textObject.fontFamily, fontWeight: o.bold ? 'bold' : 'normal',
+          fontStyle: o.italic ? 'italic' : 'normal', underline: o.underline, linethrough: o.strikeout,
+          scaleX: (o.fontWidthScale ?? 1) * simulatorScaleX, charSpacing,
+          fill: o.reverse ? '#ffffff' : (charColors?.[i] ?? colorPlan.colors[0]),
+          backgroundColor: o.reverse ? '#000000' : (o.backgroundTransparent ? '' : (o.backgroundColor ?? ''))
+        }))
+        const widthsPx = items.map((item) => Math.max(0, Number(item.width ?? 0) * Math.abs(Number(item.scaleX ?? 1))))
+        const layout = layoutArcText({
+          widthsPx,
+          heightPx: textObject.fontSize * sc,
+          gapPx: Math.max(0, o.charSpacing ?? 0) * sc,
+          extentDeg: o.arcExtent,
+          angleDeg: o.arcAngle ?? 0,
+          radiusPx: o.arcRadius && o.arcRadius > 0 ? o.arcRadius * sc : undefined,
+          direction: o.arcDir
+        })
+        items.forEach((item, index) => {
+          const placement = layout.placements[index]
+          item.set({
+            left: placement.xPx,
+            top: placement.yPx,
+            angle: placement.angleDeg + 90 + (o.arcTextDir === 'in' ? 180 : 0)
           })
         })
-        if (!items.length) return null
-        return new fabric.Group(items, common)
+        // 圆心放在对象框中心；fabric 7 组构造会按子对象重新归一化坐标，构造后还原落位。
+        const group = new fabric.Group(items, {
+          ...common,
+          left: (o.x + o.w / 2) * sc,
+          top: (o.y + o.h / 2) * sc,
+          originX: 'center',
+          originY: 'center'
+        })
+        items.forEach((item, index) => {
+          const placement = layout.placements[index]
+          item.set({ left: placement.xPx, top: placement.yPx })
+          item.setCoords()
+        })
+        group.setCoords()
+        return group
       }
       const positionAlign = singleLineJustify || frameAlignedSingle ? 'left' : align
       const originX = positionAlign === 'center' ? 'center' as const : positionAlign === 'right' ? 'right' as const : 'left' as const

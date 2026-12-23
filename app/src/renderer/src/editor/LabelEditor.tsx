@@ -9,7 +9,7 @@ import { activeSelectionIds, selectionIdsToRestore } from '../features/canvas/se
 import { findFabricObjectById } from '../features/canvas/fabricLookup'
 import { clientToCanvasPoint, eventClientPoint } from './canvasCoordinates'
 import { OUTSIDE_LABEL_MARGIN_MM, computeEditorViewport, outsideRingPath } from './editorViewport'
-import { findObjectById, flattenObjects } from '../../../shared/domain/objects'
+import { findObjectById, flattenObjects, isHorizontalMultilineText } from '../../../shared/domain/objects'
 import { shapeIsOpen, shapePath, type RectShape } from '../../../shared/domain/shapes'
 import { constrainFabricResize, fixedResizePoint } from '../features/editor/resizeBehavior'
 import { isSquareMatrixCode } from './barcodeTypes'
@@ -195,6 +195,8 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
   const staleBoxRef = useRef<Set<string>>(new Set())
   // 全量重建（fc.clear + 重新 add）窗口：期间 fabric 的 selection:cleared 不代表用户取消选中
   const rebuildingRef = useRef(false)
+  // 拖动/缩放手柄开始前的可见包围盒：多行文本只横向改宽度，用它钉住顶边与对侧边。
+  const resizeBaselineRef = useRef<{ id: string; corner: string; left: number; top: number; width: number; height: number } | null>(null)
   // 拖拽绘制状态
   const dragRef = useRef<{ active: boolean; startX: number; startY: number; tool: string; preview: fabric.Object | null }>({ active: false, startX: 0, startY: 0, tool: '', preview: null })
   docRef.current = doc
@@ -643,6 +645,21 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
       rootRef.current?.setAttribute('data-active-fabric-transform', fabricTransformSnapshot(target, zoomRef.current))
     }
 
+    // 记录缩放开始前的可见包围盒：多行文本只允许横向改宽度，需要钉住顶边和拖动对侧边。
+    canvas.on('before:transform', (e: any) => {
+      const transform = e?.transform
+      const target = transform?.target as (fabric.Object & { dataId?: string }) | undefined
+      const id = target ? String(target.dataId ?? '') : ''
+      const corner = String(transform?.corner ?? '')
+      const model = id && corner ? findModelObjectById(docRef.current.objects, id) : undefined
+      if (!target || !model || !corner || model.type !== 'text' || !isHorizontalMultilineText(model)) {
+        resizeBaselineRef.current = null
+        return
+      }
+      const rect = target.getBoundingRect()
+      resizeBaselineRef.current = { id, corner, left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+    })
+
     // Fabric exposes the active control and modifier in the same scaling
     // event that drives the visible handles.  Quantize only the object types
     // whose output unit is discrete, and apply the original app's SHIFT/text rules
@@ -653,6 +670,57 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
       if (!target || !id || String(id).startsWith('__')) return
       const model = findModelObjectById(docRef.current.objects, id)
       if (!model) return
+      const corner = String(e.transform?.corner ?? '')
+      const horizontalMultiline = model.type === 'text' && isHorizontalMultilineText(model)
+      if (horizontalMultiline) {
+        // 多行文本：高度随折行自动，不能纵向拉伸；宽度可横向拖动（左右边手柄或角手柄）。
+        const isCorner = corner === 'tl' || corner === 'tr' || corner === 'bl' || corner === 'br'
+        if (isCorner) {
+          // Textbox 的角手柄默认同时改 scaleX/scaleY（整字缩放）。这里只取横向缩放改成宽度，
+          // 文字重新折行，纵向缩放撤销。
+          const original = e.transform?.original as { scaleX?: number; scaleY?: number; width?: number } | undefined
+          const originalScaleX = Number(original?.scaleX ?? 1) || 1
+          const originalScaleY = Number(original?.scaleY ?? 1) || 1
+          const originalWidth = Number(original?.width ?? target.width ?? 0)
+          const factorX = Math.abs(Number(target.scaleX ?? 1)) / Math.max(1e-6, Math.abs(originalScaleX))
+          target.set({
+            width: Math.max(1, originalWidth * factorX),
+            scaleX: originalScaleX,
+            scaleY: originalScaleY
+          })
+        } else {
+          const result = constrainFabricResize({
+            object: model,
+            baseWidthPx: Number(target.width ?? 0),
+            baseHeightPx: Number(target.height ?? 0),
+            scaleX: Number(target.scaleX ?? 1),
+            scaleY: Number(target.scaleY ?? 1),
+            baseScaleX: Number((target as { dataBoxScaleX?: number }).dataBoxScaleX ?? 1),
+            baseScaleY: Number((target as { dataBoxScaleY?: number }).dataBoxScaleY ?? 1),
+            corner,
+            shiftKey: Boolean((e.e as MouseEvent | PointerEvent | undefined)?.shiftKey || e.transform?.shiftKey),
+            pixelsPerMm: scale,
+            printerDpi: Number((target as { dataBarcodePrinterDpi?: number }).dataBarcodePrinterDpi) || undefined
+          })
+          target.set({ scaleX: result.scaleX, scaleY: result.scaleY })
+        }
+        target.setCoords()
+        const baseline = resizeBaselineRef.current
+        if (baseline && baseline.id === String(id)) {
+          const rect = target.getBoundingRect()
+          const leftHandle = baseline.corner === 'ml' || baseline.corner === 'tl' || baseline.corner === 'bl'
+          const dx = leftHandle ? baseline.left + baseline.width - (rect.left + rect.width) : baseline.left - rect.left
+          const dy = baseline.top - rect.top
+          target.set({
+            left: Number(target.left ?? 0) + dx,
+            top: Number(target.top ?? 0) + dy
+          })
+        }
+        target.setCoords()
+        publishFabricTransform(target)
+        canvas.requestRenderAll()
+        return
+      }
       const result = constrainFabricResize({
         object: model,
         baseWidthPx: Number(target.width ?? 0),
@@ -672,7 +740,6 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
       //
       // 约束会改掉 fabric 算出的缩放（等比 / 0.1mm 吸附），不改 left/top 的话对面那个角会跟着漂，
       // 看起来就是「拖左上角，整个对象莫名平移」。所以先记下对面角的坐标，改完缩放再平移回去。
-      const corner = String(e.transform?.corner ?? '')
       // 方形二维码等比缩放：边手柄会把宽、高同时放大，若仍按「对边中点」固定，
       // 拖右边缘时对象会整体向上爬。统一改成钉住左上角。
       const squareEdge = model.type === 'barcode' && isSquareMatrixCode((model as { symbology?: string }).symbology ?? '', (model as { barcodeOptions?: import('../../../shared/domain/objects').BarcodeOptions }).barcodeOptions)
@@ -1215,6 +1282,8 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
     }
 
     const fabricObjectAtScenePoint = (obj: any, pt: { x: number; y: number }) => {
+      // 单行文字等对象用 getCoords 扩展了命中区（溢出模型框的字形），优先用 Fabric 自己的多边形判定。
+      if (typeof obj?.containsPoint === 'function' && obj.containsPoint(pt)) return true
       const center = obj.getCenterPoint?.()
       if (!center) return false
       const width = Math.max(0.1, Number(obj.getScaledWidth?.() ?? obj.width ?? 0))

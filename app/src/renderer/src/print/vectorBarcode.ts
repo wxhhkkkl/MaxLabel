@@ -1,5 +1,5 @@
 import type { BarcodeOptions } from '../types'
-import { BARCODE_HRI_LINE_HEIGHT } from '../../../shared/domain/objects'
+import { BARCODE_HRI_LINE_HEIGHT, barcodeHumanTextOffsetMm } from '../../../shared/domain/objects'
 import { isSquareMatrixCode } from '../editor/barcodeTypes'
 import {
   BARCODE_PIXELS_PER_MM,
@@ -100,7 +100,7 @@ function measureHumanText(symbology: string, rbText: string, style: BarcodeTextS
     glyphWidthPx,
     textWidth,
     textHeight: Math.ceil(fontSizePx * BARCODE_HRI_LINE_HEIGHT),
-    gap: Math.max(0, Math.round((options.barcodeOptions?.humanOffsetMm ?? 0) * BARCODE_PIXELS_PER_MM)),
+    gap: Math.max(0, Math.round(barcodeHumanTextOffsetMm({ symbology }, options.barcodeOptions) * BARCODE_PIXELS_PER_MM)),
     above: options.barcodeOptions?.humanPosition === 'above',
     chars,
     spacing,
@@ -163,7 +163,7 @@ export async function barcodeToSvgFragment(
   if (options.wideRatio && options.wideRatio > 0) xmod.w2n = options.wideRatio
   const toSvg = (bwipjs as unknown as { toSVG: (options: Record<string, unknown>) => string }).toSVG
   if (typeof toSvg !== 'function') throw new Error('当前 bwip-js 版本不支持矢量条码')
-  const symbolSize = Math.max(2, heightMm - (metrics && !isSquareMatrixCode(symbology, options.barcodeOptions) ? humanTextBlockMm(hriStyle!, options.barcodeOptions) : 0))
+  const symbolSize = Math.max(2, heightMm - (metrics && !isSquareMatrixCode(symbology, options.barcodeOptions) ? humanTextBlockMm({ ...hriStyle!, symbology }, options.barcodeOptions) : 0))
   const targetWidthMm = options.barcodeStretch && options.widthMm
     ? options.widthMm
     : barcodeTargetWidthMm(bwipjs, symbology, rb, options, options.widthMm, options.renderDpi)

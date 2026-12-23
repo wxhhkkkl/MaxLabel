@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { DataSource, Dataset, DbConnectionConfig, LabelObject, LengthLimit, Substr } from '../../types'
 import { resolveSourceText, serialText } from '../../types'
+import { decodeControlChars, encodeLineBreakTokens } from '../../../../shared/domain/datasource'
 import DataSourceEditor, { sourcePreview } from '../../dialogs/DataSourceEditor'
 import LText from '../i18n/LText'
 import { TabPanel, TabPanels } from '../../dialogs/Modal'
@@ -46,6 +47,8 @@ interface Props {
   substr?: Substr
   /** 单行文本对象：常量内容不允许换行。 */
   singleLine?: boolean
+  /** 单行文本常量内容里按回车 = 点击属性对话框的确认按钮。 */
+  onConfirm?: () => void
   onPatch: (patch: Partial<LabelObject>) => void
 }
 
@@ -80,6 +83,7 @@ export default function BarcodeSourcePage({
   lengthLimit,
   substr,
   singleLine = false,
+  onConfirm,
   onPatch
 }: Props) {
   const { language } = useI18n()
@@ -152,6 +156,9 @@ export default function BarcodeSourcePage({
   const previews = entries.map((entry) =>
     entry.kind === 'script' ? sourcePreview(entry) : (resolveSourceText(entry) || sourcePreview(entry))
   )
+  // 左侧列表/输入区按原版显示 `<CR><LF>` 记号；底部示例按解码后的正常换行展示。
+  const listPreviews = previews.map(encodeLineBreakTokens)
+  const examplePreviews = previews.map(decodeControlChars)
   const toolbarButton = { padding: '2px 0', textAlign: 'center', borderRadius: 4, border: '1px solid #D5D4CD', background: '#fff', color: '#4B5563', cursor: 'pointer', fontSize: 12, fontFamily: 'inherit' } as const
 
   return (
@@ -212,7 +219,7 @@ export default function BarcodeSourcePage({
                     </span>
                   )
                 })()}
-                <span data-testid={`source-entry-label-${i}`} style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{previews[i] || L('（空）')}</span>
+                <span data-testid={`source-entry-label-${i}`} style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{listPreviews[i] || L('（空）')}</span>
               </div>
             ))}
           </div>
@@ -239,6 +246,7 @@ export default function BarcodeSourcePage({
             sharedNames={sharedNames}
             keyboardLabels={keyboardLabels}
             singleLine={singleLine}
+            onConfirm={onConfirm}
           />
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
             <button
@@ -256,14 +264,14 @@ export default function BarcodeSourcePage({
       {/* —— 底部：示例 —— */}
       <fieldset style={{ border: '1px solid #D5D4CD', padding: '8px 10px 10px', margin: 0 }}>
         <legend style={{ fontSize: 12.5, padding: '0 4px' }}><LText text="示例"/></legend>
-        <div data-testid="source-example" style={{ minHeight: 44, maxHeight: 72, overflow: 'auto', fontSize: 12.5, lineHeight: 1.6, wordBreak: 'break-all' }}>
+        <div data-testid="source-example" style={{ minHeight: 44, maxHeight: 72, overflow: 'auto', fontSize: 12.5, lineHeight: 1.6, wordBreak: 'break-all', whiteSpace: 'pre-wrap' }}>
           {entries.map((_, i) => (
             <span
               key={i}
               data-testid={`source-example-part-${i}`}
               style={i === index ? { background: '#0A62C9', color: '#fff' } : undefined}
             >
-              {previews[i]}
+              {examplePreviews[i]}
             </span>
           ))}
           {current.kind === 'serial' && (

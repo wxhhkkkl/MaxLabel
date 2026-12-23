@@ -538,6 +538,15 @@ export function decodeControlChars(text: string): string {
   })
 }
 
+/** 多行文本里回车的显示记号（与原版数据源编辑框一致，画布/打印解码后按正常换行排版）。 */
+export const LINE_BREAK_TOKEN = '<CR><LF>'
+
+/** 把真实换行符统一编码成 `<CR><LF>` 记号，供数据源编辑框显示/保存。 */
+export function encodeLineBreakTokens(text: string): string {
+  if (!text) return text
+  return text.replace(/\r\n|\r|\n/g, LINE_BREAK_TOKEN)
+}
+
 function applyCut(text: string, cut?: CutType, n = 0): string {
   switch (cut) {
     case 'trimLeft': return text.replace(/^\s+/, '')

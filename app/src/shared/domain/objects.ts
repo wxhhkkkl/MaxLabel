@@ -167,9 +167,20 @@ export function isSingleLineText(text: Pick<TextObj, 'textType'>): boolean {
   return text.textType === undefined || text.textType === 'single'
 }
 
+/** 圆形文字的默认弧度：整圆 360°。 */
+export const DEFAULT_ARC_EXTENT_DEG = 360
+
 /** 单行文本值：去掉回车/换行符（含 <CR>/<LF> 解码后的字符），保证只占一行。 */
 export function singleLineTextValue(value: string): string {
   return value.replace(/[\r\n]+/g, '')
+}
+
+/**
+ * 横向多行文本：宽度由用户设定/拉伸，高度随折行自动计算，不能被纵向拉伸。
+ * 与渲染分支保持一致（`textType === 'multi' || lineWidth !== undefined` 走 Textbox）。
+ */
+export function isHorizontalMultilineText(text: Pick<TextObj, 'textType' | 'lineWidth' | 'vertical' | 'arc'>): boolean {
+  return !text.vertical && !text.arc && text.textType !== 'circle' && (text.textType === 'multi' || text.lineWidth !== undefined)
 }
 
 export interface BarcodeOptions {
@@ -298,9 +309,64 @@ export const BARCODE_HRI_LINE_HEIGHT = 1.1
  * 画布上柱体只占「框高 − 这一段」，打印指令也必须给文字让出同样的高度，
  * 否则打印出来的条码/数字会比画布整体偏下。
  */
-export function barcodeHumanTextBlockMm(style: { fontSize?: number }, options?: { humanOffsetMm?: number }): number {
+const EAN_UPC_SYMBOLOGIES = new Set(['ean13', 'ean8', 'upca', 'upce'])
+
+/** 是否走 EAN/UPC 标准人读文字布局（首位在静区、数字贴柱体、保护条延伸到文字区）。 */
+export function isEanUpcStandardHumanText(
+  symbology: string | undefined,
+  options?: { humanPosition?: string; inverse?: boolean }
+): boolean {
+  return Boolean(symbology && EAN_UPC_SYMBOLOGIES.has(symbology)) &&
+    options?.humanPosition !== 'above' &&
+    options?.humanPosition !== 'none' &&
+    options?.inverse !== true
+}
+
+/**
+ * 供人识读文字相对柱体的实际垂直偏移（毫米）。
+ * EAN/UPC 标准布局里数字始终贴住柱体、填满保护条脚区间，不受旧模板遗留的垂直偏移影响。
+ */
+export function barcodeHumanTextOffsetMm(
+  style: { symbology?: string },
+  options?: { humanOffsetMm?: number; humanPosition?: string; inverse?: boolean }
+): number {
+  if (isEanUpcStandardHumanText(style.symbology, options)) return 0
+  return Math.max(0, options?.humanOffsetMm ?? 0)
+}
+
+export function barcodeHumanTextBlockMm(
+  style: { fontSize?: number; symbology?: string },
+  options?: { humanOffsetMm?: number; humanPosition?: string; inverse?: boolean }
+): number {
   const fontSizeMm = style.fontSize ?? (8 * 25.4) / 72
-  return fontSizeMm * BARCODE_HRI_LINE_HEIGHT + Math.max(0, options?.humanOffsetMm ?? 0)
+  return fontSizeMm * BARCODE_HRI_LINE_HEIGHT + barcodeHumanTextOffsetMm(style, options)
+}
+
+/**
+ * 一维码 X 尺寸（或对象宽/高）变化时同步缩放供人识读文字：
+ * - 字号随 X 尺寸等比放大，让数字字组保持充满两侧保护条脚之间的区间；
+ * - 字宽按横向拉伸倍数缩放（纵向拉伸时反向补偿，避免单方向拉伸把字压扁/拉高）；
+ * - 对象框高度补上文字块的高度差，码高（柱体高度）保持不变。
+ */
+export function scaleBarcodeHri(
+  bar: BarcodeObj,
+  widthFactor: number,
+  heightFactor = 1
+): { fontSize: number; fontWidthScale: number; h: number } | null {
+  if (!(widthFactor > 0) || !(heightFactor > 0) || !Number.isFinite(widthFactor) || !Number.isFinite(heightFactor)) return null
+  if (Math.abs(widthFactor - 1) < 1e-6 && Math.abs(heightFactor - 1) < 1e-6) return null
+  // 文字大小跟随变化幅度更大的方向：横向拉宽（X 尺寸）时跟随宽度，拉伸/压缩高度时跟随高度，
+  // 角手柄等比拉伸时两者一致；忽略另一个方向因 0.1mm 吸附产生的极小抖动。
+  const scale = Math.abs(widthFactor - 1) >= Math.abs(heightFactor - 1) ? widthFactor : heightFactor
+  const oldFontSize = bar.fontSize ?? (8 * 25.4) / 72
+  const oldBlock = barcodeHumanTextBlockMm(bar, bar.barcodeOptions)
+  const fontSize = round2(Math.max(0.1, oldFontSize * scale))
+  if (Math.abs(fontSize - oldFontSize) < 1e-6 && Math.abs(widthFactor - 1) < 1e-6) return null
+  const newBlock = barcodeHumanTextBlockMm({ fontSize }, bar.barcodeOptions)
+  const oldWidthScale = bar.fontWidthScale ?? 1
+  const fontWidthScale = round2(Math.max(0.1, Math.min(10, oldWidthScale * widthFactor / scale)))
+  const h = round2(Math.max(0.1, (bar.h - oldBlock) * heightFactor + newBlock))
+  return { fontSize, fontWidthScale, h }
 }
 
 export interface RfidObj extends BaseObj {
