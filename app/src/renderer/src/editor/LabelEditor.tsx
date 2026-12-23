@@ -1287,11 +1287,9 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
     }
 
     // ---- 双击对象 → 属性（DOM 级可靠触发）----
-    const onDblClickDom = (ev: MouseEvent) => {
-      const fc = canvasRef.current
-      if (!fc) return
-      const pt = scenePointer(ev as any)
-      const allObjs = fc.getObjects()
+    const doubleClickHit = (ev: MouseEvent | TouchEvent) => {
+      const pt = scenePointer(ev)
+      const allObjs = canvas.getObjects()
       const modelId = modelObjectAt(pt, ev.altKey)
       let target = modelId
         ? findFabricObjectById(allObjs, modelId)?.root
@@ -1307,18 +1305,18 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
           }
         }
       }
-      if (!target && modelId) target = findFabricObjectById(allObjs, modelId)?.root
+      const id = modelId ?? (target as any)?.dataId
+      return { target, id: id && !String(id).startsWith('__') ? String(id) : null }
+    }
+
+    const openHitProperties = ({ target, id }: ReturnType<typeof doubleClickHit>) => {
+      const fc = canvasRef.current
+      if (!fc || !id) return
+      // Missing images can still be selected by their model frame.
       if (!target) {
-        // 模型里有对象、但画布上没有对应的 Fabric 对象（缺图/云图未下载/空分组）：
-        // 仍按对象双击处理，否则会被误判成空白双击并打开标签格式。
-        if (modelId && !modelId.startsWith('__')) {
-          fireDoubleClick(modelId)
-          return
-        }
-        fireBlankDoubleClick()
+        fireDoubleClick(id)
         return
       }
-
       // The dialog is opened from the same selection state as the property
       // command. Keeping Fabric selected prevents the modal close action from
       // visually losing the object that was just edited.
@@ -1328,10 +1326,55 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
         fc.setActiveObject(target)
         fc.requestRenderAll()
       }
-      const id = modelId ?? (target as any).dataId
-      if (id && !String(id).startsWith('__')) fireDoubleClick(String(id))
+      fireDoubleClick(id)
     }
-    rootRef.current?.addEventListener('dblclick', onDblClickDom)
+
+    const onDblClickDom = (ev: MouseEvent) => {
+      const hit = doubleClickHit(ev)
+      if (hit.id) openHitProperties(hit)
+      else fireBlankDoubleClick()
+    }
+    const root = rootRef.current
+    root?.addEventListener('dblclick', onDblClickDom)
+
+    // Fabric may suppress the compatibility mouse events after a touch.
+    // Observe the gesture without taking over Fabric's drag/selection handlers.
+    const surface = canvas.upperCanvasEl
+    type Tap = { x: number; y: number; at: number; id: string }
+    let contact: Tap | null = null
+    let previousTap: Tap | null = null
+    const resetTaps = () => { contact = previousTap = null }
+    const touchStart = (ev: TouchEvent) => {
+      if (ev.touches.length !== 1 || toolRef.current !== 'select') return resetTaps()
+      const { id } = doubleClickHit(ev)
+      if (!id || findModelObjectById(docRef.current.objects, id)?.type !== 'text') return resetTaps()
+      contact = { ...eventClientPoint(ev), at: ev.timeStamp, id }
+    }
+    const touchMove = (ev: TouchEvent) => {
+      if (!contact) return
+      const point = eventClientPoint(ev)
+      if (ev.touches.length > 1 || Math.hypot(point.x - contact.x, point.y - contact.y) > 10) resetTaps()
+    }
+    const touchEnd = (ev: TouchEvent) => {
+      const tap = contact
+      contact = null
+      if (!tap || ev.touches.length || toolRef.current !== 'select' || ev.timeStamp - tap.at > 350) return resetTaps()
+      const point = eventClientPoint(ev)
+      if (Math.hypot(point.x - tap.x, point.y - tap.y) > 10) return resetTaps()
+      const hit = doubleClickHit(ev)
+      if (hit.id !== tap.id) return resetTaps()
+      if (previousTap?.id === tap.id && ev.timeStamp - previousTap.at <= 400 &&
+          Math.hypot(tap.x - previousTap.x, tap.y - previousTap.y) <= 24) {
+        resetTaps()
+        openHitProperties(hit)
+      } else {
+        previousTap = { ...tap, at: ev.timeStamp }
+      }
+    }
+    surface.addEventListener('touchstart', touchStart, { passive: true })
+    surface.addEventListener('touchmove', touchMove, { passive: true })
+    surface.addEventListener('touchend', touchEnd, { passive: true })
+    surface.addEventListener('touchcancel', resetTaps, { passive: true })
 
     // ---- 双击的 Fabric 侧兜底 ----
     // 多行文本是 fabric 的 Textbox（继承 IText）：即使关掉了就地编辑，它仍会吃掉
@@ -1412,7 +1455,11 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
 
     return () => {
       canvas.off('contextmenu', onContextMenuFabric)
-      rootRef.current?.removeEventListener('dblclick', onDblClickDom)
+      root?.removeEventListener('dblclick', onDblClickDom)
+      surface.removeEventListener('touchstart', touchStart)
+      surface.removeEventListener('touchmove', touchMove)
+      surface.removeEventListener('touchend', touchEnd)
+      surface.removeEventListener('touchcancel', resetTaps)
       canvas.off('mouse:dblclick', onDblClickFabric)
       canvas.dispose()
       canvasRef.current = null
