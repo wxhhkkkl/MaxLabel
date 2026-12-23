@@ -368,12 +368,13 @@ export async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi:
       : await rasterizeTextMonoForPrint(text, primitive.value, dpi, onQualityWarning)
     if (native) return clipMonoBitmap(native, clip, dpi)
   }
-  // Plain linear symbols use the encoder's dot grid too. Keep the existing
-  // layout for custom human-readable text and transformed symbols.
+  // Rasterize linear symbols together with their human-readable text only once.
   const linear = gdi && object.type === 'barcode' && !TWO_DIMENSIONAL_SYMBOLOGIES.has(object.symbology) &&
-    !object.showText && !object.reverse && !object.barcodeOptions?.inverse
+    !object.reverse && !object.barcodeOptions?.inverse
+  const turns = Math.round(object.rotation / 90)
+  const rightAngle = linear && Math.abs(object.rotation - turns * 90) < 0.001
   if (object.type === 'barcode' && (linear || TWO_DIMENSIONAL_SYMBOLOGIES.has(object.symbology)) &&
-    Math.abs(object.rotation) < 0.001 && object.flipX !== true && object.flipY !== true &&
+    (rightAngle || Math.abs(object.rotation) < 0.001) && object.flipX !== true && object.flipY !== true &&
     (!object.colorChange || object.colorChange.mode === 'fixed')) {
     // 二维码：按打印 DPI 直接生成（模组 = 整数点），码区对齐对象框，人读文字在框外。
     const bar = withPrinterDisplayFont(object, printer)
@@ -416,17 +417,36 @@ export async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi:
         onQualityWarning?.(qrOutsideLabelWarning(overflow, (scene.labelCells?.length ?? 0) > 1))
       }
     }
-    applyPrintableMask(rendered.canvas, {
-      x: originXmm,
-      y: originYmm,
-      w: snap(rendered.canvas.width / dpm),
-      h: snap(rendered.canvas.height / dpm)
-    }, dpi, scene)
-    // 负坐标的 BITMAP 在打印机上不合法（会被丢弃或画到标签外）：
-    // 靠边放置的码 + 比码宽的人读文字会把图片拉到负坐标，这里按需裁掉越界的那一边。
     let canvas = rendered.canvas
     let originX = originXmm
     let originY = originYmm
+    const quarter = ((turns % 4) + 4) % 4
+    if (quarter) {
+      // Rotate about the model centre, including any asymmetric HRI margins.
+      const cos = [1, 0, -1, 0][quarter]
+      const sin = [0, 1, 0, -1][quarter]
+      const rotated = document.createElement('canvas')
+      rotated.width = sin ? canvas.height : canvas.width
+      rotated.height = sin ? canvas.width : canvas.height
+      const ctx = rotated.getContext('2d')
+      if (!ctx) throw new Error('无法创建一维码打印点阵')
+      const tx = cos < 0 || sin > 0 ? rotated.width : 0
+      const ty = cos < 0 || sin < 0 ? rotated.height : 0
+      ctx.imageSmoothingEnabled = false
+      ctx.setTransform(cos, sin, -sin, cos, tx, ty)
+      ctx.drawImage(canvas, 0, 0)
+      const cx = bar.x + bar.w / 2
+      const cy = bar.y + bar.h / 2
+      const dx = symbolLeftMm - rendered.symbolLeftPx / dpm - cx
+      const dy = bar.y - rendered.symbolTopPx / dpm - cy
+      originX = snap(cx + cos * dx - sin * dy - tx / dpm)
+      originY = snap(cy + sin * dx + cos * dy - ty / dpm)
+      canvas = rotated
+    }
+    applyPrintableMask(canvas, {
+      x: originX, y: originY, w: canvas.width / dpm, h: canvas.height / dpm
+    }, dpi, scene)
+    // Crop negative coordinates before sending the bitmap to the printer.
     const cropLeft = Math.max(0, Math.round(-originX * dpm))
     const cropTop = Math.max(0, Math.round(-originY * dpm))
     const cropRight = 0
