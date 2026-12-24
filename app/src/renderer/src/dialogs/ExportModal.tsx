@@ -87,7 +87,8 @@ export default function ExportModal({ doc, selectedObj, onClose, onHelp, allowSc
   const [zoom, setZoom] = useState(3)
   const [margin, setMargin] = useState(0)
   const [marginTb, setMarginTb] = useState(0)
-  const [reduction, setReduction] = useState(0)
+  const [reduction, setReduction] = useState<number | undefined>()
+  const exportReduction = (obj: BarcodeObj) => reduction ?? (obj.symbology === 'datamatrix' ? obj.reductionMm ?? 0 : 0)
   const [useFor, setUseFor] = useState<'print' | 'screen'>('screen')
   const [prefix, setPrefix] = useState('')
   const [naming, setNaming] = useState<'content_serial' | 'content' | 'serial'>('serial')
@@ -113,7 +114,7 @@ export default function ExportModal({ doc, selectedObj, onClose, onHelp, allowSc
     const effDpi = useFor === 'screen' ? 96 : dpi
     const marginMm = margin * 25.4 / effDpi
     const marginTopBottomMm = marginTb * 25.4 / effDpi
-    const png = await barcodeToDataURLEx(obj.symbology, text, obj.h, { humanTextStyle: obj, dpi: effDpi, zoom, marginMm, marginTopBottomMm, showText: obj.showText, barcodeOptions: (obj as { barcodeOptions?: import('../types').BarcodeOptions }).barcodeOptions, reductionMm: reduction, moduleWidthMm: (obj as { moduleWidthMm?: number }).moduleWidthMm, wideRatio: (obj as { wideRatio?: number }).wideRatio, widthMm: obj.w })
+    const png = await barcodeToDataURLEx(obj.symbology, text, obj.h, { humanTextStyle: obj, dpi: effDpi, zoom, marginMm, marginTopBottomMm, showText: obj.showText, barcodeOptions: (obj as { barcodeOptions?: import('../types').BarcodeOptions }).barcodeOptions, reductionMm: exportReduction(obj), moduleWidthMm: (obj as { moduleWidthMm?: number }).moduleWidthMm, wideRatio: (obj as { wideRatio?: number }).wideRatio, widthMm: obj.w })
     return { dataUrl: targetFormat === 'bmp' ? await toBmpDataUrl(png, t('export.invalidImageSize'), t('export.previewDecode')) : png, text }
   }
 
@@ -168,7 +169,7 @@ export default function ExportModal({ doc, selectedObj, onClose, onHelp, allowSc
         for (let i = 0; i < scenes.length; i++) {
           const text = resolvedBarcodeText(scenes[i], obj)
           if (!text) { skipped++; continue }
-          const png = await barcodeToDataURLEx(obj.symbology, text, obj.h, { humanTextStyle: obj, dpi: useFor === 'screen' ? 96 : dpi, zoom, marginMm: margin * 25.4 / (useFor === 'screen' ? 96 : dpi), marginTopBottomMm: marginTb * 25.4 / (useFor === 'screen' ? 96 : dpi), showText: obj.showText, barcodeOptions: (obj as { barcodeOptions?: import('../types').BarcodeOptions }).barcodeOptions, reductionMm: reduction, moduleWidthMm: (obj as { moduleWidthMm?: number }).moduleWidthMm, wideRatio: (obj as { wideRatio?: number }).wideRatio, widthMm: obj.w })
+          const png = await barcodeToDataURLEx(obj.symbology, text, obj.h, { humanTextStyle: obj, dpi: useFor === 'screen' ? 96 : dpi, zoom, marginMm: margin * 25.4 / (useFor === 'screen' ? 96 : dpi), marginTopBottomMm: marginTb * 25.4 / (useFor === 'screen' ? 96 : dpi), showText: obj.showText, barcodeOptions: (obj as { barcodeOptions?: import('../types').BarcodeOptions }).barcodeOptions, reductionMm: exportReduction(obj), moduleWidthMm: (obj as { moduleWidthMm?: number }).moduleWidthMm, wideRatio: (obj as { wideRatio?: number }).wideRatio, widthMm: obj.w })
           const dataUrl = format === 'bmp' ? await toBmpDataUrl(png, t('export.invalidImageSize'), t('export.previewDecode')) : png
           const name = barcodeExportFilename({ text, index: i, count: scenes.length, naming, prefix, format, objectIndex, objectCount: barcodeObjs.length })
           items.push({ name, dataUrl })
@@ -245,7 +246,7 @@ export default function ExportModal({ doc, selectedObj, onClose, onHelp, allowSc
                 </select>
               </FormField>
               <FormField label={t('export.reduction')}>
-                <input data-testid="barcode-export-reduction" type="number" min={0} step={0.1} value={reduction} onChange={(e) => setReduction(Math.max(0, parseFloat(e.target.value) || 0))} style={numStyle} />
+                <input data-testid="barcode-export-reduction" type="number" min={0} step={0.1} value={barcodeObjs.length === 1 ? exportReduction(barcodeObjs[0]) : reduction ?? 0} onChange={(e) => setReduction(Math.max(0, parseFloat(e.target.value) || 0))} style={numStyle} />
               </FormField>
               {useFor === 'print' && <FormField label={t('export.targetDpi')}><select data-testid="barcode-export-dpi" value={dpi} onChange={(e) => setDpi(parseInt(e.target.value, 10))} style={selStyle}><option value={203}>203 DPI</option><option value={300}>300 DPI</option><option value={600}>600 DPI</option></select></FormField>}
               <FormField label={t('export.marginX')}><input data-testid="barcode-export-margin-x" type="number" min={0} step={1} value={margin} onChange={(e) => setMargin(Math.max(0, parseFloat(e.target.value) || 0))} style={numStyle} /></FormField>

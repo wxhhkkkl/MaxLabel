@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
 /** 缩减量：上限 = 最细条宽 − 5mil，只缩黑条。 */
-async function writeFixture(path: string, xSizeMil: number, mediaType: 0 | 1 | 2 = 1): Promise<void> {
+async function writeFixture(path: string, xSizeMil: number, mediaType: 0 | 1 | 2 = 1, symbology = 'code128'): Promise<void> {
   await writeFile(path, JSON.stringify({
     format: 'maxlabel-msdx',
     version: 3,
@@ -24,7 +24,7 @@ async function writeFixture(path: string, xSizeMil: number, mediaType: 0 | 1 | 2
         w: 50,
         h: 15,
         rotation: 0,
-        symbology: 'code128',
+        symbology,
         showText: true,
         fontFamily: 'Arial',
         fontSize: 2.8,
@@ -108,7 +108,7 @@ test('X=20mil（203dpi 实际 19.70）缩减阶梯 0/5/10，选 5mil 后黑条�
   }
 })
 
-test('卷筒介质不显示缩减量', async () => {
+test('Code 128 卷筒介质不显示缩减量', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'maxlabel-barcode-reduction-'))
   const path = join(dir, 'reduction.msdx')
   await writeFixture(path, 10, 0)
@@ -158,3 +158,28 @@ test('X=20mil 在 203dpi（实际 19.70）阶梯为 0/5/10mil', async () => {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined)
   }
 })
+
+for (const mediaType of [0, 1, 2] as const) {
+  test(`DM 码在${['卷筒', '平张', '条幅'][mediaType]}介质下可设置并保留缩减量`, async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'maxlabel-dm-reduction-'))
+    const path = join(dir, 'dm.msdx')
+    await writeFixture(path, 25, mediaType, 'datamatrix')
+    const launched = await launchApp({ MAXLABEL_OPEN_PATH: path })
+    const w = launched.window
+    try {
+      await openBarcodeProps(w)
+      const reduction = w.getByTestId('barcode-reduction')
+      await expect(reduction).toBeVisible()
+      await reduction.selectOption('5')
+      await w.getByTestId('object-props-ok').click()
+      await expect(w.getByTestId('object-props-dialog')).toBeHidden()
+      await expect(w.getByTestId('layer-object-row').first()).toHaveAttribute('data-selected', 'true')
+      await w.keyboard.press('Alt+Enter')
+      await w.getByTestId('object-props-tab-barcode').click()
+      await expect(reduction).toHaveValue('5')
+    } finally {
+      await launched.close()
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+    }
+  })
+}

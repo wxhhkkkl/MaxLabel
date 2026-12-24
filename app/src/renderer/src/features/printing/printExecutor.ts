@@ -23,6 +23,7 @@ import { effectiveStartLabel } from './startSlot'
 import type { DocTab } from '../workspace/useDocumentWorkspace'
 import { hasWeighSources, resolveWeights, ScaleResolutionError, scaleErrorMessage } from '../scale/resolveWeights'
 import { findInvalidBarcodeRecords, recordIndicesSkippingInvalid, type BarcodePreflightIssue } from './barcodePreflight'
+import { missingPrintBinding } from '../../../../shared/print/databaseBindings'
 import { checkPrintSerialBounds } from '../../../../shared/print/serialBounds'
 
 export interface PrintAdvancedOptions {
@@ -319,6 +320,15 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       return false
     }
 
+    // Never turn an editor sample into production data, even on a later batch.
+    if (!test) {
+      const missing = missingPrintBinding(compiled, printDoc.datasets ?? {}, datasetView.name, executablePlan.records)
+      if (missing) {
+        deps.setStatus(tr('print.status.missingBinding', missing))
+        return false
+      }
+    }
+
     // Read once per logical label in the final plan after copy and count rules.
     if (!scaleValues && hasWeighSources(printDoc, options.printNonPrintable)) {
       deps.setStatus(tr('scale.reading'))
@@ -448,7 +458,7 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
         sheets: sheets(),
         native: nativeGdiPrintEnabled(),
         checkActive: () => assertPrintActive(signal),
-        buildNative: (sheet) => buildGdiPrintJob([sheet], printer, pageSize),
+        buildNative: (sheet) => buildGdiPrintJob([sheet], printer, pageSize, reportQualityWarning),
         async render({ scene, copies }) {
           const rendered = await renderDriverPage(printDoc, {
             dpi: printer.dpi, printer, layout, scene, includeSuppressed: options.printNonPrintable,

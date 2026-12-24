@@ -105,6 +105,10 @@ describe.skipIf(process.platform !== 'win32')('Windows native print binaries', (
       const previewText = (op: Record<string, unknown>) => preview({
         printerName: 'Test', widthMm: 60, heightMm: 16, pages: [{ ops: [op as never] }]
       })
+      const multi = { text: '中文 AA\n第二行', wrap: true, fontSizePt: 8 }
+      expect(previewText(textOp({ ...multi, lineSpacingMm: 2 }))).not.toBe(previewText(textOp(multi)))
+      expect(previewText(textOp({ ...multi, lineSpacing: 1.5 }))).not.toBe(previewText(textOp(multi)))
+      expect(previewText(textOp({ ...multi, charSpacingMm: 1 }))).not.toBe(previewText(textOp(multi)))
       const single = previewText(textOp())
       expect(previewText(textOp({ wrap: true }))).toBe(single)
       expect(previewText(textOp({ fontFamily: 'Arial', text: 'Bold Test 123' }))).not.toBe(
@@ -115,6 +119,10 @@ describe.skipIf(process.platform !== 'win32')('Windows native print binaries', (
     })
     it.skipIf(!existsSync(exe) && !process.env.CI)(arch + ' renders RGB color image data in preview', () => {
       const mono = monochrome()
+      const code = (xMm: number) => preview({ printerName: 'Test', widthMm: 4, heightMm: 2,
+        pages: [{ ops: [{ ...mono, barcode: true, xMm, yMm: 0, wMm: 1, hMm: 0.125 }] }] })
+      expect(code(1.04)).toBe(code(1))
+      expect(code(1.11)).not.toBe(code(1))
       const single = (colorDataUrl?: string) => ({
         printerName: 'Test', widthMm: 1, heightMm: 0.125,
         pages: [{ ops: [{ ...mono, xMm: 0, yMm: 0, wMm: 1, hMm: 0.125, ...(colorDataUrl ? { colorDataUrl } : {}) }] }]

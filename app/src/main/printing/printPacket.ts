@@ -1,7 +1,7 @@
 import { MAX_GDI_OPS_PER_JOB } from '../../shared/print/limits'
 import type { GdiOp, GdiPrintJob } from '../../shared/print/gdiPrint'
 
-// MLP2, little endian. All lengths are byte counts, including UTF-16 terminators.
+// MLP3, little endian. All lengths are byte counts, including UTF-16 terminators.
 // Keep the order in sync with native/print/{main.cpp,draw.h,protocol.h}.
 class Packet {
   private chunks: Buffer[] = []
@@ -36,7 +36,7 @@ class Packet {
   }
 
   constructor(kind: 1 | 2, destination: string) {
-    this.uint(0x32504c4d)
+    this.uint(0x33504c4d)
     this.uint(kind)
     this.text(destination)
   }
@@ -71,7 +71,7 @@ function encodeOp(out: Packet, op: GdiOp) {
     out.floats(...dash)
     return
   }
-  out.uint({ text: 1, ellipse: 3, rect: 4, image: 5 }[op.kind])
+  out.uint(op.kind === 'image' && op.barcode ? 6 : { text: 1, ellipse: 3, rect: 4, image: 5 }[op.kind])
   out.floats(op.xMm, op.yMm, op.wMm, op.hMm)
   if (op.kind === 'image') {
     // Only accept the top-down monochrome format produced by gdiJob.ts.
@@ -107,6 +107,7 @@ function encodeOp(out: Packet, op: GdiOp) {
     out.uint((op.bold ? 1 : 0) | (op.italic ? 2 : 0) | (op.underline ? 4 : 0) | (op.strikeout ? 8 : 0))
     out.uint(op.align === 'center' ? 1 : op.align === 'right' ? 2 : 0)
     out.uint(op.wrap ? 1 : 0)
+    out.floats(op.lineSpacingMm ?? -1, op.lineSpacing ?? 1)
   } else {
     out.floats(op.strokeWidthMm)
     out.uint(op.filled ? 1 : 0)

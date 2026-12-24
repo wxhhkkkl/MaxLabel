@@ -81,7 +81,9 @@ static void gdi(Reader& in, WCHAR* name, bool dryRun, bool probe) {
             drawing::check(g.GetLastStatus());
             drawing::page(g, in, width, height, rotate,
                 GetDeviceCaps(dc, HORZRES) * 25.4f / GetDeviceCaps(dc, LOGPIXELSX),
-                GetDeviceCaps(dc, VERTRES) * 25.4f / GetDeviceCaps(dc, LOGPIXELSY), colorDevice);
+                GetDeviceCaps(dc, VERTRES) * 25.4f / GetDeviceCaps(dc, LOGPIXELSY), colorDevice,
+                GetDeviceCaps(dc, PHYSICALOFFSETX) * 25.4f / GetDeviceCaps(dc, LOGPIXELSX),
+                GetDeviceCaps(dc, PHYSICALOFFSETY) * 25.4f / GetDeviceCaps(dc, LOGPIXELSY));
         }
         stage("EndPage");
         if (EndPage(dc) <= 0) fail("EndPage", GetLastError());
@@ -113,7 +115,7 @@ extern "C" void mainCRTStartup() {
     if (!buffer) fail("memory");
     receive(buffer, size);
     Reader in{buffer, size};
-    if (in.number() != 0x32504c4d) fail("version");
+    if (in.number() != 0x33504c4d) fail("version");
     const DWORD kind = in.number();
     auto name = in.text();
     if (!*name) fail("destination");
