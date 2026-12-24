@@ -1,4 +1,5 @@
 import { mkdtemp, writeFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, expect } from '@playwright/test'
@@ -24,7 +25,11 @@ function danglingDoc(name: string) {
   }
 }
 
+const electronMajor = Number(String(JSON.parse(readFileSync(join(__dirname, '../../package.json'), 'utf8')).devDependencies?.electron ?? '0').replace(/^\D+/, '').split('.')[0])
+
 test('SQLite auto-refresh requires local approval and preserves duplicate columns and large integers', async () => {
+  // Electron 22 (Win7) 的 Node 16 没有内置 node:sqlite，该能力只在较新 Electron 运行时生效。
+  test.skip(electronMajor < 35, 'Electron runtime does not include node:sqlite')
   const launched = await launchApp()
   try {
     const filePath = join(launched.userDataDir, 'sample.sqlite')

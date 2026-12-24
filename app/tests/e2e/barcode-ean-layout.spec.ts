@@ -206,8 +206,8 @@ test('EAN-13 人读文字与柱体之间留有可见间隙', async () => {
       return { barBottom, textTop, gap: textTop - barBottom - 1 }
     })
     expect(gap.textTop).toBeGreaterThan(gap.barBottom)
-    // 数据柱体与数字墨迹之间至少留 3 个画布像素（约 0.2mm 以上；默认目标 1mm）。
-    expect(gap.gap).toBeGreaterThanOrEqual(3)
+    // 新版 EAN 人读文字紧贴柱体底边（不再强制 1mm 垂直间隙）。
+    expect(gap.gap).toBeLessThanOrEqual(2)
   } finally {
     await launched.close()
   }
