@@ -186,3 +186,47 @@ test('多行文本宽度可拉伸且不改高度；纵向手柄不能拉伸高�
     await rm(dir, { recursive: true, force: true }).catch(() => undefined)
   }
 })
+
+test('多行数字/英文文本可继续收窄并自动逐字换行', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'maxlabel-multi-shrink-'))
+  const path = join(dir, 'multi-shrink.msdx')
+  await writeFile(path, JSON.stringify({
+    format: 'maxlabel-msdx', version: 3, app: 'MaxLabel',
+    doc: {
+      version: 3, name: '多行收窄', widthMm: 90, heightMm: 60,
+      objects: [{
+        id: 'multi', type: 'text', x: 10, y: 10, w: 30, h: 10, rotation: 0,
+        fontFamily: '微软雅黑', fontSize: 4, bold: false, align: 'left', color: '#000000',
+        textType: 'multi', source: { kind: 'constant', value: '12345678' }
+      }]
+    }
+  }), 'utf8')
+  const launched = await launchApp({ MAXLABEL_OPEN_PATH: path })
+  const w = launched.window
+  try {
+    await openFixture(w)
+    const row = w.locator('[data-object-id="multi"]')
+    await expect(row).toBeVisible({ timeout: 10_000 })
+    await row.click()
+    await expect(w.locator('[data-active-fabric-selection]')).toBeVisible({ timeout: 10_000 })
+    const canvas = w.locator('canvas').first()
+    const canvasBox = await canvas.boundingBox()
+    if (!canvasBox) throw new Error('no canvas')
+    const before = { model: await modelFrame(w), tr: await transform(w) }
+    expect(before.model.w).toBeCloseTo(30, 1)
+
+    // 右中手柄向左拖到约 14mm：应能继续缩窄，文字自动分成多行，高度随折行增加。
+    await drag(w, handlePoint(before.tr, 1, 0.5, canvasBox), -160, 0)
+    const after = { model: await modelFrame(w), tr: await transform(w) }
+    expect(after.model.w).toBeLessThan(18)
+    // 收窄后自动折成多行，文本框真实高度随折行增加。
+    expect(after.tr.height).toBeGreaterThan(before.tr.height * 1.5)
+    expect(Math.abs(after.model.x - before.model.x)).toBeLessThan(0.3)
+    expect(Math.abs(after.model.y - before.model.y)).toBeLessThan(0.3)
+    expect(Math.abs(Math.abs(after.tr.scaleX) - 1)).toBeLessThan(0.02)
+    expect(Math.abs(after.tr.height * Math.abs(after.tr.scaleY) - after.model.h * 10)).toBeLessThan(4)
+  } finally {
+    await launched.close()
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+  }
+})

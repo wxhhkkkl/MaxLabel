@@ -13,6 +13,7 @@ import { DEFAULT_ARC_EXTENT_DEG, LINE_DASH_PRESETS, TWO_DIMENSIONAL_SYMBOLOGIES,
 import { resolveSourceText } from '../../../shared/domain/datasource'
 import { sourcePreview } from './DataSourceEditor'
 import { SHAPE_CATEGORIES, SHAPE_LABELS, type RectShape } from '../../../shared/domain/shapes'
+import { displayedTextDock, textAlignForDock, textDockForAlign, type TextAlignValue, type TextDockValue } from '../features/object-properties/textAlignment'
 
 /** 真机「文字属性 → 字体」页「大小(&P)」下拉的 31 项（round-57 用 Probe-ProbeCombos
  *  逐项读回）：前 16 项是磅值，后面是中文号数；选项 value 仍用磅值，避免影响既有断言。 */
@@ -803,6 +804,8 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
     : null
   /** 真机「文本」页 `类型` 组当前选中的单选（默认单行 —— 与真机 dump 的现场态一致） */
   const textKind = (textObj as { textType?: 'single' | 'multi' | 'circle' } | null)?.textType ?? 'single'
+  const textAlignValue = (((textObj as { align?: string } | null)?.align ?? 'left') as TextAlignValue)
+  const textDockValue = displayedTextDock(textAlignValue, (textObj as { textDock?: TextDockValue } | null)?.textDock)
   const textVertical = (textObj as { vertical?: boolean } | null)?.vertical === true
   /** 单行「撑满」的边框就是对象框宽度，行宽度可调（帮助 label_object_page_text.html）；
    *  其它单行状态按真机 dump 保持禁用；多行行宽度是折行宽度。 */
@@ -1305,7 +1308,21 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                   {/* 圆形文字沿圆周排布，没有水平对齐；属性页不提供该功能。 */}
                   {textKind !== 'circle' && (
                     <FormField label="水平对齐(&A):">
-                      <select data-testid="text-align" accessKey="a" data-access-suffix="(A)" value={(textObj as { align?: string }).align ?? 'left'} onChange={(e) => onPatch({ align: e.target.value } as never)} style={selStyle}>
+                      <select
+                        data-testid="text-align"
+                        accessKey="a"
+                        data-access-suffix="(A)"
+                        value={textAlignValue}
+                        onChange={(e) => {
+                          const nextAlign = e.target.value as TextAlignValue
+                          // 单行「撑满」保留已有停靠（两端/左/中/右是撑满的子选项）；
+                          // 多行与切换对齐时同步文本停靠。
+                          const keepSingleJustifyDock = textKind === 'single' && nextAlign === 'justify'
+                            && textAlignValue === 'justify' && textObj.textDock !== undefined && textObj.textDock !== 'both'
+                          onPatch({ align: nextAlign, ...(keepSingleJustifyDock ? {} : { textDock: textDockForAlign(nextAlign) }) } as never)
+                        }}
+                        style={selStyle}
+                      >
                         <option value="left"><LText text="左对齐"/></option>
                         <option value="center"><LText text="居中"/></option>
                         <option value="right"><LText text="右对齐"/></option>
@@ -1388,7 +1405,20 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                       单行撑满同样可以选两端/左侧/右侧/居中（短文本按停靠摆放，两端补字间距）。 */}
                   {(textKind === 'multi' || (textKind !== 'circle' && textObj.align === 'justify')) && (
                     <FormField label="文字停靠(&P)">
-                      <select data-testid="text-dock" accessKey="p" data-access-suffix="(P)" value={textObj.textDock ?? 'both'} onChange={(e) => onPatch({ textDock: e.target.value as TextObj['textDock'] })} style={selStyle}>
+                      <select
+                        data-testid="text-dock"
+                        accessKey="p"
+                        data-access-suffix="(P)"
+                        value={textDockValue}
+                        onChange={(e) => {
+                          const dock = e.target.value as TextDockValue
+                          // 单行撑满下停靠是其子选项，保留 align=justify；多行停靠与对齐方式双向同步。
+                          onPatch(textKind === 'single'
+                            ? { textDock: dock } as never
+                            : { textDock: dock, align: textAlignForDock(dock) } as never)
+                        }}
+                        style={selStyle}
+                      >
                         <option value="both"><LText text="两端"/></option>
                         <option value="left"><LText text="左侧"/></option>
                         <option value="center"><LText text="中间"/></option>

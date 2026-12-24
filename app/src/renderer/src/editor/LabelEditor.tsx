@@ -12,6 +12,7 @@ import { OUTSIDE_LABEL_MARGIN_MM, computeEditorViewport, outsideRingPath } from 
 import { findObjectById, flattenObjects, isHorizontalMultilineText } from '../../../shared/domain/objects'
 import { shapeIsOpen, shapePath, type RectShape } from '../../../shared/domain/shapes'
 import { constrainFabricResize, fixedResizePoint } from '../features/editor/resizeBehavior'
+import { usesLiveTimeSource } from '../features/editor/liveTime'
 import { isSquareMatrixCode } from './barcodeTypes'
 import { isObjectLocked, isObjectVisible, orderedObjects } from '../../../shared/domain/layers'
 import { NATIVE_TEXT_SMALL_MM, nativeTextApplies } from '../../../shared/print/nativeText'
@@ -704,6 +705,8 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
           })
           target.set({ scaleX: result.scaleX, scaleY: result.scaleY })
         }
+        // Textbox 的折行高度要立刻重算，下面的顶边补偿才能按新高度找回原位。
+        ;(target as { initDimensions?: () => void }).initDimensions?.()
         target.setCoords()
         const baseline = resizeBaselineRef.current
         if (baseline && baseline.id === String(id)) {
@@ -765,7 +768,31 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
       const fc = canvasRef.current
       if (!fc) return
       const active = fc.getActiveObject()
-      if (active) publishFabricTransform(active)
+      if (active) {
+        // Fabric 的 wrapWithFixedAnchor 会在 scaling 事件之后按控制点原点复位位置；
+        // 多行文本收窄时高度会变，纵向中点固定会把顶边带跑。这里在落盘前按拖动基线
+        // 重新钉住顶边（左右把手分别钉住对侧边），再发布最终几何。
+        const baseline = resizeBaselineRef.current
+        const activeId = String((active as { dataId?: string }).dataId ?? '')
+        if (baseline && baseline.id === activeId) {
+          const model = findModelObjectById(docRef.current.objects, baseline.id)
+          if (model?.type === 'text' && isHorizontalMultilineText(model)) {
+            ;(active as { initDimensions?: () => void }).initDimensions?.()
+            active.setCoords()
+            const rect = active.getBoundingRect()
+            const leftHandle = baseline.corner === 'ml' || baseline.corner === 'tl' || baseline.corner === 'bl'
+            const dx = leftHandle ? baseline.left + baseline.width - (rect.left + rect.width) : baseline.left - rect.left
+            const dy = baseline.top - rect.top
+            active.set({
+              left: Number(active.left ?? 0) + dx,
+              top: Number(active.top ?? 0) + dy
+            })
+            active.setCoords()
+          }
+          resizeBaselineRef.current = null
+        }
+        publishFabricTransform(active)
+      }
       suppressRedrawRef.current = true
       const objs = docRef.current.objects.map((o) => {
         const fo = fc.getObjects().find((x) => (x as any).dataId === o.id)
@@ -777,6 +804,8 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
         }
         const next = syncFromFabric(o, fo, scale)
         if (Math.abs(next.w - o.w) > 1e-6 || Math.abs(next.h - o.h) > 1e-6) staleBoxRef.current.add(o.id)
+        // 时间数据源的文本在拖动/缩放/旋转结束后按当前时间重绘，不能沿用旧缓存字形。
+        if (usesLiveTimeSource(o)) staleBoxRef.current.add(o.id)
         return next
       })
       onSyncRef.current?.(objs)

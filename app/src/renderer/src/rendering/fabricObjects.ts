@@ -75,16 +75,13 @@ export function withPrinterDisplayFont<T extends { printerFont?: string; fontFam
 const FABRIC_TEXT_FONT_SIZE_MULT = 1
 
 /**
- * 含中日韩字符的文本按「逐字断行」排版。
- * fabric 的 Textbox 默认只在空格处断词：一整行中文没有空格时会被当成一个超长单词，
- * 按 max(desiredWidth, 最长单词) 放宽折行宽度，结果一行冲出对象框（现场
- * `京东面条.lsdx` 的「过敏原信息…」）。开启 splitByGrapheme 后中文按字折行，
- * 行数与 LabelShop 的 RichEdit 一致。
+ * 多行文本统一按「逐字断行」排版。
+ * fabric 的 Textbox 默认只在空格处断词：中文没有空格或英文/数字长串会被当成超长单词，
+ * 按 max(desiredWidth, 最长单词) 放宽折行宽度，结果一行冲出对象框、宽度也拉不窄。
+ * 开启 splitByGrapheme 后按字素折行，行数与 LabelShop 的 RichEdit 一致。
  */
-const CJK_TEXT = /[⺀-鿿豈-﫿぀-ヿ가-힯＀-￯]/
-
-function wrapsByGrapheme(text: string): boolean {
-  return CJK_TEXT.test(text)
+function wrapsByGrapheme(_text: string): boolean {
+  return true
 }
 
 /**
@@ -137,6 +134,7 @@ export function fitTextObjectFrame<T extends LabelObject>(object: T, ctx?: DataC
     const probe = new fabric.Textbox(textContent, {
       ...options,
       width: (wrapWidth / wrapWidthScale) * PX_PER_MM,
+      minWidth: 1,
       splitByGrapheme: wrapsByGrapheme(textContent)
     } as never)
     const h = round2(Math.max(0.1, probe.height / PX_PER_MM))
@@ -872,6 +870,7 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
         ? new TextCtor(displayText, {
             ...textOptions,
             width: ((o.lineWidth ?? o.w) / wrapWidthScale) * sc,
+            minWidth: 1,
             // 中文没有空格，fabric 默认的按词折行会把整行当成长单词而放弃折行。
             splitByGrapheme: wrapsByGrapheme(displayText)
           } as never)
