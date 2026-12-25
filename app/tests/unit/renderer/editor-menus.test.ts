@@ -27,6 +27,24 @@ function item(items: MenuItem[], label: string): MenuItem {
 }
 
 describe('editor menu structure', () => {
+  it('provides icons for every title, command and submenu in both languages', () => {
+    const check = (items: MenuItem[]) => {
+      for (const entry of items) {
+        if (!entry.divider) expect(entry.icon, entry.label).toBeDefined()
+        if (entry.children) check(entry.children)
+      }
+    }
+    for (const language of ['zh-CN', 'en-US'] as const) {
+      for (const isStart of [false, true]) {
+        const deps = menuDeps({ language, isStart, recents: [{ name: 'sample.msdx' }] })
+        for (const menu of buildAppMenus(deps).sections) {
+          expect(menu.icon, menu.title).toBeDefined()
+          check(menu.items)
+        }
+      }
+    }
+  })
+
   it('keeps the 原版 sections in order for documents and the start page', () => {
     expect(buildAppMenus(menuDeps()).sections.map((s) => s.title)).toEqual(SECTION_TITLES)
     expect(buildAppMenus(menuDeps({ isStart: true })).sections.map((s) => s.title)).toEqual(SECTION_TITLES)
