@@ -82,6 +82,14 @@
     "win": {
       "extraResources": [{ "from": "native/bin/${arch}/MaxLabelPrint.exe", "to": "MaxLabelPrint.exe" }],
       "icon": "build/icon.png",
+      "fileAssociations": [
+        {
+          "ext": "msdx",
+          "name": "MaxLabel.Template",
+          "description": "MaxLabel 标签模板",
+          "icon": "msdx.ico"
+        }
+      ],
       "target": [
         {
           "target": "nsis",

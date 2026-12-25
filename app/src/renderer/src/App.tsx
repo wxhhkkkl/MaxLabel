@@ -1414,6 +1414,12 @@ export default function App() {
     }
   }
 
+  useEffect(() => {
+    void window.maxlabel.takeStartupTemplatePath().then(path => {
+      if (path) return handleOpenRecent({ name: path, path })
+    }).catch(err => setStatus(tr('status.recentOpenFailed', { message: localizedError(err) })))
+  }, [])
+
   /** 打开模板库/开始页模板库卡片中的模板 */
   const openLibItem = useCallback(
     async (item: LibItem) => {
