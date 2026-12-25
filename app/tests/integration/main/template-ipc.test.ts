@@ -54,7 +54,7 @@ beforeAll(() => {
   mock.ipcMain.handle.mockImplementation((channel: string, handler: (...args: never[]) => unknown) => {
     handlers.set(channel, handler)
   })
-  registerTemplateIpc(() => window as never)
+  registerTemplateIpc(() => window as never, ['--verbose', join(userDataDir, 'ignore.json'), join(userDataDir, '双击 模板.MSDX')])
 })
 
 function handle<T>(channel: string, ...args: unknown[]): Promise<T> {
@@ -66,6 +66,14 @@ function handle<T>(channel: string, ...args: unknown[]): Promise<T> {
 describe('template IPC', () => {
   const templatesDir = join(userDataDir, 'templates')
   const savePath = join(userDataDir, 'saved.msdx')
+
+  it('opens only the launch template once and grants access to the selected file', async () => {
+    const path = join(userDataDir, '双击 模板.MSDX')
+    writeFileSync(path, '{"demo":true}')
+    expect(await handle('template:takeStartupPath')).toBe(path)
+    expect(await handle('template:takeStartupPath')).toBeNull()
+    expect(await handle('template:openPath', path)).toMatchObject({ ok: true, content: '{"demo":true}' })
+  })
 
   it.skipIf(process.platform !== 'win32')('rejects directory membership across Windows drive letters', () => {
     expect(inside('C:/labels', 'D:/labels/sample.msdx')).toBe(false)

@@ -86,6 +86,14 @@
         }
       ],
       "icon": "build/icon.png",
+      "fileAssociations": [
+        {
+          "ext": "msdx",
+          "name": "MaxLabel.Template",
+          "description": "MaxLabel 标签模板",
+          "icon": "msdx.ico"
+        }
+      ],
       "target": [
         {
           "target": "nsis",
