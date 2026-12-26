@@ -12,6 +12,7 @@ import ShareFolderMembersDialog from '../../dialogs/ShareFolderMembersDialog'
 import TemplateUploadProgressDialog from '../../dialogs/TemplateUploadProgressDialog'
 import { useI18n } from '../../features/i18n/useI18n'
 import SpacePagination, { hasNextSharePage, SHARE_PAGE_SIZE } from '../../features/cloud/SpacePagination'
+import { cloudContentCanEdit } from '../../features/cloud/shareLibrary'
 import { fromDocJson } from '../../io/msdx'
 import { renderLabelDataUrl } from '../../print/renderLabel'
 import type { CloudOrigin } from '../../features/workspace/useDocumentWorkspace'
@@ -690,7 +691,8 @@ export default function StartSpacePanel({ options, member, space, onLoad, onLogi
       }
       if (result.item.storageType === 1 && result.item.content) {
         onLoad(result.item.content, result.item.name, {
-          id: item.id, scope: item.scope, folderId: item.folderId ?? null, name: item.name, context
+          id: item.id, scope: item.scope, folderId: item.folderId ?? null, name: item.name, context,
+          canEdit: cloudContentCanEdit(result.item)
         })
       } else if (result.item.downloadUrl) window.open(result.item.downloadUrl, '_blank')
       else setError(t('start.spaceNoData'))

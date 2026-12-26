@@ -1,5 +1,5 @@
 // ---------- TSPL（TSC 指令集，覆盖佳博/得力/汉印/芯烨/启锐等国产标签机） ----------
-import { barcodeHumanTextBlockMm, type BarcodeObj, type RfidObj, type TextObj } from '../domain/objects'
+import { barcodeHumanTextBlockMm, barcodeHumanTextOffsetMm, type BarcodeObj, type RfidObj, type TextObj } from '../domain/objects'
 import type { MonoBitmap } from '../domain/units'
 import type { PrinterConfig } from '../domain/printer'
 import { fmt, mm2dot } from './geometry'
@@ -404,7 +404,7 @@ function tsplBarcodeHumanText(obj: BarcodeObj, text: string, d: number, barHeigh
   const estW = tsplTextWidthMm(humanText, fontName, obj.printerFont, xmult, d)
   const align = obj.barcodeOptions?.humanAlign ?? 'center'
   const xMm = align === 'left' ? obj.x : align === 'right' ? obj.x + (obj.w - estW) : obj.x + (obj.w - estW) / 2
-  const gap = Math.max(0, obj.barcodeOptions?.humanOffsetMm ?? 0)
+  const gap = barcodeHumanTextOffsetMm(obj, obj.barcodeOptions)
   // 文字块在对象框内部：上方文字贴着框顶，下方文字接在柱体下方（柱体已让出文字块）。
   const yMm = obj.barcodeOptions?.humanPosition === 'above'
     ? Math.max(0, obj.y)

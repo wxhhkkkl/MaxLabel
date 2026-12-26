@@ -77,4 +77,32 @@ SetFont /LANG=2052 "Microsoft YaHei UI" 9
       ${EndIf}
     FunctionEnd
   !macroend
+
+  ; 随 MaxLabel 静默安装 Virbox 用户工具（精锐 5 加密狗运行环境）。
+  ; 官方文档：静默安装必须用大写 /S；每用户安装不是管理员，用 runas 提权并等待返回码。
+  !macro customInstall
+    InitPluginsDir
+    File /oname=$PLUGINSDIR\virbox.exe "${BUILD_RESOURCES_DIR}\virbox.exe"
+    DetailPrint "正在安装 Virbox 用户工具..."
+    Push $0
+    Push $1
+    Push $2
+    StrCpy $0 "-1"
+    ${If} ${UAC_IsAdmin}
+      ExecWait '"$PLUGINSDIR\virbox.exe" /S /senseshield_hide_taskbar_icon /not_create_desktop_shortcuts /not_create_startmenu_shortcuts' $0
+    ${Else}
+      ${StdUtils.ExecShellWaitEx} $1 $2 "$PLUGINSDIR\virbox.exe" "runas" "/S /senseshield_hide_taskbar_icon /not_create_desktop_shortcuts /not_create_startmenu_shortcuts"
+      ${If} $1 == "ok"
+        ${StdUtils.WaitForProcEx} $0 $2
+      ${EndIf}
+    ${EndIf}
+    Delete "$PLUGINSDIR\virbox.exe"
+    ${If} $0 != "0"
+    ${AndIf} $0 != "3"
+      MessageBox MB_ICONEXCLAMATION|MB_OK "Virbox 用户工具安装未完成（返回码：$0）。请以管理员身份重新运行安装程序。"
+    ${EndIf}
+    Pop $2
+    Pop $1
+    Pop $0
+  !macroend
 !endif

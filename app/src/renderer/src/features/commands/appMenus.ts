@@ -41,6 +41,12 @@ export interface AppMenuDeps {
   busy: boolean
   /** 当前授权状态：只读与版本功能限制的唯一来源。 */
   entitlement: EntitlementState
+  /** 企业模板元素级受限编辑：只开放部分元素，结构性修改一律禁用。 */
+  restricted?: boolean
+  /** 当前模板编辑者可配置开放元素，且已选中单个对象。 */
+  canConfigureOpenElement?: boolean
+  selectedElementOpen?: boolean
+  onToggleOpenElement?: () => void
   /** 版本受限时的升级入口（打开商城购买页）。 */
   onUpgrade: () => void
   /** 只读时的登录/续费入口。 */
@@ -172,6 +178,8 @@ function editorMenus(deps: AppMenuDeps): MenuSection[] {
     onLocked: reason === 'feature' ? deps.onUpgrade : deps.onReadOnlyHelp
   })
   const edit = (item: MenuItem): MenuItem => readOnly ? lock(item, 'readonly') : item
+  const restricted = deps.restricted === true
+  const restrict = (item: MenuItem): MenuItem => restricted ? { ...item, disabled: true } : item
   const feature = (item: MenuItem, key: FeatureKey): MenuItem => deps.entitlement.features[key] ? item : lock(item, 'feature')
   const editFeature = (item: MenuItem, key: FeatureKey): MenuItem => readOnly ? lock(item, 'readonly') : feature(item, key)
   const alignChildren = alignmentItems(deps, noObj, !availability.canAlignObjects)
@@ -216,8 +224,9 @@ function editorMenus(deps: AppMenuDeps): MenuSection[] {
       { label: '打印(P)...', icon: I.IPrint, shortcut: 'Ctrl+P', action: () => deps.handlePrint(false), disabled: deps.isStart || deps.busy },
       { label: '打印预览(V)', icon: I.IPreview, action: () => void deps.handlePreview(), disabled: deps.isStart || deps.busy },
       { label: '导出打印机指令文件(E)', icon: M.Export, action: () => void deps.handleExportCommand(), disabled: deps.isStart || deps.busy },
+      ...(deps.entitlement.features.cloudTemplates ? [{ label: '分享(T)...', icon: M.Export, action: () => deps.setModal('share'), disabled: deps.isStart || deps.busy }] : []),
       { divider: true, label: '' },
-      edit({ label: '标签格式设置(L)...', icon: I.ILabelFormat, action: () => deps.setModal(LABEL_FORMAT_SETTINGS_MODAL), disabled: deps.isStart }),
+      restrict(edit({ label: '标签格式设置(L)...', icon: I.ILabelFormat, action: () => deps.setModal(LABEL_FORMAT_SETTINGS_MODAL), disabled: deps.isStart })),
       { label: '安装直连打印机(I)...', icon: I.IPrint, action: () => deps.setModal('printersMenu') },
       { divider: true, label: '' },
       ...(deps.recents.length
@@ -230,13 +239,13 @@ function editorMenus(deps: AppMenuDeps): MenuSection[] {
       { label: '撤销(U)', icon: I.IUndo, shortcut: 'Ctrl+Z', action: deps.undo, disabled: deps.isStart || !deps.canUndo },
       { label: '恢复(R)', icon: I.IRedo, shortcut: 'Ctrl+Y', action: deps.redo, disabled: deps.isStart || !deps.canRedo },
       { divider: true, label: '' },
-      edit({ label: '剪切(T)', icon: I.ICut, shortcut: 'Shift+Delete', action: deps.handleCut, disabled: noObj }),
+      restrict(edit({ label: '剪切(T)', icon: I.ICut, shortcut: 'Shift+Delete', action: deps.handleCut, disabled: noObj })),
       { label: '复制(C)', icon: I.ICopy, shortcut: 'Ctrl+C', action: deps.copySelected, disabled: noObj },
-      edit({ label: '粘贴(P)', icon: I.IPaste, shortcut: 'Ctrl+V', action: deps.pasteClipboard, disabled: deps.isStart || !deps.canPaste }),
+      restrict(edit({ label: '粘贴(P)', icon: I.IPaste, shortcut: 'Ctrl+V', action: deps.pasteClipboard, disabled: deps.isStart || !deps.canPaste })),
       { label: '全选(A)', icon: M.SelectAll, shortcut: 'Ctrl+A', action: deps.selectAll, disabled: deps.isStart },
-      edit({ label: '删除(D)', icon: I.IDelete, shortcut: 'Delete', action: deps.deleteSelected, disabled: noObj }),
+      restrict(edit({ label: '删除(D)', icon: I.IDelete, shortcut: 'Delete', action: deps.deleteSelected, disabled: noObj })),
       { divider: true, label: '' },
-      edit({ label: '键盘输入变量顺序(Q)', icon: M.Keyboard, action: () => deps.setModal('keyorder'), disabled: deps.isStart }),
+      restrict(edit({ label: '键盘输入变量顺序(Q)', icon: M.Keyboard, action: () => deps.setModal('keyorder'), disabled: deps.isStart })),
       edit({ label: '属性', icon: I.IProps, shortcut: 'Alt+Enter', action: () => (deps.selectedObj ? deps.setModal('props') : deps.setStatus(translate(deps.language, 'status.selectObjectFirst'))), disabled: deps.isStart })
     ] },
     { title: '查看(V)', icon: I.IPreview, items: [
@@ -282,7 +291,7 @@ function editorMenus(deps: AppMenuDeps): MenuSection[] {
         label, icon,
         action: () => deps.handleTool(tool),
         active: deps.activeTool === tool,
-        disabled: deps.isStart || (!deps.entitlement.editable && tool !== 'select'),
+        disabled: deps.isStart || (!deps.entitlement.editable && tool !== 'select') || (restricted && tool !== 'select'),
         ...(!deps.entitlement.editable && tool !== 'select' ? { locked: 'readonly' as const } : {})
       })),
       { divider: true, label: '' },
@@ -293,8 +302,8 @@ function editorMenus(deps: AppMenuDeps): MenuSection[] {
       { label: '适合窗口(W)', icon: I.IFitWindow, shortcut: 'Ctrl+Alt+0', action: () => deps.fit('win'), disabled: deps.isStart }
     ] },
     { title: '排列(A)', icon: M.Layers, items: [
-      edit({ label: '组合(G)', icon: I.IGroup, shortcut: 'Ctrl+G', action: deps.handleGroup, disabled: !availability.canGroup }),
-      edit({ label: '取消组合(U)', icon: I.IUngroup, shortcut: 'Ctrl+U', action: deps.handleUngroup, disabled: !availability.canUngroup }),
+      restrict(edit({ label: '组合(G)', icon: I.IGroup, shortcut: 'Ctrl+G', action: deps.handleGroup, disabled: !availability.canGroup })),
+      restrict(edit({ label: '取消组合(U)', icon: I.IUngroup, shortcut: 'Ctrl+U', action: deps.handleUngroup, disabled: !availability.canUngroup })),
       { divider: true, label: '' },
       edit({ label: '对齐', icon: I.IAlignL, children: alignChildren, disabled: noObj }),
       edit({ label: '尺寸', icon: I.ISameWH, children: sizeChildren, disabled: noObj }),
@@ -303,23 +312,23 @@ function editorMenus(deps: AppMenuDeps): MenuSection[] {
       { divider: true, label: '' },
       edit({ label: deps.selectionLocked ? '解除锁定' : '位置锁定', icon: deps.selectionLocked ? M.Unlock : I.ILock, shortcut: 'Ctrl+L', action: deps.handleLockToggle, disabled: noObj }),
       { divider: true, label: '' },
-      edit({ label: '移到最前', icon: I.IToFront, action: () => deps.handleOrder('front'), disabled: noObj }),
-      edit({ label: '前移', icon: I.IForward, action: () => deps.handleOrder('forward'), disabled: noObj }),
-      edit({ label: '后移', icon: I.IBackward, action: () => deps.handleOrder('backward'), disabled: noObj }),
-      edit({ label: '移到最后', icon: I.IToBack, shortcut: 'Ctrl+B', action: () => deps.handleOrder('back'), disabled: noObj })
+      restrict(edit({ label: '移到最前', icon: I.IToFront, action: () => deps.handleOrder('front'), disabled: noObj })),
+      restrict(edit({ label: '前移', icon: I.IForward, action: () => deps.handleOrder('forward'), disabled: noObj })),
+      restrict(edit({ label: '后移', icon: I.IBackward, action: () => deps.handleOrder('backward'), disabled: noObj })),
+      restrict(edit({ label: '移到最后', icon: I.IToBack, shortcut: 'Ctrl+B', action: () => deps.handleOrder('back'), disabled: noObj }))
     ] },
     { title: '数据库(D)', icon: I.IDbConfig, items: [
-      editFeature({ label: '设置数据库(D)...', icon: I.IDbConfig, action: () => deps.setModal('data'), disabled: deps.isStart }, 'databaseSources'),
+      restrict(editFeature({ label: '设置数据库(D)...', icon: I.IDbConfig, action: () => deps.setModal('data'), disabled: deps.isStart }, 'databaseSources')),
       { divider: true, label: '' },
       { label: '定位记录(S)', icon: I.IRecord, shortcut: 'Ctrl+F', action: () => deps.setModal('locate'), disabled: !hasDb },
-      editFeature({ label: '更新数据库', icon: I.IRefresh, action: () => void deps.handleDbRefresh(), disabled: !hasDb }, 'databaseSources'),
+      restrict(editFeature({ label: '更新数据库', icon: I.IRefresh, action: () => void deps.handleDbRefresh(), disabled: !hasDb }, 'databaseSources')),
       { divider: true, label: '' },
       { label: '第一条记录', icon: I.IFirst, action: () => deps.setRecord(0), disabled: !hasDb },
       { label: '上一条记录', icon: I.IPrev, action: () => deps.setRecord((deps.activeTab?.recordIdx ?? 0) - 1), disabled: !hasDb },
       { label: '下一条记录', icon: I.INext, action: () => deps.setRecord((deps.activeTab?.recordIdx ?? 0) + 1), disabled: !hasDb },
       { label: '最后一条记录', icon: I.ILast, action: () => deps.setRecord(deps.dbRecordCount - 1), disabled: !hasDb },
       { divider: true, label: '' },
-      editFeature({ label: '删除数据库(E)', icon: I.IDelete, action: deps.handleDeleteDb, disabled: !hasDb }, 'databaseSources')
+      restrict(editFeature({ label: '删除数据库(E)', icon: I.IDelete, action: deps.handleDeleteDb, disabled: !hasDb }, 'databaseSources'))
     ] },
     { title: '账户(A)', icon: M.Person, items: [
       { label: '登录 / 会员中心...', icon: M.Person, action: () => deps.setModal('mall') },
@@ -399,6 +408,8 @@ function contextMenu(deps: AppMenuDeps): MenuItem[] {
     onLocked: reason === 'feature' ? deps.onUpgrade : deps.onReadOnlyHelp
   })
   const edit = (item: MenuItem): MenuItem => readOnly ? lock(item, 'readonly') : item
+  const restricted = deps.restricted === true
+  const restrict = (item: MenuItem): MenuItem => restricted ? { ...item, disabled: true } : item
   // 右键菜单与对齐栏、排列菜单共用同一套阈值来源，避免同一命令在三处可用性不一致。
   const multi = hasSelection && ctxCount >= 2
   const three = hasSelection && ctxCount >= 3
@@ -417,30 +428,35 @@ function contextMenu(deps: AppMenuDeps): MenuItem[] {
     { label: '旋转180度', action: () => deps.handleRotate(180), disabled: noObj },
     { label: '右旋90度', action: () => deps.handleRotate(90), disabled: noObj },
     { divider: true, label: '' },
-    { label: '移到最前', action: () => deps.handleOrder('front'), disabled: noObj },
-    { label: '前移', action: () => deps.handleOrder('forward'), disabled: noObj },
-    { label: '后移', action: () => deps.handleOrder('backward'), disabled: noObj },
-    { label: '移到最后', shortcut: 'Ctrl+B', action: () => deps.handleOrder('back'), disabled: noObj }
+    { label: '移到最前', action: () => deps.handleOrder('front'), disabled: noObj || restricted },
+    { label: '前移', action: () => deps.handleOrder('forward'), disabled: noObj || restricted },
+    { label: '后移', action: () => deps.handleOrder('backward'), disabled: noObj || restricted },
+    { label: '移到最后', shortcut: 'Ctrl+B', action: () => deps.handleOrder('back'), disabled: noObj || restricted }
   ]
   return [
     edit({ label: '属性', shortcut: 'Alt+Enter', action: () => deps.setModal('props'), disabled: noObj }),
+    ...(deps.canConfigureOpenElement ? [edit({
+      label: deps.selectedElementOpen ? '取消开放编辑' : '开放给其他成员编辑',
+      checked: deps.selectedElementOpen === true,
+      action: () => deps.onToggleOpenElement?.()
+    })] : []),
     { divider: true, label: '' },
-    edit({ label: '组合(G)', shortcut: 'Ctrl+G', action: deps.handleGroup, disabled: noObj }),
-    edit({ label: '取消组合(U)', shortcut: 'Ctrl+U', action: deps.handleUngroup, disabled: noObj }),
+    restrict(edit({ label: '组合(G)', shortcut: 'Ctrl+G', action: deps.handleGroup, disabled: noObj })),
+    restrict(edit({ label: '取消组合(U)', shortcut: 'Ctrl+U', action: deps.handleUngroup, disabled: noObj })),
     edit({ label: deps.selectionLocked ? '解除锁定' : '位置锁定', shortcut: 'Ctrl+L', action: deps.handleLockToggle, disabled: noObj }),
     { divider: true, label: '' },
     edit({ label: '对齐', children: alignmentItems(deps, noObj, !multi), disabled: noObj }),
     edit({ label: '尺寸与间距', children: sizeDist, disabled: noObj }),
     edit({ label: '旋转与层次', children: rotateOrder, disabled: noObj }),
     { divider: true, label: '' },
-    edit({ label: '剪切', shortcut: 'Shift+Delete', action: deps.handleCut, disabled: noObj }),
+    restrict(edit({ label: '剪切', shortcut: 'Shift+Delete', action: deps.handleCut, disabled: noObj })),
     { label: '复制', shortcut: 'Ctrl+C', action: deps.copySelected, disabled: noObj },
-    edit({ label: '粘贴', shortcut: 'Ctrl+V', action: deps.pasteClipboard }),
-    edit({ label: '删除', shortcut: 'Delete', action: deps.deleteSelected, disabled: noObj }),
+    restrict(edit({ label: '粘贴', shortcut: 'Ctrl+V', action: deps.pasteClipboard })),
+    restrict(edit({ label: '删除', shortcut: 'Delete', action: deps.deleteSelected, disabled: noObj })),
     { label: '全选', shortcut: 'Ctrl+A', action: deps.selectAll },
     { label: '导出(E)...', shortcut: 'Ctrl+E', action: () => deps.setModal('export'), disabled: noObj },
     { divider: true, label: '' },
-    edit({ label: '标签格式设置(L)...', action: () => deps.setModal(LABEL_FORMAT_SETTINGS_MODAL) }),
+    restrict(edit({ label: '标签格式设置(L)...', action: () => deps.setModal(LABEL_FORMAT_SETTINGS_MODAL) })),
     { divider: true, label: '' },
     { label: '放大(I)', action: deps.zoomIn },
     { label: '缩小(O)', shortcut: 'Ctrl+-', action: deps.zoomOut },

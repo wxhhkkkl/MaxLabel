@@ -122,6 +122,16 @@ describe('print pipeline safety', () => {
     expect(onPrinted).toHaveBeenCalledWith(5)
   })
 
+  it('reports the physical label count after command output for start-label tracking', async () => {
+    const { printCommand } = installWindow()
+    const onPrinted = vi.fn()
+    const doc = sampleDoc({ layout: { rows: 3, cols: 3, rowGapMm: 0, colGapMm: 0, shape: 'rect', mediaType: 1 } })
+    const d = deps(doc, tcpPrinter, { onPrinted, printTab: tab(doc, { count: 5, startLabel: 3 }) })
+    await expect(executePrint(false, d, {})).resolves.toBe(true)
+    expect(printCommand).toHaveBeenCalled()
+    expect(onPrinted).toHaveBeenCalledWith(5)
+  })
+
   it('does not advance the start-label cursor for a test print', async () => {
     installWindow()
     const onPrinted = vi.fn()
@@ -206,6 +216,31 @@ describe('print pipeline safety', () => {
     expect(ok, vi.mocked(d.setStatus).mock.lastCall?.[0]).toBe(true)
     expect(printCommand).toHaveBeenCalledTimes(2)
     expect(d.logPrint).toHaveBeenCalledWith('command', false, Array.from({ length: 25 }, (_, index) => String(index + 1)), expect.anything(), expect.objectContaining({ sentCount: 25 }))
+  })
+
+  it('resolves multiple records on one label and advances the record cursor past the whole group', async () => {
+    const { printCommand } = installWindow()
+    const first = sampleDoc().objects[1]
+    if (first.type !== 'text') throw new Error('expected test fixture text')
+    const doc = sampleDoc({
+      objects: [
+        { ...first, id: 'a', source: { kind: 'database', dataset: '多条', field: '名称', recordOffset: 0 } },
+        { ...first, id: 'b', source: { kind: 'database', dataset: '多条', field: '名称', recordOffset: 1 } }
+      ],
+      datasets: {
+        多条: { name: '多条', columns: ['名称'], rows: [['甲'], ['乙'], ['丙'], ['丁']], recordsPerLabel: 2 }
+      }
+    })
+    const advanceRecord = vi.fn(async () => undefined)
+    const d = deps(doc, tcpPrinter, {
+      advanceRecord,
+      printTab: tab(doc, { count: 2, recordIdx: 0 })
+    })
+    await expect(executePrint(false, d, {})).resolves.toBe(true)
+    expect(printCommand).toHaveBeenCalled()
+    expect(d.logPrint).toHaveBeenCalledWith('command', false, ['甲 | 乙', '丙 | 丁'], expect.anything(), expect.objectContaining({ status: 'submitted' }))
+    // 打印两枚标签（共 4 条记录）后，当前记录停在最后一条记录。
+    expect(advanceRecord).toHaveBeenCalledWith('tab-1', 3, 1)
   })
 
   it('asks the operator to check the printer after an uncertain send', async () => {
@@ -637,5 +672,38 @@ describe('native command printing', () => {
     expect(d.logPrint).not.toHaveBeenCalled()
     expect(d.bumpSerial).not.toHaveBeenCalled()
     expect((d.setStatus as ReturnType<typeof vi.fn>).mock.calls.flat().join(' ')).toMatch(/没有可打印的数据库记录/)
+  })
+
+  it('prints only the selected database records in input order', async () => {
+    installWindow()
+    const onPrinted = vi.fn()
+    const advanceRecord = vi.fn(async () => undefined)
+    const doc = sampleDoc({
+      datasets: { 数据: { name: '数据', columns: ['名称'], rows: [['A'], ['B'], ['C'], ['D'], ['E']] } }
+    })
+    const d = deps(doc, tcpPrinter, {
+      onPrinted,
+      advanceRecord,
+      printTab: tab(doc, { count: 1, datasetName: '数据' }),
+      options: {
+        allowScript: false,
+        printNonPrintable: false,
+        autoRotateOutput: false,
+        advanced: {
+          autoCount: true,
+          copyField: false,
+          copyFieldName: '',
+          firstCopyAsk: false,
+          dupcheck: false,
+          currentOnly: true,
+          updateSerial: true
+        },
+        keyboardValues: {},
+        recordIndices: [1, 3, 4]
+      }
+    })
+    await expect(executePrint(false, d, {})).resolves.toBe(true)
+    expect(onPrinted).toHaveBeenCalledWith(3)
+    expect(advanceRecord).toHaveBeenCalledWith('tab-1', 4, 1)
   })
 })

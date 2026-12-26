@@ -9,6 +9,7 @@ import { localizeToolbarLabel } from '../../../shared/i18n/toolbar.en-US'
 import { localizeMenuLabel } from '../../../shared/i18n/menu.en-US'
 import type { CommandSet } from '../../../shared/domain/printer'
 import { printerFontDisplayFamily, printerFontLabel, printerFontOptions } from '../features/object-properties/fontCategories'
+import { effectiveTextAlign, textDockForAlign } from '../features/object-properties/textAlignment'
 
 /**
  * 格式栏（对标 原版 格式栏）：
@@ -92,14 +93,14 @@ export default function FormatBar({ obj, onPatch, onGroup, onUngroup, onProps, c
   // （取「换算回毫米仍是同一个存储值」的最短小数，13 显示 13、7.88 不被抹成 7.9）。
   const pt = fontSizeMm ? fontSizeMm * MM_TO_PT : 0
   // 条码没有 align 字段，人读文字的对齐存在 barcodeOptions.humanAlign（默认居中）。
-  const align = text?.align ?? barcode?.barcodeOptions?.humanAlign ?? 'center'
+  const align = text ? effectiveTextAlign(text.align ?? 'center', text.textDock) : (barcode?.barcodeOptions?.humanAlign ?? 'center')
   const mmOf = (p: number) => Math.round(p * PT_TO_MM * 100) / 100
 
   const apply = (patch: Partial<LabelObject>) => {
     if (obj) onPatch(patch)
   }
   const applyAlign = (value: 'left' | 'center' | 'right' | 'justify') => {
-    if (text) apply({ align: value })
+    if (text) apply({ align: value, textDock: textDockForAlign(value) } as Partial<LabelObject>)
     // 只带 humanAlign：上层对每个条码各自合并 barcodeOptions，保留其余的码制选项。
     else if (barcode) apply({ barcodeOptions: { humanAlign: value } } as Partial<LabelObject>)
   }
@@ -292,6 +293,7 @@ export default function FormatBar({ obj, onPatch, onGroup, onUngroup, onProps, c
             type="button"
             data-testid="formatbar-lock"
             data-locked={lockControl.locked ? 'true' : 'false'}
+            data-icon={lockControl.locked ? 'unlock' : 'lock'}
             aria-pressed={lockControl.locked}
             disabled={lockControl.disabled}
             title={`${localizeMenuLabel(lockControl.locked ? '解除锁定' : '位置锁定', language)} (Ctrl+L)`}
@@ -310,7 +312,7 @@ export default function FormatBar({ obj, onPatch, onGroup, onUngroup, onProps, c
               opacity: lockControl.disabled ? 0.45 : 1
             }}
           >
-            <I.ILock />
+            {lockControl.locked ? <I.IUnlock /> : <I.ILock />}
           </button>
         </>
       )}

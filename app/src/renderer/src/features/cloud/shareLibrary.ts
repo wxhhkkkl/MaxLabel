@@ -2,6 +2,15 @@ import type { MallContext, ShareContentItem, ShareFolderItem, ShareSpaceOverview
 
 export type ShareLibraryScope = 1 | 2
 
+/**
+ * 云内容详情的模板编辑权限：个人空间必然本人可编辑；企业内容以后端显式 canEdit 为准，
+ * 仅在旧版服务端未返回该字段时按兼容口径视为可编辑。
+ */
+export function cloudContentCanEdit(item: { scope?: number; canEdit?: boolean }): boolean {
+  if (item.scope !== 2) return true
+  return item.canEdit !== false
+}
+
 export interface ShareLibrarySnapshot {
   overview: ShareSpaceOverview | null
   folders: ShareFolderItem[]

@@ -10,6 +10,7 @@ import {
   completeMallWechatProfile,
   fetchMallMember,
   fetchMallSubscription,
+  isMallSessionKickedError,
   loginMallWithPassword,
   loginMallWithSms,
   logoutMall,
@@ -24,6 +25,21 @@ const REFRESH_MARGIN_MS = 60 * 1000
 const sessionVersions = new Map<string, number>()
 const logouts = new Map<string, Promise<void>>()
 const pendingRefreshes = new Map<string, { version: number | undefined; result: Promise<MallTokens> }>()
+let kickedHandler: (() => void) | undefined
+
+/** 主进程注册被顶号后的回调（清理授权快照并通知渲染层）。 */
+export function setMallKickedHandler(handler: (() => void) | undefined): void {
+  kickedHandler = handler
+}
+
+async function handleKickedSession(context: MallContext, tokens: MallTokens, assertCurrent: () => void): Promise<void> {
+  const { baseUrl } = validateMallContext(context)
+  await clearMallCredential(baseUrl, tokens)
+  assertCurrent()
+  try { await clearMallSession(context) } catch { /* 本地凭据已清理；窗口清理失败不阻塞。 */ }
+  assertCurrent()
+  try { kickedHandler?.() } catch { /* 通知失败不影响本地退出。 */ }
+}
 
 function nextSessionVersion(baseUrl: string): number {
   const next = (sessionVersions.get(baseUrl) ?? 0) + 1
@@ -63,6 +79,7 @@ async function buildMember(context: MallContext, tokens: MallTokens): Promise<Ma
     ...(subscription.subscriptionSource
       ? { subscriptionSource: subscription.subscriptionSource }
       : {}),
+    ...(subscription.orgId ? { orgId: subscription.orgId } : {}),
     ...(subscription.orgName ? { orgName: subscription.orgName } : {}),
     subscriptionEndDate: subscription.subscriptionEndDate ?? null,
     subscriptionEndTime: subscription.subscriptionEndTime ?? null,
@@ -89,7 +106,15 @@ async function refreshAndSave(context: MallContext, previous: MallTokens, assert
     if (!current) throw new MallApiError(401, '登录已过期，请重新登录')
     // A caller can reach this point after another refresh has already settled.
     if (current.tokens.accessToken !== previous.accessToken || current.tokens.refreshToken !== previous.refreshToken) return current.tokens
-    const tokens = await refreshMallTokens(context, current.tokens.refreshToken)
+    let tokens: MallTokens
+    try {
+      tokens = await refreshMallTokens(context, current.tokens.refreshToken)
+    } catch (error) {
+      if (isMallSessionKickedError(error)) {
+        await handleKickedSession(context, current.tokens, assertCurrent).catch(() => {})
+      }
+      throw error
+    }
     assertCurrent()
     await saveMallCredential(baseUrl, tokens, current.member, current.tokens)
     assertCurrent()
@@ -209,6 +234,8 @@ export async function readMallSession(context: MallContext): Promise<MallMember 
     tokens = await freshTokens(context, credential, assertCurrent)
   } catch (error) {
     assertCurrent()
+    // 被另一台电脑顶号：refreshAndSave 已清理凭据并触发提示，这里按未登录返回。
+    if (isMallSessionKickedError(error)) return null
     // 令牌刷新失败要区分“服务端拒绝”和“网络不可达”：
     // 前者会话失效；后者保留凭据，离线时继续使用最近一次成功校验的会员快照。
     if (isUnauthorized(error)) {
@@ -241,6 +268,7 @@ export async function readMallSession(context: MallContext): Promise<MallMember 
       return member
     } catch (retryError) {
       assertCurrent()
+      if (isMallSessionKickedError(retryError)) return null
       if (isUnauthorized(retryError)) await clearMallCredential(baseUrl, tokens)
       assertCurrent()
       return null

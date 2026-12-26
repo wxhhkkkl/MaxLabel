@@ -30,8 +30,15 @@ if not exist "node_modules" (
   if errorlevel 1 goto failed
 )
 
+if not exist "native\virbox\MaxLabelDongle.dll" (
+  echo [2/2] Preparing Virbox dongle runtime...
+  call node scripts\prepare-virbox.cjs
+  if errorlevel 1 goto failed
+)
+
 echo [2/2] Starting development mode with the current workspace code...
 set "ELECTRON_RUN_AS_NODE="
+if exist "native\virbox\MaxLabelDongle.dll" set "MAXLABEL_DONGLE_VENDOR=1"
 call npm run dev
 if errorlevel 1 goto failed
 goto end

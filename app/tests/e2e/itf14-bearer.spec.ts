@@ -109,3 +109,34 @@ test('ITF14 方框：左右竖条不占空白区，空白区随属性变化', as
     await rm(dir, { recursive: true, force: true }).catch(() => undefined)
   }
 })
+
+test('新建/未配置保护框的 ITF14 默认显示方框', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'maxlabel-itf14-default-'))
+  const path = join(dir, 'itf14-default.msdx')
+  await writeFile(path, JSON.stringify({
+    format: 'maxlabel-msdx', version: 3, app: 'MaxLabel',
+    doc: {
+      version: 3, name: 'ITF14默认方框', widthMm: 60, heightMm: 30,
+      layout: { rows: 1, cols: 1, rowGapMm: 0, colGapMm: 0, shape: 'rect', mediaType: 1 },
+      objects: [{
+        id: 'bc', type: 'barcode', x: 3, y: 3, w: 54, h: 20, rotation: 0,
+        symbology: 'itf14', showText: true, fontFamily: 'Arial', fontSize: 2.8,
+        bold: false, italic: false, underline: false, strikeout: false, reverse: false,
+        fontWidthScale: 1, charSpacing: 0, color: '#000000', backgroundTransparent: true,
+        barcodeAlign: 'left',
+        barcodeOptions: { xSizeMil: 10, xSizeMm: 0.254, w2n: 2, humanPosition: 'below', humanAlign: 'center', humanOffsetMm: 0 },
+        source: { kind: 'constant', value: '00012345678905' }
+      }]
+    }
+  }), 'utf8')
+  const launched = await launchApp({ MAXLABEL_OPEN_PATH: path })
+  const w = launched.window
+  try {
+    await openFixture(w)
+    await openBarcodeProps(w)
+    await expect(w.locator('[data-testid="itf14-bearer"]')).toHaveValue('box')
+  } finally {
+    await launched.close()
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+  }
+})

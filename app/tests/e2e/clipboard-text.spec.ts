@@ -27,7 +27,7 @@ test('复制对象时系统剪贴板得到纯文本，内部粘贴仍还原对�
     await w.locator('[data-tool="text"]').click()
     await w.locator('canvas').first().click({ position: { x: 300, y: 250 }, force: true })
     await w.keyboard.press('Control+c')
-    await expect.poll(() => clipboardText(w)).toBe('文字内容')
+    await expect.poll(() => clipboardText(w)).toBe('12345678')
     expect(await renderedTypeCount(w)).toBe(1)
     await w.keyboard.press('Control+v')
     await expect.poll(() => renderedTypeCount(w)).toBe(2)

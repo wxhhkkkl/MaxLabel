@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img">
+  <title>标签旋转 180°</title>
+  <rect x="6.5" y="8" width="11" height="8.5" rx="1.2" fill="#74a6d7" stroke="#405770" stroke-width="1.1" />
+  <path d="M8.7 10.7h6.6M8.7 13.8h4.2" stroke="#EAF4FF" stroke-width="1" stroke-linecap="round" />
+  <path d="M18.4 7.4A8 8 0 0 0 5.6 5.2" fill="none" stroke="#b86f2f" stroke-width="1.8" stroke-linecap="round" />
+  <polyline points="4.8 2.3 5.3 5.3 8.3 4.8" fill="none" stroke="#b86f2f" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M5.6 16.6A8 8 0 0 0 18.4 18.8" fill="none" stroke="#b86f2f" stroke-width="1.8" stroke-linecap="round" />
+  <polyline points="19.2 21.7 18.7 18.7 15.7 19.2" fill="none" stroke="#b86f2f" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

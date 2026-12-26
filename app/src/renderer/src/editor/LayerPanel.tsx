@@ -72,6 +72,9 @@ interface Props {
   onHide?: () => void
   /** 图层对象行右键：选中该对象并弹出对象菜单 */
   onRowContextMenu?: (objId: string, screenX: number, screenY: number) => void
+  /** 元素级受限编辑模式：图层操作与未开放对象的隐藏/排序/删除都禁用。 */
+  restricted?: boolean
+  editableIds?: ReadonlySet<string> | null
 }
 
 type LayerTool = 'new' | 'copy' | 'delete' | 'rename' | 'properties'
@@ -121,7 +124,8 @@ export default function LayerPanel({
   onSelectObject, onDeleteObject, onToggleObjectVisible, onReorderObject,
   onSelectLayer, onCreateLayer, onCopyLayer, onDeleteLayer, onRenameLayer, onLayerProperties,
   onToggleLayerVisible, onToggleLayerLock, onMoveLayer,
-  onClose, onHide, onRowContextMenu
+  onClose, onHide, onRowContextMenu,
+  restricted = false, editableIds
 }: Props) {
   const { t, language } = useI18n()
   const L = (text: string) => localizeToolbarLabel(text, language)
@@ -169,11 +173,11 @@ export default function LayerPanel({
       </div>
       {/* 顶部工具栏（原版 图层工具栏） */}
       <div data-testid="layer-toolbar" style={{ display: 'flex', alignItems: 'center', gap: 2, padding: '4px 8px', borderBottom: '1px solid #ECEBE6', background: '#F4F3EE' }}>
-        <ToolBtn title="新建图层" tool="new" testId="layer-tool-new" onClick={onCreateLayer} />
-        <ToolBtn title="复制图层" tool="copy" testId="layer-tool-copy" onClick={onCopyLayer} />
-        <ToolBtn title="删除图层" tool="delete" testId="layer-tool-delete" onClick={onDeleteLayer} />
-        <ToolBtn title="重命名图层" tool="rename" testId="layer-tool-rename" onClick={onRenameLayer} />
-        <ToolBtn title="图层属性" tool="properties" testId="layer-tool-properties" onClick={onLayerProperties} />
+        <ToolBtn title="新建图层" tool="new" testId="layer-tool-new" onClick={onCreateLayer} disabled={restricted} />
+        <ToolBtn title="复制图层" tool="copy" testId="layer-tool-copy" onClick={onCopyLayer} disabled={restricted} />
+        <ToolBtn title="删除图层" tool="delete" testId="layer-tool-delete" onClick={onDeleteLayer} disabled={restricted} />
+        <ToolBtn title="重命名图层" tool="rename" testId="layer-tool-rename" onClick={onRenameLayer} disabled={restricted} />
+        <ToolBtn title="图层属性" tool="properties" testId="layer-tool-properties" onClick={onLayerProperties} disabled={restricted} />
       </div>
       <div style={{ padding: '2px 0' }}>
         {displayLayers.map((layer: Layer) => {
@@ -189,7 +193,7 @@ export default function LayerPanel({
                 data-visible={layer.visible ? 'true' : 'false'}
                 data-locked={layer.locked ? 'true' : 'false'}
                 onClick={() => onSelectLayer(layer.id)}
-                onDoubleClick={onRenameLayer}
+                onDoubleClick={restricted ? undefined : onRenameLayer}
                 style={{
                   display: 'flex', alignItems: 'center', gap: 6, padding: '6px 8px',
                   fontSize: 12.5, borderBottom: '1px solid #ECEBE6', cursor: 'pointer',
@@ -202,9 +206,9 @@ export default function LayerPanel({
                 </span>
                 <span
                   data-testid="layer-column-visibility"
-                  onClick={(e) => { e.stopPropagation(); onToggleLayerVisible(layer.id) }}
-                  title={layer.visible ? L('隐藏') : L('显示')}
-                  style={{ width: 18, textAlign: 'center', color: layer.visible ? '#5B8FF9' : '#C6C4BD', cursor: 'pointer' }}
+                  onClick={(e) => { e.stopPropagation(); if (!restricted) onToggleLayerVisible(layer.id) }}
+                  title={restricted ? L('开放编辑模式下不可修改图层') : layer.visible ? L('隐藏') : L('显示')}
+                  style={{ width: 18, textAlign: 'center', color: layer.visible ? '#5B8FF9' : '#C6C4BD', cursor: restricted ? 'default' : 'pointer' }}
                 >
                   {layer.visible ? '◉' : '○'}
                 </span>
@@ -214,13 +218,13 @@ export default function LayerPanel({
                 <span style={{ color: '#9AA0A6', fontSize: 11 }}>{objectCountOfLayer(doc, layer.id)}</span>
                 <span
                   data-testid="layer-column-lock"
-                  onClick={(e) => { e.stopPropagation(); onToggleLayerLock(layer.id) }}
-                  title={layer.locked ? L('图层已锁定') : L('图层未锁定')}
-                  style={{ color: layer.locked ? '#B0AFA9' : '#777A80', fontSize: 13, cursor: 'pointer' }}
+                  onClick={(e) => { e.stopPropagation(); if (!restricted) onToggleLayerLock(layer.id) }}
+                  title={restricted ? L('开放编辑模式下不可修改图层') : layer.locked ? L('图层已锁定') : L('图层未锁定')}
+                  style={{ color: layer.locked ? '#B0AFA9' : '#777A80', fontSize: 13, cursor: restricted ? 'default' : 'pointer' }}
                 >
                   {layer.locked ? '🔒' : '🔓'}
                 </span>
-                {layer.id !== DEFAULT_LAYER_ID && (
+                {layer.id !== DEFAULT_LAYER_ID && !restricted && (
                   <>
                     <span onClick={(e) => { e.stopPropagation(); onMoveLayer(layer.id, 1) }} title={L('上移图层')} style={{ cursor: 'pointer', padding: '0 2px' }}>↑</span>
                     <span onClick={(e) => { e.stopPropagation(); onMoveLayer(layer.id, -1) }} title={L('下移图层')} style={{ cursor: 'pointer', padding: '0 2px' }}>↓</span>
@@ -229,12 +233,15 @@ export default function LayerPanel({
               </div>
               {!isCollapsed && objectRows(layerObjects).map(({ object: o, depth }) => {
                 const sel = o.id === selectedId
+                const open = Array.isArray(doc.openObjectIds) && doc.openObjectIds.includes(o.id)
+                const editable = !restricted || Boolean(editableIds?.has(o.id))
                 return (
                   <div
                     key={o.id}
                     data-testid="layer-object-row"
                     data-object-id={o.id}
                     data-selected={sel ? 'true' : 'false'}
+                    data-object-open={open ? 'true' : undefined}
                     data-object-type={o.type}
                     data-object-x={o.x}
                     data-object-y={o.y}
@@ -245,34 +252,45 @@ export default function LayerPanel({
                     onClick={() => onSelectObject(sel ? null : o.id)}
                     onContextMenu={(e) => {
                       e.preventDefault()
-                      onRowContextMenu?.(o.id, e.clientX, e.clientY)
+                      if (editable) onRowContextMenu?.(o.id, e.clientX, e.clientY)
                     }}
                     style={{
                       display: 'flex', alignItems: 'center', gap: 6, padding: '5px 8px 5px 6px',
                       fontSize: 12.5, cursor: 'pointer',
                       background: sel ? '#E4EFF7' : 'transparent', color: '#1A1B1C',
+                      opacity: editable ? 1 : 0.55,
                       paddingLeft: 20 + depth * 14
                     }}
                     title={objName(o, language)}
                   >
                     <span
-                      onClick={(e) => { e.stopPropagation(); onToggleObjectVisible(o.id) }}
-                      style={{ width: 18, textAlign: 'center', color: o.visible === false ? '#C6C4BD' : '#5B8FF9', cursor: 'pointer' }}
-                      title={o.visible === false ? L('显示') : L('隐藏')}
+                      onClick={(e) => { e.stopPropagation(); if (!restricted) onToggleObjectVisible(o.id) }}
+                      style={{ width: 18, textAlign: 'center', color: o.visible === false ? '#C6C4BD' : '#5B8FF9', cursor: restricted ? 'default' : 'pointer' }}
+                      title={restricted ? L('开放编辑模式下不可修改可见性') : o.visible === false ? L('显示') : L('隐藏')}
                     >
                       {o.visible === false ? '○' : '●'}
                     </span>
                     <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', opacity: o.visible === false ? 0.45 : 1, display: 'flex', alignItems: 'center', gap: 4 }}>
                       {objName(o, language)}
+                      {open && (
+                        <span data-testid="layer-object-open" style={{ fontSize: 11, color: '#2E7D32' }} title={L('开放编辑')}>✎</span>
+                      )}
                       {o.locked === true && (
                         <span style={{ fontSize: 11, color: '#B0AFA9' }} title={L('位置已锁定')}>🔒</span>
+                      )}
+                      {restricted && !open && (
+                        <span data-testid="layer-object-locked" style={{ fontSize: 11, color: '#B0AFA9' }} title={L('未开放编辑')}>🔒</span>
                       )}
                     </span>
                     <span style={{ display: 'flex', gap: 2, color: '#9AA0A6', fontSize: 12 }}>
                       {/* 列表显示顺序与 z 序相反：↑ 是向数组末尾（更上层）移动，↓ 反之。 */}
-                      <span onClick={(e) => { e.stopPropagation(); onReorderObject(o.id, 1) }} title={L('上移一层')} style={{ cursor: 'pointer', padding: '0 2px' }}>↑</span>
-                      <span onClick={(e) => { e.stopPropagation(); onReorderObject(o.id, -1) }} title={L('下移一层')} style={{ cursor: 'pointer', padding: '0 2px' }}>↓</span>
-                      <span onClick={(e) => { e.stopPropagation(); onDeleteObject(o.id) }} title={L('删除')} style={{ cursor: 'pointer', padding: '0 2px' }}>×</span>
+                      {!restricted && (
+                        <>
+                          <span onClick={(e) => { e.stopPropagation(); onReorderObject(o.id, 1) }} title={L('上移一层')} style={{ cursor: 'pointer', padding: '0 2px' }}>↑</span>
+                          <span onClick={(e) => { e.stopPropagation(); onReorderObject(o.id, -1) }} title={L('下移一层')} style={{ cursor: 'pointer', padding: '0 2px' }}>↓</span>
+                          <span onClick={(e) => { e.stopPropagation(); onDeleteObject(o.id) }} title={L('删除')} style={{ cursor: 'pointer', padding: '0 2px' }}>×</span>
+                        </>
+                      )}
                     </span>
                   </div>
                 )

@@ -45,3 +45,12 @@ describe('dataset source path', () => {
     expect(dataset.sourcePath).toBeUndefined()
   })
 })
+
+describe('dataset recordsPerLabel', () => {
+  it('defaults to 1 and keeps the import option', async () => {
+    const plain = await fileToDataset(new File(['a,b\n1,2'], 'x.csv', { type: 'text/csv' }))
+    expect(plain.recordsPerLabel).toBe(1)
+    const multi = await fileToDataset(new File(['a,b\n1,2\n3,4'], 'y.csv', { type: 'text/csv' }), { recordsPerLabel: 2 })
+    expect(multi.recordsPerLabel).toBe(2)
+  })
+})

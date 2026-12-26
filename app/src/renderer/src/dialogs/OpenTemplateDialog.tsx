@@ -7,7 +7,7 @@ import type { AppOptions } from './OptionsDialog'
 import type { MallMember, ShareContentItem } from '../../../shared/ipcContract'
 import { useI18n } from '../features/i18n/useI18n'
 import { useShareLibrary } from '../features/cloud/useShareLibrary'
-import { shareContext } from '../features/cloud/shareLibrary'
+import { cloudContentCanEdit, shareContext } from '../features/cloud/shareLibrary'
 import { libraryAccessState, normalizeOpenTemplateSource, type OpenTemplateSource } from '../features/cloud/openTemplateState'
 import type { CloudOrigin } from '../features/workspace/useDocumentWorkspace'
 
@@ -80,7 +80,8 @@ export default function OpenTemplateDialog({
           scope: item.scope,
           folderId: item.folderId ?? null,
           name: item.name,
-          context
+          context,
+          canEdit: cloudContentCanEdit(result.item)
         })
       } else {
         setOpenError(result.error || t('templateLibrary.open.failed'))

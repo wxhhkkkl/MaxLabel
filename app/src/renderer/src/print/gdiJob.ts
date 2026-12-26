@@ -9,7 +9,7 @@ import { lineDashPatternMm } from '../../../shared/domain/objects'
 import { decoratedSpacedTextNeedsRaster } from '../../../shared/print/textStyle'
 import type { MonoBitmap } from '../../../shared/domain/units'
 import type { GdiOp, GdiPrintJob, GdiPrintPage, GdiRectOp } from '../../../shared/print/gdiPrint'
-import { gdiFontFamily, nativeTextEligible } from '../../../shared/print/nativeText'
+import { nativeTextEligible } from '../../../shared/print/nativeText'
 import { PRINT_BORDER_ID, PRINT_BORDER_INSET_MM } from '../../../shared/print/layout'
 import type { ResolvedPrintPrimitive, ResolvedPrintScene } from '../../../shared/print/scene'
 import { objectToColorPng, objectToMonoBitmap } from './bitmapSource'
@@ -63,6 +63,7 @@ function imageOpFromBitmap(mono: MonoBitmap, dpi: number, fallback: { x: number;
   return {
     kind: 'image',
     dataUrl: bitmapDataUrl(mono),
+    ...(mono.opaque ? { opaque: true } : {}),
     xMm: mono.originXMm ?? fallback.x,
     yMm: mono.originYMm ?? fallback.y,
     wMm: (mono.width * MM_PER_INCH) / dpi,
@@ -138,7 +139,7 @@ function textOp(text: TextObj, value: string): GdiOp {
     yMm: anchor.y,
     wMm: Math.max(0.1, text.lineWidth && text.lineWidth > 0 ? text.lineWidth : text.w),
     hMm: Math.max(0.1, text.h),
-    fontFamily: gdiFontFamily(text.fontFamily, value),
+    fontFamily: text.fontFamily.trim() || 'Arial',
     fontSizePt: (text.fontSize * 72) / MM_PER_INCH,
     bold: text.bold === true,
     italic: text.italic === true,
@@ -148,9 +149,10 @@ function textOp(text: TextObj, value: string): GdiOp {
     rotation: text.rotation,
     color: text.color,
     wrap: text.textType === 'multi' || text.lineWidth !== undefined || value.includes('\n'),
+    ...(text.charSpacing && text.charSpacing > 0 ? { charSpacingMm: text.charSpacing } : {}),
     lineSpacingMm: text.lineSpacingMm,
     lineSpacing: text.lineSpacing,
-    ...(text.charSpacing && text.charSpacing > 0 ? { charSpacingMm: text.charSpacing } : {})
+    ...((text.fontWidthScale ?? 1) !== 1 ? { fontWidthScale: text.fontWidthScale } : {})
   }
 }
 

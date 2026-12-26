@@ -108,15 +108,19 @@ test('X=20mil（203dpi 实际 19.70）缩减阶梯 0/5/10，选 5mil 后黑条�
   }
 })
 
-test('Code 128 卷筒介质不显示缩减量', async () => {
+test('卷筒介质同样显示缩减量', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'maxlabel-barcode-reduction-'))
   const path = join(dir, 'reduction.msdx')
-  await writeFixture(path, 10, 0)
+  await writeFixture(path, 15, 0)
   const launched = await launchApp({ MAXLABEL_OPEN_PATH: path })
   const w = launched.window
   try {
     await openBarcodeProps(w)
-    await expect(w.locator('[data-testid="barcode-reduction"]')).toHaveCount(0)
+    const reduction = w.locator('[data-testid="barcode-reduction"]')
+    await expect(reduction).toBeVisible()
+    expect(await reduction.locator('option').allTextContents()).toEqual(['0.00 mil', '5.00 mil'])
+    await reduction.selectOption('5')
+    await expect(reduction).toHaveValue('5')
   } finally {
     await launched.close()
     await rm(dir, { recursive: true, force: true }).catch(() => undefined)
