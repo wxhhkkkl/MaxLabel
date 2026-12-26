@@ -1,4 +1,6 @@
-﻿; MaxLabel visual theme for electron-builder's assisted installer.
+﻿!include "${BUILD_RESOURCES_DIR}\templateAssociations.nsh"
+
+; MaxLabel visual theme for electron-builder's assisted installer.
 SetFont /LANG=2052 "Microsoft YaHei UI" 9
 !define MUI_TEXTCOLOR "173959"
 !define MUI_BGCOLOR "FFFFFF"
@@ -15,6 +17,10 @@ SetFont /LANG=2052 "Microsoft YaHei UI" 9
 !macro customPageAfterChangeDir
   !define MUI_PAGE_CUSTOMFUNCTION_SHOW MaxProgress
   !define MUI_PAGE_CUSTOMFUNCTION_LEAVE MaxProgressEnd
+  Var MaxDefaultsLink
+  Var MaxDefaultsTarget
+  !define MUI_FINISHPAGE_LINK "$MaxDefaultsLink"
+  !define MUI_FINISHPAGE_LINK_LOCATION "$MaxDefaultsTarget"
   Var MaxFinishTitle
   Var MaxFinishMessage
   !define MUI_FINISHPAGE_TITLE "$MaxFinishTitle"
@@ -26,11 +32,13 @@ SetFont /LANG=2052 "Microsoft YaHei UI" 9
   !macro customHeader
     Var MaxArtwork
     Function MaxInit
+      StrCpy $MaxDefaultsLink "Set default apps for .msdx and .lsdx"
       StrCpy $MaxFinishTitle "$(MUI_TEXT_FINISH_INFO_TITLE)"
       StrCpy $MaxFinishMessage "$(MUI_TEXT_FINISH_INFO_TEXT)"
       ${If} $LANGUAGE == 2052
+        StrCpy $MaxDefaultsLink "设置 .msdx 和 .lsdx 的默认打开程序"
         StrCpy $MaxFinishTitle "MaxLabel 已安装完成"
-        StrCpy $MaxFinishMessage "打开 MaxLabel，新建第一张标签，或从已有模板开始设计。$\r$\n$\r$\n点击“完成”退出安装向导。"
+        StrCpy $MaxFinishMessage "已注册 .msdx 和 .lsdx 模板。如果双击仍打开其他软件，请点击下方链接，在默认应用中选择 MaxLabel。$\r$\n$\r$\n点击“完成”退出安装向导。"
       ${EndIf}
       SetCtlColors $mui.Header.Text 103C64 FFFFFF
       SetCtlColors $mui.Header.SubText 48647C FFFFFF
@@ -81,6 +89,7 @@ SetFont /LANG=2052 "Microsoft YaHei UI" 9
   ; 随 MaxLabel 静默安装 Virbox 用户工具（精锐 5 加密狗运行环境）。
   ; 官方文档：静默安装必须用大写 /S；每用户安装不是管理员，用 runas 提权并等待返回码。
   !macro customInstall
+    !insertmacro MaxRegisterTemplates
     InitPluginsDir
     File /oname=$PLUGINSDIR\virbox.exe "${BUILD_RESOURCES_DIR}\virbox.exe"
     DetailPrint "正在安装 Virbox 用户工具..."

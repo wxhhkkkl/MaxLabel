@@ -174,6 +174,7 @@ for (const mediaType of [0, 1, 2] as const) {
       await openBarcodeProps(w)
       const reduction = w.getByTestId('barcode-reduction')
       await expect(reduction).toBeVisible()
+      await expect(reduction.locator('option')).toHaveText(['0.00 mil（0 点）', '5.00 mil（1 点）', '10.00 mil（2 点）'])
       await reduction.selectOption('5')
       await w.getByTestId('object-props-ok').click()
       await expect(w.getByTestId('object-props-dialog')).toBeHidden()

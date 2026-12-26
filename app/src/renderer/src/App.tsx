@@ -209,6 +209,10 @@ export default function App() {
     return () => { mounted = false }
   }, [refreshPrintRecovery, tr])
   const [busy, setBusy] = useState(false)
+  const startupChecked = useRef(false)
+  const [normalStartup, setNormalStartup] = useState(false)
+  const [openingFile, setOpeningFile] = useState('')
+  const [openError, setOpenError] = useState('')
   /** 打印进度（挂在编辑页面顶部的进度条）；null = 当前没有打印任务。 */
   const [printProgress, setPrintProgress] = useState<PrintProgressValue | null>(null)
   const [modal, setModal] = useState<ModalKind>(null)
@@ -997,6 +1001,7 @@ export default function App() {
   // 直接进「选择标签格式」页（模板向导已于 015 下线）；未勾选时仅在首次启动打开一次「新手入门」引导。
   useEffect(() => {
     try {
+      if (!normalStartup) return
       const firstRun = !localStorage.getItem('maxlabel.firstRun')
       if (firstRun) localStorage.setItem('maxlabel.firstRun', '1')
       if (options.startWithWizard) requestNew()
@@ -1004,7 +1009,7 @@ export default function App() {
     } catch {
       /* 忽略 */
     }
-  }, [options.startWithWizard, requestNew])
+  }, [normalStartup, options.startWithWizard, requestNew])
 
   const selectAll = useCallback(() => {
     const fc = canvasRef.current
@@ -1250,39 +1255,51 @@ export default function App() {
     setStatus(tr('status.formatApplied', { w, h }))
   }
 
+  const showOpenError = (error: unknown, recent = false) => {
+    const message = tr(recent ? 'status.recentOpenFailed' : 'status.openFailed', { message: localizedError(error) })
+    setStatus(message)
+    setOpenError(message)
+  }
+
+  const openLocalContent = async (filePath: string, content: string, recent = false) => {
+    const isLsdx = filePath.toLowerCase().endsWith('.lsdx') || looksLikeLsdx(content)
+    let d: LabelDoc
+    let warnings: string[] = []
+    if (isLsdx) {
+      const imp = await importLsdx(content, filePath.split(/[\\/]/).pop() ?? tr('common.labelFile'), { sourcePath: filePath })
+      d = imp.doc
+      warnings = imp.warnings
+    } else {
+      d = resolveDocumentImagePaths(fromDocJson(content), filePath)
+    }
+    if (!d || typeof d.widthMm !== 'number' || !Array.isArray(d.objects)) throw new Error(tr('error.invalidTemplate'))
+    const ready = await withAvailablePrinter(d)
+    // 文档里仍是默认「未命名标签」时，页签用本地文件的模板名。
+    const title = storedTemplateName(ready.name, filePath, tr('common.untitledLabel'))
+    openDoc(
+      ready,
+      title,
+      isLsdx ? undefined : filePath
+    )
+    if (isLsdx && filePath) addRecent(title, filePath)
+    setStatus(tr(recent ? 'status.recentOpened' : 'status.opened', { path: filePath }) + (warnings.length ? tr(recent ? 'status.recentWarningsInline' : 'status.openWarningsInline', { count: warnings.length }) : ''))
+    if (warnings.length) {
+      setImportWarnings(warnings)
+      setModal('importwarn')
+    }
+  }
+
   const handleOpenLocalFile = async () => {
     try {
       const r = await window.maxlabel.openTemplate(options.language)
       if (r.canceled) return
       if (!r.content) throw new Error(localizeIpcMessage(options.language, { message: r.message ?? '', messageKey: r.messageKey }) || tr('error.templateRead'))
-      const filePath = r.filePath ?? ''
-      const isLsdx = filePath.toLowerCase().endsWith('.lsdx') || looksLikeLsdx(r.content)
-      let d: LabelDoc
-      let warnings: string[] = []
-      if (isLsdx) {
-        const imp = await importLsdx(r.content, filePath.split(/[\\/]/).pop() ?? tr('common.labelFile'), { sourcePath: filePath })
-        d = imp.doc
-        warnings = imp.warnings
-      } else {
-        d = resolveDocumentImagePaths(fromDocJson(r.content), filePath)
-      }
-      if (!d || typeof d.widthMm !== 'number' || !Array.isArray(d.objects)) throw new Error(tr('error.invalidTemplate'))
-      const ready = await withAvailablePrinter(d)
-      // 文档里仍是默认「未命名标签」时，页签用本地文件的模板名。
-      const title = storedTemplateName(ready.name, filePath, tr('common.untitledLabel'))
-      openDoc(
-        ready,
-        title,
-        isLsdx ? undefined : filePath
-      )
-      if (isLsdx && filePath) addRecent(title, filePath)
-      setStatus(tr('status.opened', { path: filePath }) + (warnings.length ? tr('status.openWarningsInline', { count: warnings.length }) : ''))
-      if (warnings.length) {
-        setImportWarnings(warnings)
-        setModal('importwarn')
-      }
+      setOpeningFile(r.filePath ?? '')
+      await openLocalContent(r.filePath ?? '', r.content)
     } catch (err) {
-      setStatus(tr('status.openFailed', { message: localizedError(err) }))
+      showOpenError(err)
+    } finally {
+      setOpeningFile('')
     }
   }
 
@@ -1531,46 +1548,33 @@ export default function App() {
       await handleOpen()
       return
     }
+    await openTemplatePath(item.path, true)
+  }
+
+  const openTemplatePath = async (path: string, recent: boolean) => {
+    setOpeningFile(path)
     try {
-      const r = await window.maxlabel.openTemplatePath(item.path)
+      const r = await window.maxlabel.openTemplatePath(path)
       if (!r.ok || !r.content) {
-        setStatus(tr('status.recentOpenFailed', { message: localizeIpcMessage(options.language, { message: r.message ?? '', messageKey: r.messageKey }) || tr('common.fileNotFound') }))
-        return
+        throw new Error(localizeIpcMessage(options.language, { message: r.message ?? '', messageKey: r.messageKey }) || tr('common.fileNotFound'))
       }
-      const filePath = r.filePath ?? item.path ?? ''
-      const isLsdx = filePath.toLowerCase().endsWith('.lsdx') || looksLikeLsdx(r.content)
-      let d: LabelDoc
-      let warnings: string[] = []
-      if (isLsdx) {
-        const imp = await importLsdx(r.content, filePath.split(/[\\/]/).pop() ?? tr('common.labelFile'), { sourcePath: filePath })
-        d = imp.doc
-        warnings = imp.warnings
-      } else {
-        d = resolveDocumentImagePaths(fromDocJson(r.content), filePath)
-      }
-      if (!d || typeof d.widthMm !== 'number' || !Array.isArray(d.objects)) throw new Error(tr('error.invalidTemplate'))
-      const ready = await withAvailablePrinter(d)
-      const title = storedTemplateName(ready.name, filePath || item.path || item.name, tr('common.untitledLabel'))
-      openDoc(
-        ready,
-        title,
-        isLsdx ? undefined : filePath
-      )
-      if (isLsdx && filePath) addRecent(title, filePath)
-      setStatus(tr('status.recentOpened', { path: filePath }) + (warnings.length ? tr('status.recentWarningsInline', { count: warnings.length }) : ''))
-      if (warnings.length) {
-        setImportWarnings(warnings)
-        setModal('importwarn')
-      }
+      await openLocalContent(r.filePath ?? path, r.content, recent)
     } catch (err) {
-      setStatus(tr('status.recentOpenFailed', { message: localizedError(err) }))
+      showOpenError(err, recent)
+    } finally {
+      setOpeningFile('')
     }
   }
 
   useEffect(() => {
+    // Explorer supplies a one-shot path. StrictMode must not consume it twice
+    // or open the first-run wizard over the imported document.
+    if (startupChecked.current) return
+    startupChecked.current = true
     void window.maxlabel.takeStartupTemplatePath().then(path => {
-      if (path) return handleOpenRecent({ name: path, path })
-    }).catch(err => setStatus(tr('status.recentOpenFailed', { message: localizedError(err) })))
+      if (path) return openTemplatePath(path, false)
+      setNormalStartup(true)
+    }).catch(err => showOpenError(err))
   }, [])
 
   /** 打开模板库/开始页模板库卡片中的模板 */
@@ -2711,6 +2715,18 @@ export default function App() {
         />
       )}
       {contextHelp && <HelpDialog initialTopic={contextHelp} onClose={() => setContextHelp(null)} />}
+      {openingFile && (
+        <div role="status" data-testid="template-opening" style={{ position: 'fixed', top: 68, left: '50%', transform: 'translateX(-50%)', zIndex: 210, maxWidth: '85vw', overflowWrap: 'anywhere', padding: '12px 20px', background: '#123e65', color: 'white', borderRadius: 8 }}>
+          {tr('common.loading')} {openingFile.split(/[\\/]/).pop()}
+        </div>
+      )}
+      {openError && (
+        <Modal title={tr('dialog.openTemplate.title')} testId="template-open-error" trapFocus width={450}
+          onClose={() => setOpenError('')}
+          footer={<button type="button" onClick={() => setOpenError('')}>{tr('common.ok')}</button>}>
+          <div role="alert" style={{ overflowWrap: 'anywhere' }}>{openError}</div>
+        </Modal>
+      )}
       <ModalHost
         onHelp={setContextHelp}
         modal={modal}

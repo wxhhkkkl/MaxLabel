@@ -63,6 +63,30 @@ describe.each([203, 300])('GDI linear barcode at %i dpi', dpi => {
   })
 })
 
+it.each([
+  ['ean13', '5901234123457'], ['ean8', '12345670'], ['upca', '123456789012'], ['upce', '123456']
+] as const)('%s preserves the complete quiet zone and outside digits at the label edge', async (symbology, value) => {
+  const object: BarcodeObj = {
+    id: 'bar', type: 'barcode', symbology, x: 0, y: 0, w: 50, h: 17, rotation: 0, showText: true,
+    fontSize: 2, source: { kind: 'constant', value }, barcodeOptions: { xSizeMm: 0.375 }
+  }
+  const dpi = 203.2
+  const { canvas, symbolLeftPx } = await renderBarcodeCanvasAtDpi(object, value, dpi)
+  expect(symbolLeftPx).toBeGreaterThan(0)
+  const fixed = await renderBarcodeCanvasAtDpi({ ...object, barcodeOptions: { xSizeFixed: true } }, value, dpi)
+  expect(fixed.canvas.width).toBe(400)
+  expect(fixed.symbolLeftPx).toBeGreaterThan(0)
+  expect(fixed.symbolLeftPx + fixed.symbolWidthPx).toBeLessThan(400)
+  for (const barcodeAlign of [undefined, 'left', 'center', 'right'] as const) {
+    const primitive = { kind: 'barcode', object: { ...object, barcodeAlign }, value, labelIndex: 1, context: {} } as ResolvedPrintPrimitive
+    const scene = { widthMm: 100, heightMm: 100, labelIndex: 1, copy: 1, primitives: [primitive] }
+    const bitmap = await objectToMonoBitmap(primitive, dpi, scene, undefined, undefined, true)
+    const extra = 400 - canvas.width
+    expect(bitmap.originXMm! * 8).toBe(barcodeAlign === 'right' ? extra : barcodeAlign === 'center' ? Math.round(extra / 2) : 0)
+    expect(bitmap.width).toBe(canvas.width)
+  }
+})
+
 describe('EAN/UPC digit placement between guards', () => {
   it.each([
     ['ean13', '5901234123457', 95, [3, 50], 6],
@@ -126,7 +150,10 @@ describe.each([203, 300])('EAN/UPC addon spacing at %i dpi', dpi => {
       const row = ctx.getImageData(symbolLeftPx, symbolHeightPx - 1, plain.symbolWidthPx, 1)
       const reference = plain.canvas.getContext('2d')!.getImageData(plain.symbolLeftPx, plain.symbolHeightPx - 1, plain.symbolWidthPx, 1)
       expect(row.data).toEqual(reference.data)
-      const addonStart = symbolLeftPx + (modules + 12) * dots
+      const addonStart = symbolLeftPx + (modules + 9) * dots
+      const bars = ctx.getImageData(symbolLeftPx + modules * dots, Math.floor(symbolHeightPx * 0.7), 10 * dots, 1).data
+      const firstBar = Array.from({ length: 10 * dots }, (_, i) => bars[i * 4]).findIndex(v => v < 128)
+      expect(firstBar).toBe(9 * dots)
       const width = (eanAddon === '2' ? 20 : 47) * dots
       const pixels = ctx.getImageData(addonStart, 0, width, symbolHeightPx).data
       const rows = Array.from({ length: symbolHeightPx }, (_, y) =>
@@ -143,7 +170,7 @@ describe('five-digit addon guard continuity', () => {
   function expectConnected(canvas: HTMLCanvasElement, left: number, width: number, modules: number, guards: number[]) {
     const ctx = canvas.getContext('2d')!
     for (const index of guards) {
-      const x = left + Math.floor((index + 0.5) * width / (modules + 12 + 47))
+      const x = left + Math.floor((index + 0.5) * width / (modules + 9 + 47))
       const pixels = ctx.getImageData(x, 0, 1, canvas.height).data
       const column = Array.from({ length: canvas.height }, (_, y) => pixels[y * 4] < 128 ? '1' : '0').join('')
       expect(column).toMatch(/^1+0*$/)

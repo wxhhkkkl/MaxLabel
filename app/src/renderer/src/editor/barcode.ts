@@ -1,3 +1,4 @@
+import { dmReductionLimit } from '../../../shared/print/barcodeXSize'
 import type bwipjs from 'bwip-js'
 import { BARCODE_HRI_LINE_HEIGHT, barcodeHumanTextBlockMm, barcodeHumanTextOffsetMm, itf14BearerModeOf, type BarcodeObj } from '../../../shared/domain/objects'
 import { code39HasMod43Check, displayBarcodeText, eanCheckDigit, normalizeBarcodeValue, readableBarcodeText, splitEanAddon, usesTwentyFiveOptions } from '../../../shared/domain/barcodeCharset'
@@ -264,7 +265,7 @@ const UPCA_L_PATTERNS = [
   '0110001', '0101111', '0111011', '0110111', '0001011'
 ]
 
-const EAN_ADDON_GAP_MODULES = 12
+const EAN_ADDON_GAP_MODULES = 9
 
 export function eanHriSpec(symbology: string, text: string, addonText?: string): EanHriSpec | null {
   const digits = (text ?? '').trim()
@@ -442,6 +443,11 @@ export function eanHriGapPx(requestedMm: number, pixelsPerMm: number): number {
 
 // Each encoded EAN/UPC digit occupies seven modules. Use the same snapped
 // pitch for sizing the text block before drawing bars in preview and print.
+// A fixed frame includes both quiet zones. Only the inner width goes to BWIPP.
+function eanInnerWidth(spec: EanHriSpec, frameMm: number): number {
+  return frameMm * spec.moduleCount / (spec.leftQuietModules + spec.moduleCount + spec.rightQuietModules)
+}
+
 function eanTextStyle(
   spec: EanHriSpec, style: BarcodeTextStyle, heightMm: number, dpi: number,
   moduleMm: number, fixedWidthMm?: number, offsetMm = 0
@@ -462,7 +468,8 @@ function drawEanHumanTextLayout(
   style: BarcodeTextStyle,
   _options?: import('../types').BarcodeOptions,
   color = '#000000',
-  transparent = false
+  transparent = false,
+  frameMm?: number
 ): HumanTextLayout {
   const measureCanvas = document.createElement('canvas')
   const measure = measureCanvas.getContext('2d')!
@@ -499,7 +506,9 @@ function drawEanHumanTextLayout(
   const quietRight = spec.rightQuietModules * modulePx
   const barX = Math.round(quietLeft)
   const barY = 0
-  const width = Math.ceil(barX + symbolWidth + quietRight)
+  const width = frameMm && frameMm > 0
+    ? Math.max(barX + symbolWidth, Math.round(frameMm * pixelsPerMm))
+    : Math.ceil(barX + symbolWidth + quietRight)
   // 保留块仍按用户设置的垂直偏移计算；最小可见间隙只在块内下移文字。
   const height = canvas.height + requestedGapPx + textHeight
   if (!Number.isFinite(width) || !Number.isFinite(height) || width > MAX_TEXT_CANVAS_SIDE || height > MAX_TEXT_CANVAS_SIDE || width * height > MAX_TEXT_CANVAS_PIXELS) {
@@ -873,7 +882,8 @@ export async function renderBarcodeCanvasAtDpi(bar: BarcodeObj, text: string, dp
   // 一维码柱高与 TSPL 原生 BARCODE 同口径（框高 − 文字块），不再扣 reduction。
   const hriText = customText ? displayBarcodeText(bar.symbology, rb.displayText ?? rb.text, bo) : ''
   const ean = customText && bo?.humanPosition !== 'above' && !bo?.inverse ? eanHriSpec(bar.symbology, hriText, rb.addonText) : null
-  const fixedWidthMm = bo?.xSizeFixed || bar.barcodeStretch ? bar.w : undefined
+  const fixedWidthMm = bo?.xSizeFixed && ean ? eanInnerWidth(ean, bar.w)
+    : bo?.xSizeFixed || bar.barcodeStretch ? bar.w : undefined
   const style = ean && (bar.barcodeStretch === true || bo?.xSizeFixed === true)
     ? eanTextStyle(ean, bar, bar.h, dpi, barcodeModuleMm(bo), fixedWidthMm, bo?.humanOffsetMm)
     : bar
@@ -949,7 +959,7 @@ export async function renderBarcodeCanvasAtDpi(bar: BarcodeObj, text: string, dp
   let humanTextOriginPx: BarcodeCanvasResult['humanTextOriginPx']
   if (customText) {
     const layout = ean
-      ? drawEanHumanTextLayout(out, ean, dpm, style, bo, bar.color ?? '#000000', false)
+      ? drawEanHumanTextLayout(out, ean, dpm, style, bo, bar.color ?? '#000000', false, bo?.xSizeFixed ? bar.w : undefined)
       : drawHumanTextLayout(out, hriText, dpm, bar, bo, bar.color ?? '#000000', false)
     out = layout.canvas
     symbolLeftPx = layout.barX
@@ -1288,7 +1298,10 @@ export function toBwipOptions(symbology: string, text: string, opts?: { barcodeO
   const o: Record<string, unknown> = {}
   // EAN-8 附加码在 BWIPP 里属于“非标准用法”：不加 permitaddon 会直接抛
   // ean8badAddOnLength（现场 1234567890 + 2 位附加码显示“条码数据无效”）。
-  if (symbology === 'ean8' && /\s/.test(text)) o.permitaddon = true
+  if (['ean13', 'ean8', 'upca', 'upce'].includes(symbology) && /\s/.test(text)) {
+    if (symbology === 'ean8') o.permitaddon = true
+    o.addongap = EAN_ADDON_GAP_MODULES
+  }
   // ITF14 的保护框/保护条由应用层按真机的模式与粗细绘制，关掉 BWIPP 默认整框。
   if (symbology === 'itf14') o.showborder = false
   // Code 93 requires both C and K. BWIPP otherwise treats the payload as complete.
@@ -1451,8 +1464,7 @@ function applyDmReduction(
   }
   // At half a module the alternating timing pattern can no longer be read
   // reliably. Keep a majority of the module and at least 5 mil in device dots.
-  const keep = Math.max(Math.floor(moduleDots / 2) + 1, Math.round(0.127 * printDpm))
-  const cut = Math.min(requested, moduleDots - keep)
+  const cut = Math.min(requested, dmReductionLimit(moduleDots, printDpm * 25.4))
   if (cut <= 0) return
   // Split the reduction over opposing edges in whole printer dots. Shrink
   // contiguous runs, keeping the solid finder and adjacent cells connected.
@@ -1876,7 +1888,8 @@ async function renderBarcodeCanvas(symbology: string, text: string, heightMm: nu
   const ean = opts?.showText && bo?.humanPosition !== 'above' && bo?.humanPosition !== 'none' && !bo?.inverse
     ? eanHriSpec(symbology, hriText, rb.addonText) : null
   const printerDpi = opts?.renderDpi && opts.renderDpi > 0 ? opts.renderDpi : 203
-  const fixedWidthMm = bo?.xSizeFixed || opts?.barcodeStretch ? opts?.widthMm ?? heightMm : undefined
+  const fixedWidthMm = bo?.xSizeFixed && ean && opts?.widthMm ? eanInnerWidth(ean, opts.widthMm)
+    : bo?.xSizeFixed || opts?.barcodeStretch ? opts?.widthMm ?? heightMm : undefined
   const hriStyle = ean && opts?.humanTextStyle && (opts.barcodeStretch === true || bo?.xSizeFixed === true)
     ? eanTextStyle(ean, opts.humanTextStyle, heightMm, printerDpi, opts.moduleWidthMm || barcodeModuleMm(bo), fixedWidthMm, bo?.humanOffsetMm)
     : opts?.humanTextStyle ? clampHumanTextToCanvas(opts.humanTextStyle, hriText) : undefined
@@ -1956,7 +1969,7 @@ async function renderBarcodeCanvas(symbology: string, text: string, heightMm: nu
   if (!customText) return { canvas: rendered, symbolLeftPx: 0, symbolWidthPx: rendered.width }
   // EAN/UPC：标准首位/分组/静区/保护条布局；条码柱体尺寸不变，画布向左右扩出静区。
   if (ean) {
-    const layout = drawEanHumanTextLayout(rendered, ean, BARCODE_PIXELS_PER_MM, hriStyle!, opts?.barcodeOptions, opts?.color, opts?.backgroundTransparent)
+    const layout = drawEanHumanTextLayout(rendered, ean, BARCODE_PIXELS_PER_MM, hriStyle!, opts?.barcodeOptions, opts?.color, opts?.backgroundTransparent, bo?.xSizeFixed ? opts?.widthMm : undefined)
     return { canvas: layout.canvas, symbolLeftPx: layout.barX, symbolWidthPx: layout.barWidthPx ?? rendered.width }
   }
   return {

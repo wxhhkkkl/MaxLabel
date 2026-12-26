@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest'
+import { dmFrameModuleDots } from '@/features/object-properties/qrFrame'
+import { dmReductionLadder, dmReductionDots } from '@shared/print/barcodeXSize'
 import type { BarcodeObj } from '@shared/domain/objects'
 import { barcodeImageWithMeta, barcodeToDataURLEx, renderBarcodeCanvasAtDpi } from '@/editor/barcode'
 
@@ -11,6 +13,35 @@ const bar: BarcodeObj = {
   x: 0, y: 0, rotation: 0, w: 22, h: 22, source: { kind: 'constant', value },
   barcodeOptions: { dmVersion: '16x16', xSizeMil: 25 }
 }
+
+it.each([203, 300, 600])('shows only distinct printable DM reductions at %i dpi', async dpi => {
+  const dots = Math.round(20 * dpi / 1000)
+  const ladder = dmReductionLadder(dots, dpi)
+  if (dpi === 203) expect(ladder).toEqual([0, 5])
+  let previous = Infinity
+  let lastCut = -1
+  for (const mil of ladder) {
+    const cut = dmReductionDots(mil, dots, dpi)
+    expect(cut).toBeGreaterThan(lastCut)
+    lastCut = cut
+    const { canvas } = await renderBarcodeCanvasAtDpi({
+      ...bar, barcodeOptions: { ...bar.barcodeOptions, xSizeMil: 20 }, reductionMm: Math.round(mil * 2.54) / 100
+    }, value, dpi)
+    const count = ink(canvas)
+    expect(count).toBeLessThan(previous)
+    previous = count
+  }
+})
+
+it('uses the printed module size for fixed and rectangular DM frames', async () => {
+  const fixed = { ...bar, w: 8, h: 8, barcodeOptions: { xSizeFixed: true, dmVersion: '16x16' } }
+  expect(await dmFrameModuleDots(fixed, value, 203.2)).toBe(4)
+  const rect = { ...bar, h: 6, barcodeOptions: { dmVersion: '8x18' } }
+  const dots = await dmFrameModuleDots(rect, value, 203.2)
+  expect(dots).toBeGreaterThan(0)
+  const { symbolWidthPx } = await renderBarcodeCanvasAtDpi(rect, value, 203.2)
+  expect(dots).toBe(Math.round(symbolWidthPx / 18))
+})
 
 function ink(canvas: HTMLCanvasElement) {
   const pixels = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data

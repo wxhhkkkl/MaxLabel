@@ -395,8 +395,13 @@ export async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi:
     const symbolWidthMm = rendered.symbolWidthPx / dpm
     // 落点对齐到整点：整张位图平移 <0.5 点，不影响模组的整数性。
     const snap = (mm: number) => Math.round(mm * dpm) / dpm
-    const symbolLeftMm = linear || bar.symbology === 'qrcode' ? alignedSymbolLeftMm(bar, symbolWidthMm) : bar.x + (bar.w - symbolWidthMm) / 2
-    const originXmm = snap(symbolLeftMm) - rendered.symbolLeftPx / dpm
+    // EAN/UPC frames include quiet zones and outside digits, just like the editor.
+    const retail = linear && ['ean13', 'ean8', 'upca', 'upce'].includes(bar.symbology)
+    const symbolLeftMm = retail
+      ? alignedSymbolLeftMm({ ...bar, barcodeAlign: bar.barcodeAlign ?? 'left' }, rendered.canvas.width / dpm)
+      : linear || bar.symbology === 'qrcode' ? alignedSymbolLeftMm(bar, symbolWidthMm) : bar.x + (bar.w - symbolWidthMm) / 2
+    const insetMm = retail ? 0 : rendered.symbolLeftPx / dpm
+    const originXmm = snap(symbolLeftMm) - insetMm
     const originYmm = snap(bar.y - rendered.symbolTopPx / dpm)
     // 显式 X 尺寸默认保持不变，变量码缩放和标签裁切均需要提示。
     if (bar.symbology === 'qrcode') {
@@ -437,7 +442,7 @@ export async function objectToMonoBitmap(primitive: ResolvedPrintPrimitive, dpi:
       ctx.drawImage(canvas, 0, 0)
       const cx = bar.x + bar.w / 2
       const cy = bar.y + bar.h / 2
-      const dx = symbolLeftMm - rendered.symbolLeftPx / dpm - cx
+      const dx = symbolLeftMm - insetMm - cx
       const dy = bar.y - rendered.symbolTopPx / dpm - cy
       originX = snap(cx + cos * dx - sin * dy - tx / dpm)
       originY = snap(cy + sin * dx + cos * dy - ty / dpm)

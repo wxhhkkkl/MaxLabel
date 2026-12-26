@@ -41,6 +41,7 @@ export async function launchApp(
   env: Record<string, string> = {},
   options: {
     dismissFirstRun?: boolean
+    startupPath?: string
     /**
      * 启动前写入 `maxlabel.options` 的测试配置。
      * 默认关闭「显示标签外内容」：多数交互用例按标签画布内的绝对坐标点击，
@@ -58,7 +59,7 @@ export async function launchApp(
   const userDataDir = await mkdtemp(join(tmpdir(), 'maxlabel-e2e-'))
   const app = await electron.launch({
     cwd: appRoot,
-    args: ['.', `--user-data-dir=${join(userDataDir, 'chromium')}`],
+    args: ['.', `--user-data-dir=${join(userDataDir, 'chromium')}`, ...(options.startupPath ? [options.startupPath] : [])],
     // E2E 默认注入“企业版”授权（仅非打包构建生效），让既有用例可以新建/编辑；
     // 只读与版本限制用例通过传入相同的环境变量覆盖。
     env: childEnv(userDataDir, {
@@ -70,9 +71,10 @@ export async function launchApp(
   })
   const window = await app.firstWindow()
   await window.waitForLoadState('domcontentloaded')
-  await window.locator('[data-testid="start-page"]').waitFor({ timeout: 15_000 })
-  const seedOptions = options.seedOptions === undefined ? { showOutsideLabel: false } : options.seedOptions
-  if (seedOptions || options.seedInstalledPrinters?.length) {
+  if (!options.startupPath) await window.locator('[data-testid="start-page"]').waitFor({ timeout: 15_000 })
+  // Reloading would consume the one-shot Explorer argument.
+  const seedOptions = options.startupPath ? null : options.seedOptions === undefined ? { showOutsideLabel: false } : options.seedOptions
+  if (!options.startupPath && (seedOptions || options.seedInstalledPrinters?.length)) {
     await window.evaluate(({ values, printers }) => {
       if (values) {
         const raw = localStorage.getItem('maxlabel.options')
@@ -85,7 +87,7 @@ export async function launchApp(
     await window.waitForLoadState('domcontentloaded')
     await window.locator('[data-testid="start-page"]').waitFor({ timeout: 15_000 })
   }
-  if (options.dismissFirstRun !== false) await dismissFirstRun(window)
+  if (!options.startupPath && options.dismissFirstRun !== false) await dismissFirstRun(window)
 
   return {
     app,

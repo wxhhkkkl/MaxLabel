@@ -72,10 +72,10 @@ describe('EAN/UPC 附加码', () => {
 
   it('附加码参与 HRI 布局：模块数与文本都进入 EanHriSpec', () => {
     const spec = eanHriSpec('ean13', '0000012345670', '90')!
-    expect(spec.moduleCount).toBe(95 + 12 + 20)
-    expect(spec.addon).toEqual({ text: '90', startModule: 95 + 12, modules: 20 })
+    expect(spec.moduleCount).toBe(95 + 9 + 20)
+    expect(spec.addon).toEqual({ text: '90', startModule: 95 + 9, modules: 20 })
     const five = eanHriSpec('ean8', '00001234', '12345')!
-    expect(five.moduleCount).toBe(67 + 12 + 47)
+    expect(five.moduleCount).toBe(67 + 9 + 47)
     expect(five.addon?.modules).toBe(47)
   })
 })

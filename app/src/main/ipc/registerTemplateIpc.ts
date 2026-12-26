@@ -3,7 +3,7 @@ import { existsSync } from 'fs'
 import { mkdir, readdir, rename, rm, stat, writeFile } from 'fs/promises'
 import { randomUUID } from 'crypto'
 import { basename, dirname, isAbsolute, join, resolve } from 'path'
-import { readBoundedFile, redactTemplateJson, validateTemplatePath } from './validation'
+import { MAX_TEMPLATE_BYTES, readBoundedFile, redactTemplateJson, validateTemplatePath } from './validation'
 import { decodeTemplateContent } from './lsdxEncoding'
 import { ensureDirectory } from '../fsUtils'
 import { assertPathAccess, grantPath, grantTemplateDirectory, inside } from './pathAccess'
@@ -37,14 +37,14 @@ export function registerTemplateIpc(getWindow: () => BrowserWindow | null, args 
   const secureHandle = (channel: string, handler: Parameters<typeof electronIpcMain.handle>[1]) => { assertKnownIpcChannel(channel); return electronIpcMain.handle(channel, secureIpcHandler(getWindow, handler as never) as never) }
   const ipcMain = { handle: secureHandle }
   // Explorer supplies an absolute filename. Never grant a renderer-supplied path here.
-  let startupFile = args.find(arg => isAbsolute(arg) && /\.msdx$/i.test(arg))
+  let startupFile = args.find(arg => isAbsolute(arg) && /\.(?:msdx|lsdx)$/i.test(arg))
   ipcMain.handle('template:takeStartupPath', async () => {
     const path = startupFile
     startupFile = undefined
     if (!path) return null
     const file = validateTemplatePath(path)
     if (!(await stat(file)).isFile()) return null
-    await grantPath(file, ['read', 'write'])
+    await grantPath(file, /\.lsdx$/i.test(file) ? ['read'] : ['read', 'write'])
     await grantTemplateDirectory(file)
     return file
   })
@@ -100,7 +100,7 @@ export function registerTemplateIpc(getWindow: () => BrowserWindow | null, args 
       await grantPath(result.filePaths[0], ['read', 'write'])
       await grantTemplateDirectory(result.filePaths[0])
       const filePath = await assertPathAccess(result.filePaths[0], 'read')
-      const content = decodeTemplateContent(await readBoundedFile(filePath, 16 * 1024 * 1024), filePath)
+      const content = decodeTemplateContent(await readBoundedFile(filePath, MAX_TEMPLATE_BYTES), filePath)
       return { canceled: false, filePath, content }
     } catch (error) {
       return { canceled: false, message: String((error as { message?: string }).message ?? error), messageKey: 'error.template' }
@@ -110,7 +110,7 @@ export function registerTemplateIpc(getWindow: () => BrowserWindow | null, args 
   ipcMain.handle('template:openPath', async (_event, filePath: string) => {
     try {
       const path = await assertPathAccess(resolve(validateTemplatePath(filePath)), 'read')
-      return { ok: true, filePath: path, content: decodeTemplateContent(await readBoundedFile(path, 16 * 1024 * 1024), path) }
+      return { ok: true, filePath: path, content: decodeTemplateContent(await readBoundedFile(path, MAX_TEMPLATE_BYTES), path) }
     } catch (error) {
       return { ok: false, message: String((error as { message?: string }).message ?? error), messageKey: 'error.template' }
     }
@@ -141,7 +141,7 @@ export function registerTemplateIpc(getWindow: () => BrowserWindow | null, args 
           const info = await stat(path)
           const item: (typeof items)[number] = { name: file.replace(/\.json$/i, ''), path, mtime: info.mtimeMs, size: info.size }
           try {
-            const parsed = JSON.parse((await readBoundedFile(path, 16 * 1024 * 1024)).toString('utf-8')) as Record<string, unknown>
+            const parsed = JSON.parse((await readBoundedFile(path, MAX_TEMPLATE_BYTES)).toString('utf-8')) as Record<string, unknown>
             // 模板库文件既有裸文档，也有 { format, version, app, doc } 信封；统一取文档层。
             const doc = parsed.format === 'maxlabel-msdx' && parsed.doc && typeof parsed.doc === 'object'
               ? parsed.doc as Record<string, unknown>

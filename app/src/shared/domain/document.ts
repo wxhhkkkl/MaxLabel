@@ -155,6 +155,16 @@ export function normalizeDataset(value: unknown, name: string): Dataset {
   }
 }
 
+export function redactObjectSecrets<T>(object: T): T {
+  if (!isRecord(object)) return object
+  if (object.type === 'group' && Array.isArray(object.children)) {
+    return { ...object, children: object.children.map(redactObjectSecrets) }
+  }
+  if (object.type !== 'rfid') return object
+  const { accessPwd: _accessPwd, killPwd: _killPwd, ...safe } = object
+  return safe as T
+}
+
 /** Remove connection secrets before a document is persisted or uploaded. */
 export function redactDocumentSecrets(doc: LabelDoc): LabelDoc {
   const connections = doc.connections
@@ -163,11 +173,7 @@ export function redactDocumentSecrets(doc: LabelDoc): LabelDoc {
       return [id, safe]
     }))
     : doc.connections
-  const objects = doc.objects.map((object) => {
-    if (!object || typeof object !== 'object' || (object as { type?: string }).type !== 'rfid') return object
-    const { accessPwd: _accessPwd, killPwd: _killPwd, ...safe } = object as unknown as Record<string, unknown>
-    return safe as unknown as typeof object
-  })
+  const objects = doc.objects.map(redactObjectSecrets)
   return { ...doc, ...(connections ? { connections } : {}), objects }
 }
 

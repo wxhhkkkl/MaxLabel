@@ -7,6 +7,7 @@ import { displayMfcCaption } from '../../../shared/mfcCaption'
 import { PT_TO_MM } from '../editor/FormatBar'
 import { useSystemFonts } from '../features/fonts/useSystemFonts'
 import { prepareQrIcon, qrIconSizePct } from '../editor/qrIcon'
+import { dmReductionDots, dmReductionLadder } from '../../../shared/print/barcodeXSize'
 import { measureBarcodeFrameMm, measureLinearBarcodeFrameWidthMmSync } from '../editor/barcode'
 import { normalizeBarcodeValue, validateBarcodeContent } from '../../../shared/domain/barcodeCharset'
 import { DEFAULT_ARC_EXTENT_DEG, LINE_DASH_PRESETS, TWO_DIMENSIONAL_SYMBOLOGIES, isSingleLineText, lineDashPatternMm, isEanUpcStandardHumanText, itf14BearerModeOf, resolveImageDataSourcePath, scaleBarcodeHri } from '../../../shared/domain/objects'
@@ -239,7 +240,7 @@ import FontSizeInput, { type FontSizePreset } from '../editor/FontSizeInput'
 import type { Language } from '../../../shared/i18n/types'
 import { localizePropertyLabel } from '../../../shared/i18n/property.en-US'
 import { useObjectGeometryDraft } from '../features/object-properties/useObjectGeometryDraft'
-import { qrCodeSideMm, qrCodeSideMmSync, qrXSizeForFrame, qrXSizeForFrameSync } from '../features/object-properties/qrFrame'
+import { dmFrameModuleDots, qrCodeSideMm, qrCodeSideMmSync, qrXSizeForFrame, qrXSizeForFrameSync } from '../features/object-properties/qrFrame'
 import BarcodeSourcePage from '../features/object-properties/BarcodeSourcePage'
 import { inspectImage, prepareEmbeddedImage } from '../print/imageValidation'
 import { IMAGE_FILE_FILTERS } from '../types'
@@ -835,8 +836,26 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
       ?? (barcodeObj?.barcodeOptions?.xSizeMm ? barcodeObj.barcodeOptions.xSizeMm / 0.0254 : undefined),
     printerDpi
   )
-  // 阶梯分布：0、5、10…，最大档不超过「吸附后的最细条 − 5mil」。
-  const barcodeReductionLadderValues = barcodeReductionLadder(barcodeNarrowBarMil, printerDpi)
+  const barcodeConstantText = barcodeObj?.source.kind === 'constant' ? String(barcodeObj.source.value ?? '') : ''
+  const dm = barcodeObj?.symbology === 'datamatrix' ? barcodeObj : null
+  const dmOptions = dm?.barcodeOptions
+  const dmRectangular = !!dm && !isSquareMatrixCode('datamatrix', dmOptions)
+  const dmFrameDriven = dmRectangular || dmOptions?.xSizeFixed || !(dmOptions?.xSizeMm || dmOptions?.xSizeMil)
+  const [frameDots, setFrameDots] = useState<number | null>(null)
+  useEffect(() => {
+    setFrameDots(null)
+    if (!dm || !dmFrameDriven || !barcodeConstantText.trim()) return
+    let active = true
+    void dmFrameModuleDots(dm, barcodeConstantText, printerDpi).then(dots => {
+      if (active) setFrameDots(dots)
+    }).catch(() => { /* Incomplete input uses the nominal X size until valid. */ })
+    return () => { active = false }
+  }, [dm, dmFrameDriven, barcodeConstantText, printerDpi])
+  const dmDots = (dmFrameDriven && frameDots) ||
+    Math.max(1, Math.round((dmOptions?.xSizeMm ?? barcodeNarrowBarMil * 0.0254) * printerDpi / 25.4))
+  const barcodeReductionLadderValues = dm
+    ? dmReductionLadder(dmDots, printerDpi)
+    : barcodeReductionLadder(barcodeNarrowBarMil, printerDpi)
   const barcodeMaxReductionMil = barcodeReductionLadderValues[barcodeReductionLadderValues.length - 1] ?? 0
   const barcodeReductionMil = barcodeReductionMm > 0 ? barcodeReductionMm / 0.0254 : 0
   const barcodeReductionOption = String(
@@ -850,7 +869,6 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
     onPatch({ reductionMm: mil > 0 ? round2(mil * 0.0254) : 0 } as never)
   }
   const barcodeHasConstantText = barcodeObj?.source.kind === 'constant'
-  const barcodeConstantText = barcodeObj?.source.kind === 'constant' ? String(barcodeObj.source.value ?? '') : ''
   // 定长数字码制会先按标准位数补 0 / 截前部；校验和画布都看规范化后的内容。
   const barcodeContentCheck = barcodeObj
     ? validateBarcodeContent(barcodeObj.symbology, normalizeBarcodeValue(barcodeObj.symbology, barcodeConstantText, barcodeObj.barcodeOptions))
@@ -1705,8 +1723,10 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                             } as never)
                           }
                           // 缩减量上限随最细条（X 尺寸）变化：已开启缩减时同步到新上限。
-                          if (mil !== undefined && barcodeReductionMm > 0) {
-                            const ladder = barcodeReductionLadder(mil, printerDpi)
+                          if (mil !== undefined && barcodeReductionMm > 0 && !dmRectangular) {
+                            const ladder = dm
+                              ? dmReductionLadder(Math.round(mil * printerDpi / 1000), printerDpi)
+                              : barcodeReductionLadder(mil, printerDpi)
                             const maxMil = ladder[ladder.length - 1] ?? 0
                             if (barcodeReductionMm / 0.0254 > maxMil) {
                               onPatch({ reductionMm: maxMil > 0 ? round2(maxMil * 0.0254) : 0 } as never)
@@ -1808,7 +1828,9 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                           style={{ ...selStyle, width: '100%', minWidth: 0 }}
                         >
                           {barcodeReductionLadderValues.map((mil) => (
-                            <option key={mil} value={String(mil)}>{mil.toFixed(2)} mil</option>
+                            <option key={mil} value={String(mil)}>
+                              {mil.toFixed(2)} mil{dm && (!dmFrameDriven || frameDots) ? `（${dmReductionDots(mil, dmDots, printerDpi)} 点）` : ''}
+                            </option>
                           ))}
                         </select>
                       </FormField>

@@ -57,7 +57,7 @@ import { clearMallCaptcha, rememberMallCaptcha, takeMallCaptchaSecret } from '..
 import { openMallWindow, syncMallSession } from '../mallService'
 import { readMallCredential } from '../mallCredentials'
 import { clearEntitlementMember, getEntitlementState, refreshEntitlementMember } from '../entitlementService'
-import { validateTemplateJson } from './validation'
+import { redactTemplateJson } from './validation'
 import { assertKnownIpcChannel, secureIpcHandler } from './senderGuard'
 
 const READ_ONLY_MESSAGE = '当前为只读状态：请登录有效会员或插入授权加密狗'
@@ -410,7 +410,7 @@ export function registerMallIpc(getWindow: () => BrowserWindow | null): void {
       if (!payload || typeof payload !== 'object') throw new Error('模板载荷无效')
       const input = payload as Record<string, unknown>
       const name = asName(input.name)
-      const content = validateTemplateJson(input.content)
+      const content = redactTemplateJson(input.content)
       const widthMm = asOptionalNumber(input.widthMm, 10000)
       const heightMm = asOptionalNumber(input.heightMm, 10000)
       const category = asOptionalText(input.category, 64)
@@ -442,7 +442,7 @@ export function registerMallIpc(getWindow: () => BrowserWindow | null): void {
       if (previewImage && previewImage.length > 8 * 1024 * 1024) return { ok: false, error: '模板示意图过大' }
       const days = p.expiresInDays === 1 || p.expiresInDays === 7 || p.expiresInDays === 30 ? p.expiresInDays : 7
       const sharePayload = {
-        title, content, expiresInDays: days,
+        title, content: redactTemplateJson(content), expiresInDays: days,
         ...(previewImage ? { previewImage } : {}),
         ...(typeof p.widthMm === 'number' ? { widthMm: p.widthMm } : {}),
         ...(typeof p.heightMm === 'number' ? { heightMm: p.heightMm } : {})

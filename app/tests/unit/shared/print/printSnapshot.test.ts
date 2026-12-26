@@ -115,11 +115,14 @@ describe('print snapshot page', () => {
 
   it('keeps blank planned cells and stores clip cells', () => {
     const compiled = new Map(baseDoc.objects.map((object) => [object.id, object]))
-    const s = scene()
-    ;(s as { primitives: unknown[] }).primitives = s.primitives.map((primitive) => ({
-      ...primitive,
-      clipCell: { x: 0, y: 40, widthMm: 60, heightMm: 40 }
-    }))
+    const original = scene()
+    const s = {
+      ...original,
+      primitives: original.primitives.map((primitive) => ({
+        ...primitive,
+        clipCell: { x: 0, y: 40, widthMm: 60, heightMm: 40 }
+      }))
+    }
     const planPage: PrintPlanPage = {
       pageIndex: 0,
       copies: 1,

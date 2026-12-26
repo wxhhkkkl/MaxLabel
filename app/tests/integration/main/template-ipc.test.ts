@@ -75,6 +75,15 @@ describe('template IPC', () => {
     expect(await handle('template:openPath', path)).toMatchObject({ ok: true, content: '{"demo":true}' })
   })
 
+  it('opens an Explorer LSDX argument through the legacy decoder exactly once', async () => {
+    const path = join(userDataDir, '中文 模板 (1).LsDx')
+    writeFileSync(path, '<label/>')
+    registerTemplateIpc(() => window as never, ['ignore.lsdx', path + '.bak', path])
+    expect(await handle('template:takeStartupPath')).toBe(path)
+    expect(await handle('template:takeStartupPath')).toBeNull()
+    expect(await handle('template:openPath', path)).toMatchObject({ ok: true, content: '<label/>' })
+  })
+
   it.skipIf(process.platform !== 'win32')('rejects directory membership across Windows drive letters', () => {
     expect(inside('C:/labels', 'D:/labels/sample.msdx')).toBe(false)
     expect(inside('C:/labels', 'C:/other/sample.msdx')).toBe(false)
