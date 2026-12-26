@@ -10,7 +10,7 @@ interface Deps {
   active: string
   tabsRef: { current: DocTab[] }
   dbSecretOperationsRef: { current: Map<string, Promise<void>> }
-  patchDocument: (key: string, patch: (doc: LabelDoc) => LabelDoc) => void
+  patchDocument: (key: string, patch: (doc: LabelDoc) => LabelDoc, options?: { bypassElementRestriction?: boolean }) => void
   applyDocument: (patch: (doc: LabelDoc) => LabelDoc, options?: { coalesceKey?: string }) => void
   resetMutationGrouping: () => void
   /** 数据集内容变化后把当前标签记录/定位重置到第一条。 */
@@ -101,7 +101,7 @@ export function useDataManagement({ doc, active, tabsRef, dbSecretOperationsRef,
       return objects === current.objects ? { ...current, datasets } : { ...current, datasets, objects }
     }
     const rebound = rebindAll(nextDoc)
-    patchDocument(tabKey, rebindAll)
+    patchDocument(tabKey, rebindAll, { bypassElementRestriction: true })
     return { doc: rebound, error: null, revision: currentRevision + 1 }
   }, [active, dbSecretOperationsRef, doc, patchDocument, resetMutationGrouping, tabsRef, tr])
 

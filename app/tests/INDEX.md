@@ -349,5 +349,6 @@
 
 | BPLA V1.9 command coverage, ellipse/Data Matrix fallback, long graphics and offset fixes | `unit/shared/print/bpla-*.test.ts`, `integration/bpla-engine.test.ts`, `contracts/bpla-golden.test.ts` | unit / contracts / integration |
 | Template library open (local/personal/enterprise), batch msdx/lsdx upload, save-to-cloud prompt, naming/share removal | `unit/renderer/template-library.test.ts`, `integration/main/template-file-picker.test.ts`, `e2e/open-template.spec.ts`, `e2e/template-batch-upload.spec.ts` | unit / integration / e2e |
+| Enterprise template open-element editing (editors configure allow-list; viewers edit only open elements; local saves keep restriction) | `unit/shared/domain/elementEditPolicy.test.ts`, `unit/renderer/element-editing.test.ts`, `e2e/element-open-editing.spec.ts` | unit / e2e |
 All legacy P1 assertions are ported; the legacy suite was removed on 2026-10-18. See
 `LEGACY-ASSERTIONS.md` for the mapping.

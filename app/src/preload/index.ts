@@ -113,6 +113,8 @@ const api: MaxLabelAPI = {
   },
   logPrint: (payload: Parameters<MaxLabelAPI['logPrint']>[0]) =>
     ipcRenderer.invoke(IPC_CHANNELS.logPrint, payload),
+  enqueuePrintSnapshot: (payload: Parameters<MaxLabelAPI['enqueuePrintSnapshot']>[0]) =>
+    ipcRenderer.invoke(IPC_CHANNELS.printSnapshotEnqueue, payload),
   listPrintLogs: () => ipcRenderer.invoke(IPC_CHANNELS.logList),
   readImage: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.imageRead, filePath),
   readPdfFile: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.pdfRead, filePath),

@@ -282,6 +282,12 @@ interface Props {
   layers?: Layer[]
   /** 底排「帮助」按钮（真机底排 = 确定 / 取消 / 应用(&A)[隐藏] / 帮助，probe-44-two-objects-tree.txt）。 */
   onHelp?: () => void
+  /** 企业模板编辑者可将当前顶层元素开放给其他可访问成员修改。 */
+  canConfigureOpenElement?: boolean
+  elementOpen?: boolean
+  onToggleOpenElement?: (open: boolean) => void
+  /** 元素级受限编辑模式下禁止换层。 */
+  layersDisabled?: boolean
 }
 
 const numStyle: React.CSSProperties = {
@@ -608,7 +614,7 @@ function resizeTableCols(table: TableObj, cols: number): Partial<TableObj> {
 }
 
 /** 对象属性对话框（双击对象 / 右键"属性" / Alt+Enter）：按对象类型细分页签 */
-export default function ObjectPropsDialog({ obj: initialObj, datasets, connections, allowMultipleDatabaseConnections, onPatch: applyPatch, onClose, initialTab, colorIndexTable, onPatchDoc: applyDocPatch, labelWidthMm, labelHeightMm, printerSupportsColor = true, printerDriver, printerBrand, printerDpi = 203, printerPortType, recordIndex = 0, docSharedNames = [], docKeyboardLabels = [], layers = [], onHelp }: Props) {
+export default function ObjectPropsDialog({ obj: initialObj, datasets, connections, allowMultipleDatabaseConnections, onPatch: applyPatch, onClose, initialTab, colorIndexTable, onPatchDoc: applyDocPatch, labelWidthMm, labelHeightMm, printerSupportsColor = true, printerDriver, printerBrand, printerDpi = 203, printerPortType, recordIndex = 0, docSharedNames = [], docKeyboardLabels = [], layers = [], onHelp, canConfigureOpenElement = false, elementOpen = false, onToggleOpenElement, layersDisabled = false }: Props) {
   const { t, language } = useI18n()
   const fontNames = useSystemFonts()
   const { state: entitlement } = useEntitlements()
@@ -2894,6 +2900,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
               <FormField label="图层：">
                 <select
                   data-testid="obj-layer"
+                  disabled={layersDisabled}
                   value={(obj as { layerId?: string }).layerId ?? DEFAULT_LAYER_ID}
                   onChange={(e) => onPatch({ layerId: e.target.value } as never)}
                   style={selStyle}
@@ -2902,6 +2909,19 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                   {layers.map((layer) => <option key={layer.id} value={layer.id}>{layer.name}</option>)}
                 </select>
               </FormField>
+              {canConfigureOpenElement && (
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <label style={CHECK_ROW_STYLE}>
+                    <input
+                      type="checkbox"
+                      data-testid="obj-open-element"
+                      checked={elementOpen === true}
+                      onChange={(e) => onToggleOpenElement?.(e.target.checked)}
+                    />
+                    <MCaption text="允许其他成员修改此元素"/>
+                  </label>
+                </div>
+              )}
             </div>
           </fieldset>
 

@@ -22,6 +22,8 @@ interface Props {
   localPath?: string
   origin?: CloudOrigin
   startInCloud: boolean
+  /** 元素级受限模板只能本地另存，不允许写回云端。 */
+  localOnly?: boolean
   saveAs: boolean
   loginOpen: boolean
   onLogin: () => void
@@ -30,10 +32,10 @@ interface Props {
 }
 
 export default function TemplateSaveDialog({
-  options, member, name, localPath, origin, startInCloud, saveAs, loginOpen, onLogin, onClose, onCommit
+  options, member, name, localPath, origin, startInCloud, localOnly = false, saveAs, loginOpen, onLogin, onClose, onCommit
 }: Props) {
   const { t, language } = useI18n()
-  const [cloud, setCloud] = useState(startInCloud)
+  const [cloud, setCloud] = useState(localOnly ? false : startInCloud)
   const canUpdate = Boolean(origin) && !saveAs
   const [updateOriginal, setUpdateOriginal] = useState(canUpdate)
   const [scope, setScope] = useState<1 | 2>(origin?.scope === 2 ? 2 : 1)
@@ -140,11 +142,13 @@ export default function TemplateSaveDialog({
             onClick={() => { setCloud(false); setError('') }}>
             <IOpen /><span>{t('templateLibrary.save.local')}</span>
           </button>
-          <button type="button" data-testid="template-save-source-cloud" aria-pressed={cloud} disabled={busy}
-            onClick={() => { setCloud(true); setError('') }}>
-            <Icon><path d="M7 18a4.5 4.5 0 0 1-.5-9 5.5 5.5 0 0 1 10.5 1.5h.5a3.75 3.75 0 0 1 0 7.5H7z" /></Icon>
-            <span>{t('templateLibrary.save.cloud')}</span>
-          </button>
+          {!localOnly && (
+            <button type="button" data-testid="template-save-source-cloud" aria-pressed={cloud} disabled={busy}
+              onClick={() => { setCloud(true); setError('') }}>
+              <Icon><path d="M7 18a4.5 4.5 0 0 1-.5-9 5.5 5.5 0 0 1 10.5 1.5h.5a3.75 3.75 0 0 1 0 7.5H7z" /></Icon>
+              <span>{t('templateLibrary.save.cloud')}</span>
+            </button>
+          )}
         </div>
         {!cloud ? (
           <div className="template-save-local">

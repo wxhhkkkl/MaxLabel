@@ -62,6 +62,8 @@ interface Props {
   onOutOfBoundsChange?: (boxes: Array<{ id: string; x: number; y: number; w: number; h: number }>) => void
   /** 程序化请求重建后恢复整组选中（解除组合后选中原组合成员）；token 变化才生效。 */
   selectionRequest?: { ids: string[]; token: number } | null
+  /** 元素级受限编辑模式下不可交互的顶层对象 id（既不选中也不能拖动/编辑）。 */
+  lockedObjectIds?: string[]
 }
 
 const scale = PX_PER_MM
@@ -140,7 +142,7 @@ function makeShapePreview(shape: RectShape, left: number, top: number, width: nu
   })
 }
 
-export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, onMouseMove, onCanvasReady, showGrid = false, allowScript = false, recordIndex = 0, datasetName = '', keyboardValues = {}, tool = 'select', createShape, onCreateAt, onCreateRect, onContextMenu, onDoubleClick, onBlankDoubleClick, onToolObjClick, onCtrlDragDuplicate, labelRotation = 0, labelShape = 'rect', showOutsideLabel = false, viewportWidthPx = 0, viewportHeightPx = 0, onOutOfBoundsChange, selectionRequest }: Props) {
+export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, onMouseMove, onCanvasReady, showGrid = false, allowScript = false, recordIndex = 0, datasetName = '', keyboardValues = {}, tool = 'select', createShape, onCreateAt, onCreateRect, onContextMenu, onDoubleClick, onBlankDoubleClick, onToolObjClick, onCtrlDragDuplicate, labelRotation = 0, labelShape = 'rect', showOutsideLabel = false, viewportWidthPx = 0, viewportHeightPx = 0, onOutOfBoundsChange, selectionRequest, lockedObjectIds }: Props) {
   const canvasElRef = useRef<HTMLCanvasElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const clipId = `paper-clip-${useId().replace(/:/g, '')}`
@@ -150,6 +152,9 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
   const onOutOfBoundsChangeRef = useRef(onOutOfBoundsChange)
   onOutOfBoundsChangeRef.current = onOutOfBoundsChange
   const docRef = useRef(doc)
+  const lockedObjectIdsRef = useRef<Set<string>>(new Set())
+  lockedObjectIdsRef.current = new Set(lockedObjectIds ?? [])
+  const lockedObjectIdsKey = (lockedObjectIds ?? []).join('|')
   const selectedRef = useRef<string | null>(selectedId)
   const selectionRequestRef = useRef(selectionRequest)
   selectionRequestRef.current = selectionRequest
@@ -798,7 +803,7 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
         const fo = fc.getObjects().find((x) => (x as any).dataId === o.id)
         if (!fo) return o
         // 位置锁定的对象不接受鼠标拖动/缩放回写；整组拖动时被带动的锁定成员也复位。
-        if (isObjectLocked(docRef.current, o)) {
+        if (isObjectLocked(docRef.current, o) || lockedObjectIdsRef.current.has(o.id)) {
           staleBoxRef.current.add(o.id)
           return o
         }
@@ -1396,7 +1401,7 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
         for (let i = allObjs.length - 1; i >= 0; i -= 1) {
           const obj = allObjs[i]
           const id = (obj as any).dataId
-          if (!id || String(id).startsWith('__')) continue
+          if (!id || String(id).startsWith('__') || (obj as any).selectable === false) continue
           if (hitTest(obj, pt)) {
             target = obj
             break
@@ -1513,7 +1518,7 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
       const pt = scenePointer(ev)
       let target: fabric.Object | null = options?.target ?? null
       const targetId = target ? (target as any).dataId : undefined
-      if (!targetId || String(targetId).startsWith('__')) target = null
+      if (!targetId || String(targetId).startsWith('__') || (target as any)?.selectable === false) target = null
       // Fabric 对空心图形的内部空白会返回对象本身，继续用统一的包围盒/边框规则校正。
       if (target && !hitTest(target, pt)) target = null
       // 兜底命中：保证嵌套对象、Fabric 版本差异以及旋转标签下仍能右键选中。
@@ -1522,7 +1527,7 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
         for (let i = allObjs.length - 1; i >= 0; i--) {
           const obj = allObjs[i]
           const id = (obj as any).dataId
-          if (!id || String(id).startsWith('__')) continue
+          if (!id || String(id).startsWith('__') || (obj as any).selectable === false) continue
           if (hitTest(obj, pt)) {
             target = obj
             break
@@ -1608,6 +1613,7 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
         nativeTextDpi: doc.printer?.dpi && doc.printer.dpi > 0 ? doc.printer.dpi : 203
       })
       if (obj) (obj as any).dataId = o.id
+      if (obj && lockedObjectIdsRef.current.has(o.id)) obj.set({ selectable: false, evented: false, hoverCursor: 'default' })
       return obj
     }
     const realId = (obj: fabric.Object) => {
@@ -1775,7 +1781,7 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
     return () => {
       cancelled = true
     }
-  }, [allowScript, datasetName, doc, keyboardValues, recordIndex, showGrid])
+  }, [allowScript, datasetName, doc, keyboardValues, recordIndex, showGrid, lockedObjectIdsKey])
 
   // 外部入口（图层窗体、排列菜单、标签页切换、Ctrl+A 菜单路径等）改变模型选中集时，
   // 把 Fabric 的活动对象同步过来。原版没有「图层选中 ≠ 画布选中」这层分裂，

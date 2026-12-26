@@ -7,6 +7,8 @@ export type DocumentMutation = (doc: LabelDoc) => LabelDoc
 export interface DocumentMutationOptions {
   /** Consecutive updates with the same key are treated as one user action. */
   coalesceKey?: string
+  /** 打印推进序列号/键盘提示等内部写入，跳过元素级受限编辑守卫。 */
+  bypassElementRestriction?: boolean
 }
 
 /** 单文档撤销/恢复栈；后续可替换为命令模型而不影响 App。 */

@@ -80,6 +80,10 @@ export interface ModalHostProps {
   printer: PrinterConfig
   serverUrl: string
   onMallMember?: (member: MallMember | null) => void
+  elementRestricted?: boolean
+  canConfigureOpenElement?: boolean
+  selectedElementOpen?: boolean
+  onToggleOpenElement?: (open: boolean) => void
   /** 软件内登录完成（member）或取消（null）；起始页/购买入口据此更新状态。 */
   onMallLogin?: (member: MallMember | null) => void
   importWarnings: string[]
@@ -330,7 +334,7 @@ export default function ModalHost(props: ModalHostProps) {
       {props.modal === 'license' && <LicenseDialog onClose={close} />}
       {props.modal === 'tpllib' && <TemplateLibDialog onClose={() => { close(); props.onRefreshLibrary() }} onOpen={props.onOpenLib} docName={props.activeDoc?.name} docJson={props.activeDoc ? JSON.stringify(props.activeDoc) : undefined} onOpenJson={props.onOpenJson} onSaveCurrent={props.onSaveCurrent} onMsg={props.onMsg} />}
       {props.modal === 'options' && <OptionsDialog options={props.options} onSave={props.onOptionsSave} onClose={close} onHelp={() => props.onHelp('start')} />}
-      {props.modal === 'props' && props.activeDoc && props.selectedObj && <ObjectPropsDialog obj={props.selectedObj} datasets={props.activeDoc.datasets ?? {}} connections={props.activeDoc.connections ?? {}} allowMultipleDatabaseConnections={props.options.useMultipleDatabaseConnections} onPatch={props.onUpdateObject} onClose={close} initialTab={props.propsTab} colorIndexTable={props.activeDoc.colorIndexTable} onPatchDoc={props.onPatchDoc} labelWidthMm={props.activeDoc.widthMm} labelHeightMm={props.activeDoc.heightMm} printerSupportsColor={printerSupportsVariableColor(props.printer)} printerDriver={props.printer.driver} printerBrand={printerBrandOf(props.printer)} printerDpi={props.printer.dpi} printerPortType={props.printer.port.type} mediaType={props.activeDoc.layout?.mediaType} recordIndex={props.dbCurrentIndex} docSharedNames={sharedNamesOf(props.activeDoc)} layers={props.activeDoc.layers ?? []} docKeyboardLabels={collectKeyboardLabels(props.activeDoc)} onHelp={() => props.onHelp('object')} />}
+      {props.modal === 'props' && props.activeDoc && props.selectedObj && <ObjectPropsDialog obj={props.selectedObj} datasets={props.activeDoc.datasets ?? {}} connections={props.activeDoc.connections ?? {}} allowMultipleDatabaseConnections={props.options.useMultipleDatabaseConnections} onPatch={props.onUpdateObject} onClose={close} initialTab={props.propsTab} colorIndexTable={props.activeDoc.colorIndexTable} onPatchDoc={props.elementRestricted ? undefined : props.onPatchDoc} labelWidthMm={props.activeDoc.widthMm} labelHeightMm={props.activeDoc.heightMm} printerSupportsColor={printerSupportsVariableColor(props.printer)} printerDriver={props.printer.driver} printerBrand={printerBrandOf(props.printer)} printerDpi={props.printer.dpi} printerPortType={props.printer.port.type} mediaType={props.activeDoc.layout?.mediaType} recordIndex={props.dbCurrentIndex} docSharedNames={sharedNamesOf(props.activeDoc)} layers={props.activeDoc.layers ?? []} layersDisabled={props.elementRestricted} docKeyboardLabels={collectKeyboardLabels(props.activeDoc)} onHelp={() => props.onHelp('object')} canConfigureOpenElement={props.canConfigureOpenElement} elementOpen={props.selectedElementOpen} onToggleOpenElement={props.onToggleOpenElement} />}
       {props.modal === 'changedata' && props.selectedObj && <ChangeDataDialog obj={props.selectedObj} onPatch={props.onUpdateObject} onClose={close} />}
       {props.modal === 'feedback' && <FeedbackDialog onClose={close} />}
       {props.modal === 'importwarn' && <ImportWarningDialog warnings={props.importWarnings} onClose={close} />}

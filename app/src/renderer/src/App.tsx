@@ -68,6 +68,8 @@ import { serialBumpFor } from './features/printing/entitlementPrint'
 import { useAppShortcuts } from './features/commands/useAppShortcuts'
 import { buildAppMenus, type EditorTool } from './features/commands/appMenus'
 import { normalizeDocument, redactDocumentSecrets } from '../../shared/domain'
+import { elementEditModeOnOpen, setOpenElement, withElementEditMarker, type ElementEditMode } from '../../shared/domain/elementEditPolicy'
+import { canConfigureOpenElements, resolveTabElementEditMode, tabDocumentChangeAllowed, tabElementPolicy } from './features/editor/elementEditing'
 import { parseSerialKeyboardInitial, type SerialAdvanceCounts } from '../../shared/domain/datasource'
 import type { DbConnectionConfig } from '../../shared/domain/printer'
 import { findObjectById, updateObjectById } from '../../shared/domain/objects'
@@ -404,13 +406,23 @@ export default function App() {
   const { state: entitlement } = useEntitlements()
   /** 脚本功能需要会员版本包含 scripts；用户设置只作为额外开关。 */
   const allowScript = effectiveAllowScript(options.allowScript, entitlement)
-  const patchDocument = useCallback((key: string, patch: (value: LabelDoc) => LabelDoc) => {
+  const patchDocument = useCallback((key: string, patch: (value: LabelDoc) => LabelDoc, options: { bypassElementRestriction?: boolean } = {}) => {
     if (!entitlement.editable) {
       setStatus(tr('entitlement.readOnly'))
       return
     }
+    if (!options.bypassElementRestriction) {
+      const tab = tabsRef.current.find((item) => item.key === key)
+      if (tab) {
+        const next = patch(tab.doc)
+        if (next !== tab.doc && !tabDocumentChangeAllowed(tab, next)) {
+          setStatus(tr('status.elementEditRestricted'))
+          return
+        }
+      }
+    }
     patchDocumentBase(key, patch)
-  }, [entitlement.editable, patchDocumentBase, setStatus, tr])
+  }, [entitlement.editable, patchDocumentBase, setStatus, tabsRef, tr])
 
   /** 主工具栏「添加或删除按钮」：按组显示/隐藏按钮，结果随即写入系统选项（下次启动仍生效）。 */
   const handleToggleToolbarGroup = useCallback((key: ToolbarGroupKey, visible: boolean) => {
@@ -480,6 +492,27 @@ export default function App() {
   // 起始页不是文档页，不能把回退用的标签页当作当前文档使用。
   const activeTab = activeDocumentTab ?? tabs[0]
   const doc = !isStart && activeDocumentTab ? activeDocumentTab.doc : undefined
+  const activeElementEditMode = !isStart && activeTab
+    ? resolveTabElementEditMode(doc, activeTab.elementEditMode)
+    : 'full'
+  const elementRestricted = !isStart && Boolean(doc) && activeElementEditMode === 'restricted'
+  const activeElementPolicy = useMemo(
+    () => doc ? tabElementPolicy({ doc, elementEditMode: activeElementEditMode }) : { mode: 'full' as const, editableIds: null },
+    [doc, activeElementEditMode]
+  )
+  const editableElementIds = activeElementPolicy.editableIds
+  const isElementEditable = useCallback((id: string | null | undefined): boolean => {
+    if (!elementRestricted) return true
+    return Boolean(id && editableElementIds?.has(id))
+  }, [elementRestricted, editableElementIds])
+  const guardedElementEdit = useCallback((action: () => void): boolean => {
+    if (elementRestricted) {
+      setStatus(tr('status.elementEditRestricted'))
+      return false
+    }
+    action()
+    return true
+  }, [elementRestricted, setStatus, tr])
   const selectedObj = !isStart && doc ? findObjectById(doc.objects, activeTab.selectedId) ?? null : null
   // 程序标题栏：产品名 + 激活状态 + 版本 + 登录状态 + 当前文档（帮助 interface_interface.html 元素 1）。
   useWindowTitle({
@@ -556,8 +589,34 @@ export default function App() {
       setStatus(tr('entitlement.readOnly'))
       return
     }
+    if (!options.bypassElementRestriction) {
+      const tab = tabsRef.current.find((item) => item.key === active)
+      if (tab) {
+        const next = mutation(tab.doc)
+        if (next !== tab.doc && !tabDocumentChangeAllowed(tab, next)) {
+          setStatus(tr('status.elementEditRestricted'))
+          return
+        }
+      }
+    }
     applyDocumentBase(mutation, options)
-  }, [applyDocumentBase, entitlement.editable, setStatus, tr])
+  }, [active, applyDocumentBase, entitlement.editable, setStatus, tabsRef, tr])
+  const activeCloudOrigin = !isStart && activeTab ? activeTab.cloudOrigin : undefined
+  const selectedObjTopLevel = Boolean(doc && selectedObj && doc.objects.some((object) => object.id === selectedObj.id))
+  const canConfigureOpenElement = entitlement.editable && selectedObjTopLevel && canConfigureOpenElements(activeCloudOrigin, elementRestricted)
+  const selectedElementOpen = Boolean(doc && selectedObj && selectedObjTopLevel && Array.isArray(doc.openObjectIds) && doc.openObjectIds.includes(selectedObj.id))
+  const toggleOpenElement = useCallback((id: string, open: boolean) => {
+    if (!canConfigureOpenElements(tabsRef.current.find((item) => item.key === active)?.cloudOrigin, elementRestricted)) {
+      setStatus(tr('status.elementEditRestricted'))
+      return
+    }
+    applyDocument((current) => setOpenElement(current, id, open), { coalesceKey: `open-element:${id}` })
+    setStatus(tr(open ? 'status.elementOpened' : 'status.elementClosed'))
+  }, [active, applyDocument, elementRestricted, setStatus, tabsRef, tr])
+  const toggleSelectedElementOpen = useCallback(() => {
+    if (!selectedObj) return
+    toggleOpenElement(selectedObj.id, !selectedElementOpen)
+  }, [selectedElementOpen, selectedObj, toggleOpenElement])
   const setPrintAdvanced = useCallback((patch: Partial<PrintAdvancedOptions>) => {
     const next = { ...dbAdvRef.current, ...patch }
     dbAdvRef.current = next
@@ -613,13 +672,19 @@ export default function App() {
     const object = doc ? findObjectById(doc.objects, id) : undefined
     return object?.locked === true
   })
-  const editorState = editorAvailability({
+  const baseEditorState = editorAvailability({
     isStart,
     editable: entitlement.editable,
     hasDatabase: Boolean(doc && Object.keys(doc.datasets ?? {}).length > 0),
     selectionCount: selectedObjectIds.length,
     selectedGroup: selectedObj?.type === 'group' && selectedObjectIds.length === 1
   })
+  const editorState = elementRestricted
+    ? { ...baseEditorState, canGroup: false, canUngroup: false }
+    : baseEditorState
+  const lockedElementIds = elementRestricted && doc
+    ? doc.objects.filter((object) => !isElementEditable(object.id)).map((object) => object.id)
+    : undefined
 
   const activeLayerId = activeDocumentTab?.activeLayerId ?? DEFAULT_LAYER_ID
   const setActiveLayer = useCallback((id: string | null) => {
@@ -667,17 +732,25 @@ export default function App() {
   // 仅作为背景显示。返回值是最终生效的选中对象 id，供画布层决定是否继续（如双击开属性页）。
   const handleSelectObject = useCallback((id: string | null): string | null => {
     const candidate = id && doc ? findObjectById(doc.objects, id) : undefined
+    if (id && elementRestricted && !isElementEditable(id)) {
+      setStatus(tr('status.elementEditRestricted'))
+      return null
+    }
     const nextId = options.deselectNonPrintable && candidate?.suppressPrint ? null : id
     patchTab(active, (tab) => tab.selectedId === nextId ? tab : { ...tab, selectedId: nextId })
     setSelectionRequest((pending) => pending ? null : pending)
     return nextId
-  }, [active, doc, options.deselectNonPrintable, patchTab])
+  }, [active, doc, elementRestricted, isElementEditable, options.deselectNonPrintable, patchTab, setStatus, tr])
 
   // ---------- 文档操作 ----------
   const handleTool = useCallback(
     (t: string) => {
       if (t !== 'select' && !entitlement.editable) {
         setStatus(tr('entitlement.readOnly'))
+        return
+      }
+      if (t !== 'select' && elementRestricted) {
+        setStatus(tr('status.elementEditRestricted'))
         return
       }
       if (t === 'data') {
@@ -693,7 +766,7 @@ export default function App() {
       patchTab(active, (tab) => ({ ...tab, tool: t }))
       setStatus(t === 'select' ? tr('status.selectTool') : tr('status.placeObject', { tool: t }))
     },
-    [active, entitlement.editable, patchTab, tr]
+    [active, elementRestricted, entitlement.editable, patchTab, tr]
   )
 
   /** 图形面板选中某个形状后，切到图形工具并记住它。 */
@@ -706,6 +779,10 @@ export default function App() {
     (type: string, mmX: number, mmY: number) => {
       if (!entitlement.editable) {
         setStatus(tr('entitlement.readOnly'))
+        return
+      }
+      if (elementRestricted) {
+        setStatus(tr('status.elementEditRestricted'))
         return
       }
       const created = createLabelObject(type as ObjType | 'diagonal', mmX, mmY, { tableKeepSize: options.tableKeepSizeOnResize })
@@ -756,7 +833,7 @@ export default function App() {
       }
       addObject(created)
     },
-    [appendObject, applyDocument, entitlement.editable, options.autoOpenObjectProps, options.tableKeepSizeOnResize, shapeKind, tr]
+    [appendObject, applyDocument, elementRestricted, entitlement.editable, options.autoOpenObjectProps, options.tableKeepSizeOnResize, shapeKind, tr]
   )
 
   /** 拖拽绘制：以指定 mm 坐标和尺寸创建对象（dir 为拖拽方向，用于斜线的点对点语义） */
@@ -764,6 +841,10 @@ export default function App() {
     (type: string, mmX: number, mmY: number, mmW: number, mmH: number, dir?: { fromLeft: boolean; fromTop: boolean }) => {
       if (!entitlement.editable) {
         setStatus(tr('entitlement.readOnly'))
+        return
+      }
+      if (elementRestricted) {
+        setStatus(tr('status.elementEditRestricted'))
         return
       }
       const obj = createLabelObject(type as ObjType | 'diagonal', mmX, mmY, { tableKeepSize: options.tableKeepSizeOnResize })
@@ -790,7 +871,7 @@ export default function App() {
         if (options.autoOpenObjectProps) setModal('props')
       }
     },
-    [appendObject, entitlement.editable, options.autoOpenObjectProps, options.tableKeepSizeOnResize, shapeKind, tr]
+    [appendObject, elementRestricted, entitlement.editable, options.autoOpenObjectProps, options.tableKeepSizeOnResize, shapeKind, tr]
   )
 
   /** 画布右键菜单回调 */
@@ -808,13 +889,17 @@ export default function App() {
         setStatus(tr('entitlement.readOnly'))
         return
       }
+      if (elementRestricted && !isElementEditable(objId)) {
+        setStatus(tr('status.elementEditRestricted'))
+        return
+      }
       patchTab(active, (t) => ({ ...t, selectedId: objId }))
       // 条码（含二维码）双击默认打开「条码」属性页；其他对象回到默认首屏。
       const target = doc ? findObjectById(doc.objects, objId) : undefined
       setPropsTab(target?.type === 'barcode' ? 'barcode' : '')
       setModal('props')
     },
-    [active, doc, entitlement.editable, patchTab, tr]
+    [active, doc, elementRestricted, entitlement.editable, isElementEditable, patchTab, setStatus, tr]
   )
 
   /** 双击画布空白区域 → 「标签格式设置」（系统设置可关闭；只读时提示）。 */
@@ -823,21 +908,33 @@ export default function App() {
       setStatus(tr('entitlement.readOnly'))
       return
     }
+    if (elementRestricted) {
+      setStatus(tr('status.elementEditRestricted'))
+      return
+    }
     setModal('labelFormat')
-  }, [entitlement.editable, tr])
+  }, [elementRestricted, entitlement.editable, setStatus, tr])
 
   const handleAddImage = useCallback(() => {
     if (!entitlement.editable) {
       setStatus(tr('entitlement.readOnly'))
       return
     }
+    if (elementRestricted) {
+      setStatus(tr('status.elementEditRestricted'))
+      return
+    }
     fileInputRef.current?.click()
-  }, [entitlement.editable, tr])
+  }, [elementRestricted, entitlement.editable, setStatus, tr])
 
   /** 选择 PDF 文件并把其中一页作为图片导入：先读原始字节，页码/预览在弹窗里确认。 */
   const handleImportPdf = useCallback(async () => {
     if (!entitlement.editable) {
       setStatus(tr('entitlement.readOnly'))
+      return
+    }
+    if (elementRestricted) {
+      setStatus(tr('status.elementEditRestricted'))
       return
     }
     if (!doc) {
@@ -864,7 +961,7 @@ export default function App() {
     } catch (error) {
       setStatus(tr('status.pdfImportFailed', { message: localizedError(error) }))
     }
-  }, [doc, entitlement.editable, localizedError, options.language, setStatus, tr])
+  }, [doc, elementRestricted, entitlement.editable, localizedError, options.language, setStatus, tr])
 
   const handlePdfImportConfirm = useCallback(({ pageNumber, rendered }: { pageNumber: number; rendered: { dataUrl: string; widthMm: number; heightMm: number } }) => {
     setPdfImport(null)
@@ -1029,10 +1126,17 @@ export default function App() {
       setStatus(tr('status.switchedFile'))
       return
     }
-    const safeDocument = redactDocumentSecrets(normalizeDocument(d))
+    const marked = cloudOrigin
+      ? withElementEditMarker(d, { cloudScope: cloudOrigin.scope, cloudCanEdit: cloudOrigin.canEdit })
+      : d
+    const safeDocument = redactDocumentSecrets(normalizeDocument(marked))
+    const elementEditMode: ElementEditMode = elementEditModeOnOpen(safeDocument, {
+      cloudScope: cloudOrigin?.scope,
+      cloudCanEdit: cloudOrigin?.canEdit
+    })
     const key = uid()
     const name = title ?? safeDocument.name ?? tr('common.untitledLabel')
-    setTabs((ts) => [...ts, { key, title: name, doc: safeDocument, selectedId: null, count: 1, copies: 1, datasetName: '', zoom: 1, tool: 'select', recordIdx: 0, startLabel: 1, path, ...(cloudOrigin ? { cloudOrigin } : {}), dirty: false, revision: 0 }])
+    setTabs((ts) => [...ts, { key, title: name, doc: safeDocument, selectedId: null, count: 1, copies: 1, datasetName: '', zoom: 1, tool: 'select', recordIdx: 0, startLabel: 1, path, ...(cloudOrigin ? { cloudOrigin } : {}), elementEditMode, dirty: false, revision: 0 }])
     setActive(key)
     setSelectedIn(key, null)
     // 原版 的“最近的文件”只记录已打开/保存的文件；新建的未命名文档不进入该列表。
@@ -1112,6 +1216,11 @@ export default function App() {
   const handleApplyLabelFormat = (w: number, h: number, paper?: import('../../shared/domain/paper').PaperGeometry, _printerName?: string, format?: LabelFormatSelection) => {
     if (!entitlement.editable) {
       setStatus(tr('entitlement.readOnly'))
+      setModal(null)
+      return
+    }
+    if (elementRestricted) {
+      setStatus(tr('status.elementEditRestricted'))
       setModal(null)
       return
     }
@@ -1265,6 +1374,10 @@ export default function App() {
         // Read the latest snapshot when confirming, including any pending legacy cloud cleanup.
         const current = tabsRef.current.find((item) => item.key === tab.key)
         if (!current) return false
+        const restrictedSave = resolveTabElementEditMode(current.doc, current.elementEditMode) === 'restricted'
+        if (restrictedSave && choice.kind !== 'local') {
+          throw new Error(tr('status.elementEditRestricted'))
+        }
         if (choice.kind === 'update-cloud') {
           if (saveAs || !current.cloudOrigin) return false
           await overwriteCloudTemplate(current, current.cloudOrigin)
@@ -1301,7 +1414,7 @@ export default function App() {
           // A retry after an acknowledged create checks the existing copy without writing it again.
           id ??= await findCreatedShareTemplateId(context, scope, folderId, name, pending.content).catch(() => undefined)
           if (!id) throw new Error(tr('templateLibrary.save.missingId'))
-          const cloudOrigin = { id, name, context, scope, folderId }
+          const cloudOrigin = { id, name, context, scope, folderId, canEdit: true }
           const savedRevision = pending.revision
           patchTab(current.key, (latest) => ({
             ...latest,
@@ -1339,7 +1452,10 @@ export default function App() {
           // 本地模板名 = 保存的文件名（去掉 .msdx/.lsdx）。存盘时把名字写进文档，
           // 页签也同步显示，避免打开后仍叫「未命名标签」。
           const savedName = templateNameFromPath(path)
-          const result = await window.maxlabel.saveTemplateTo(path, toMsdxForLocalSave({ ...current.doc, name: savedName }, { targetPath: path, cloudImageLinks }))
+          const saveDoc = restrictedSave && !Array.isArray(current.doc.openObjectIds)
+            ? { ...current.doc, openObjectIds: [] as string[] }
+            : current.doc
+          const result = await window.maxlabel.saveTemplateTo(path, toMsdxForLocalSave({ ...saveDoc, name: savedName }, { targetPath: path, cloudImageLinks }))
           if (result.messageKey === 'error.fileAccess' && sameLocation) return 'reauthorize'
           const fp = savedTemplatePath(result)
           if (!fp) return false
@@ -1631,7 +1747,7 @@ export default function App() {
         return { ok: false, message: tr('status.templateModified') }
       }
       const next = advanceDocumentSerials(target.doc, cnt, target.datasetName, printKeyboardValuesRef.current)
-      patchDocument(tabKey, () => next)
+      patchDocument(tabKey, () => next, { bypassElementRestriction: true })
       rebaseHistory(tabKey, serialProgressRebaser(next))
       // 序列号回写：模板已有保存路径时，打印后自动静默保存（不弹对话框）
       const path = target.path ?? savePath
@@ -1669,6 +1785,16 @@ export default function App() {
     },
     [printer, options.mallBaseUrl, options.mallTenantId]
   )
+
+  const logSnapshot = useCallback<NonNullable<PrintExecutionDeps['logSnapshot']>>(async (report) => {
+    if (!options.mallBaseUrl) return
+    const { snapshot, ...record } = report
+    await window.maxlabel.enqueuePrintSnapshot({
+      record,
+      snapshot,
+      mall: { baseUrl: options.mallBaseUrl, tenantId: options.mallTenantId, enabled: true }
+    })
+  }, [options.mallBaseUrl, options.mallTenantId])
 
   const {
     refreshAutoDb,
@@ -1744,6 +1870,7 @@ export default function App() {
         patchTab(printTab.key, (tab) => tab.startLabel === next ? tab : { ...tab, startLabel: next })
       },
       logPrint,
+      logSnapshot,
       refreshRecovery: refreshPrintRecovery,
       setBusy,
       setStatus,
@@ -1765,7 +1892,7 @@ export default function App() {
     if (!test) {
       void operation.done.then((ok) => {
         if (!ok) return
-        applyDocument((current) => persistPrintedKeyboardHints(current, kv), { coalesceKey: 'keyboard-hints' })
+        applyDocument((current) => persistPrintedKeyboardHints(current, kv), { coalesceKey: 'keyboard-hints', bypassElementRestriction: true })
       }).catch(() => undefined)
     }
     void operation.done.finally(() => {
@@ -1981,6 +2108,10 @@ export default function App() {
       setStatus(tr('entitlement.readOnly'))
       return
     }
+    if (elementRestricted) {
+      setStatus(tr('status.elementEditRestricted'))
+      return
+    }
     if (!doc) return
     const names = Object.keys(doc.datasets ?? {})
     if (!names.length) {
@@ -2033,6 +2164,10 @@ export default function App() {
     doc,
     busy,
     entitlement,
+    restricted: elementRestricted,
+    canConfigureOpenElement,
+    selectedElementOpen,
+    onToggleOpenElement: toggleSelectedElementOpen,
     onUpgrade: buyMallMembership,
     onReadOnlyHelp: loginMallMember,
     tabs,
@@ -2093,8 +2228,10 @@ export default function App() {
     pasteClipboard,
     selectAll,
     deleteSelected: () => {
-      const ids = selectedIds()
-      if (ids.length) deleteObjects(ids)
+      guardedElementEdit(() => {
+        const ids = selectedIds()
+        if (ids.length) deleteObjects(ids)
+      })
     },
     handleGroup,
     handleUngroup,
@@ -2109,7 +2246,7 @@ export default function App() {
     openCloud: () => openCloud(options.language, setStatus),
     cloudSignedIn
   }), [
-    isStart, active, activeTab, selectedObj, selectedObjectIds, selectionLocked, canUndo, canRedo, canPaste, doc, busy, entitlement, buyMallMembership, loginMallMember, tabs, recents, dbRecordCount,
+    isStart, active, activeTab, selectedObj, selectedObjectIds, selectionLocked, canUndo, canRedo, canPaste, doc, busy, entitlement, elementRestricted, canConfigureOpenElement, selectedElementOpen, toggleSelectedElementOpen, guardedElementEdit, buyMallMembership, loginMallMember, tabs, recents, dbRecordCount,
     labelRotation, appTheme, showToolbar, showFormatBar, showAlignBar, showStatusBar,
     options.mallBaseUrl, options.mallTenantId,
     showPrintPanel, showLayerPanel, showObjectInfo, contextMenu, setModal, setActive, setStatus,
@@ -2127,11 +2264,15 @@ export default function App() {
 
   const selectNextObject = useCallback(() => {
     if (!activeTab?.doc) return
-    const objects = activeTab.doc.objects.filter((object) => object.visible !== false)
+    const objects = activeTab.doc.objects.filter((object) =>
+      object.visible !== false && (!elementRestricted || isElementEditable(object.id)))
     if (!objects.length) return
     const index = selectedObj ? objects.findIndex((object) => object.id === selectedObj.id) : -1
     patchTab(active, (tab) => ({ ...tab, selectedId: objects[(index + 1) % objects.length].id }))
-  }, [active, activeTab?.doc, patchTab, selectedObj])
+  }, [active, activeTab?.doc, elementRestricted, isElementEditable, patchTab, selectedObj])
+
+  const guardDocEdit = (action: () => void) =>
+    guardEdit(entitlement, tr, setStatus, () => { guardedElementEdit(action) })
 
   useAppShortcuts({
     hasDocument: !isStart,
@@ -2146,16 +2287,16 @@ export default function App() {
     help: () => setModal('help'),
     undo,
     redo,
-    cut: () => guardEdit(entitlement, tr, setStatus, handleCut),
+    cut: () => guardDocEdit(handleCut),
     copy: copySelected,
-    paste: () => guardEdit(entitlement, tr, setStatus, pasteClipboard),
+    paste: () => guardDocEdit(pasteClipboard),
     selectAll,
-    remove: () => guardEdit(entitlement, tr, setStatus, () => { const ids = selectedIds(); if (ids.length) deleteObjects(ids) }),
+    remove: () => guardDocEdit(() => { const ids = selectedIds(); if (ids.length) deleteObjects(ids) }),
     close: () => { void closeTab(active) },
-    group: () => guardEdit(entitlement, tr, setStatus, handleGroup),
-    ungroup: () => guardEdit(entitlement, tr, setStatus, handleUngroup),
+    group: () => guardDocEdit(handleGroup),
+    ungroup: () => guardDocEdit(handleUngroup),
     lock: () => guardEdit(entitlement, tr, setStatus, handleLockToggle),
-    sendBack: () => guardEdit(entitlement, tr, setStatus, () => handleOrder('back')),
+    sendBack: () => guardDocEdit(() => handleOrder('back')),
     zoomIn: handleZoomIn,
     zoomOut: handleZoomOut,
     fitWindow: () => handleFit('win'),
@@ -2206,6 +2347,7 @@ export default function App() {
           canOpenDatabaseConfig={editorState.canOpenDatabaseConfig}
           canPaste={canPaste}
           entitlement={entitlement}
+          restricted={elementRestricted}
           onUpgrade={buyMallMembership}
           onReadOnlyHelp={loginMallMember}
           tool={isStart ? 'select' : activeTab.tool}
@@ -2215,21 +2357,21 @@ export default function App() {
           onNew={requestNew}
           onOpen={() => void handleOpen()}
           onSave={isStart ? startHint : () => void handleSave()}
-          onCut={isStart ? startHint : handleCut}
+          onCut={isStart ? startHint : () => guardDocEdit(handleCut)}
           onCopy={isStart ? startHint : copySelected}
-          onPaste={isStart ? startHint : pasteClipboard}
-          onDelete={() => { const ids = selectedIds(); if (ids.length) deleteObjects(ids) }}
+          onPaste={isStart ? startHint : () => guardDocEdit(pasteClipboard)}
+          onDelete={() => guardDocEdit(() => { const ids = selectedIds(); if (ids.length) deleteObjects(ids) })}
           onUndo={isStart ? startHint : undo}
           onRedo={isStart ? startHint : redo}
-          onLabelFormat={isStart ? startHint : () => setModal('labelFormat')}
+          onLabelFormat={isStart ? startHint : () => { guardedElementEdit(() => setModal('labelFormat')) }}
           onPreview={isStart ? startHint : () => void handlePreview()}
           onPrint={isStart ? startHint : () => handlePrint(false)}
           onAddImage={isStart ? startHint : handleAddImage}
           onImportPdf={isStart ? startHint : () => void handleImportPdf()}
           onData={isStart ? startHint : () => handleTool('data')}
-          onDbConfig={isStart ? startHint : () => setModal('data')}
+          onDbConfig={isStart ? startHint : () => { guardedElementEdit(() => setModal('data')) }}
           onDbLocate={isStart ? startHint : () => setModal('locate')}
-          onDbRefresh={isStart ? startHint : () => void handleDbRefresh()}
+          onDbRefresh={isStart ? startHint : () => { guardDocEdit(() => { void handleDbRefresh() }) }}
           onDbFirst={isStart ? startHint : () => setRecord(0)}
           onDbPrev={isStart ? startHint : () => setRecord(activeTab.recordIdx - 1)}
           onDbNext={isStart ? startHint : () => setRecord(activeTab.recordIdx + 1)}
@@ -2248,7 +2390,7 @@ export default function App() {
       )}
       {showFormatBar && (
         <FormatBar
-          obj={isStart || !entitlement.editable ? null : selectedObj}
+          obj={isStart || !entitlement.editable || (selectedObj ? !isElementEditable(selectedObj.id) : false) ? null : selectedObj}
           onPatch={(p) => {
             // 多选时格式栏的修改要落到所有选中的文字对象，而不是只有第一个。
             // 条码的人读文字与文字对象共用字体/字号/粗斜体等字段，同样接受格式栏补丁。
@@ -2295,8 +2437,8 @@ export default function App() {
             const targets = backgroundColor !== undefined ? ids.filter((id) => findObjectById(doc?.objects ?? [], id)?.type === 'text') : ids
             if (targets.length) updateObjects(targets, p)
           }}
-          onGroup={isStart ? startHint : handleGroup}
-          onUngroup={isStart ? startHint : handleUngroup}
+          onGroup={isStart ? startHint : () => guardDocEdit(handleGroup)}
+          onUngroup={isStart ? startHint : () => guardDocEdit(handleUngroup)}
           onProps={isStart ? startHint : () => (selectedObj ? setModal('props') : setStatus(tr('status.selectObjectFirst')))}
           canGroup={editorState.canGroup}
           canUngroup={editorState.canUngroup}
@@ -2323,7 +2465,7 @@ export default function App() {
           onSame={handleSame}
           onCenter={handleCenter}
           onDist={handleDist}
-          onOrder={handleOrder}
+          onOrder={elementRestricted ? () => setStatus(tr('status.elementEditRestricted')) : handleOrder}
           onSnap={handleSnap}
         />
       )}
@@ -2343,6 +2485,15 @@ export default function App() {
           onRenew={() => openMallStore(options, setStatus)}
           onDongle={() => setStatus(tr('entitlement.insertDongle'))}
         />
+      )}
+      {elementRestricted && (
+        <div
+          data-testid="element-restricted-notice"
+          role="status"
+          style={{ padding: '6px 12px', borderBottom: '1px solid #F0D6A8', background: '#FFF8E6', color: '#7A5200', fontSize: 12.5 }}
+        >
+          {tr('status.elementEditRestricted')}
+        </div>
       )}
 
       {isStart || !activeDoc ? (
@@ -2395,7 +2546,13 @@ export default function App() {
                 onMoveLayer={moveLayerById}
                 onClose={() => setShowLayerPanel(false)}
                 onHide={() => setShowLayerPanel(false)}
+                restricted={elementRestricted}
+                editableIds={editableElementIds}
                 onRowContextMenu={(objId, x, y) => {
+                  if (elementRestricted && !isElementEditable(objId)) {
+                    setStatus(tr('status.elementEditRestricted'))
+                    return
+                  }
                   patchTab(active, (t) => ({ ...t, selectedId: objId }))
                   handleContextMenu(x, y, true, 1)
                 }}
@@ -2435,6 +2592,10 @@ export default function App() {
                   onDoubleClick={handleDoubleClick}
                   onBlankDoubleClick={options.dblClickBlankOpensLabelFormat ? handleBlankDoubleClick : undefined}
                   onToolObjClick={(id) => {
+                    if (elementRestricted && !isElementEditable(id)) {
+                      setStatus(tr('status.elementEditRestricted'))
+                      return
+                    }
                     patchTab(active, (tab) => ({ ...tab, selectedId: id, tool: 'select' }))
                     // 没有数据源的对象不弹「修改数据」框，直接在状态栏提示一句。
                     const target = activeDoc ? findObjectById(activeDoc.objects, id) : undefined
@@ -2446,9 +2607,10 @@ export default function App() {
                     }
                     setModal('changedata')
                   }}
-                  onCtrlDragDuplicate={duplicateAt}
+                  onCtrlDragDuplicate={elementRestricted ? undefined : duplicateAt}
                   onOutOfBoundsChange={handleOutOfBoundsChange}
                   selectionRequest={selectionRequest}
+                  lockedObjectIds={lockedElementIds}
                   labelRotation={labelRotation}
                   onRotate={() => setLabelRotation(((labelRotation + 90) % 360) as 0 | 90 | 180 | 270)}
                 />
@@ -2477,7 +2639,7 @@ export default function App() {
                             applyDocument((d) => ({ ...d, printer: next }), { coalesceKey: 'printer' })
                           }}
                           effectivePrinter={printer}
-                          onData={() => setModal('data')}
+                          onData={elementRestricted ? () => setStatus(tr('status.elementEditRestricted')) : () => setModal('data')}
                           onOpenLocate={() => setModal('locate')}
                           onOpenPrintDialog={openPrintDialog}
                           keyboardInputs={keyboardInputFields(keyboardInputLabels, keyboardValues, keyboardPlaceholders, keyboardInputErrors)}
@@ -2511,7 +2673,7 @@ export default function App() {
           objectInfo={isStart ? '' : objectInfo}
           zoom={isStart ? 1 : activeTab.zoom}
           onZoom={(z) => !isStart && setZoomBy(z)}
-          onLabelSpec={isStart || !activeDoc ? undefined : () => setModal('labelFormat')}
+          onLabelSpec={isStart || !activeDoc || elementRestricted ? undefined : () => setModal('labelFormat')}
           unit={options.unit}
         />
       )}
@@ -2555,6 +2717,10 @@ export default function App() {
         serverUrl={options.serverUrl}
         onMallMember={setMallMember}
         onMallLogin={handleMallLogin}
+        elementRestricted={elementRestricted}
+        canConfigureOpenElement={canConfigureOpenElement}
+        selectedElementOpen={selectedElementOpen}
+        onToggleOpenElement={(open) => { if (selectedObj) toggleOpenElement(selectedObj.id, open) }}
         importWarnings={importWarnings}
         dbRecordCount={dbRecordCount}
         dbCols={dbCols}
@@ -2701,22 +2867,27 @@ export default function App() {
         />
       )}
 
-      {saveRequest && (
-        <TemplateSaveDialog
-          key={saveRequest.tab.key}
-          options={options}
-          member={mallMember}
-          name={cloudTemplateName(saveRequest.tab.doc.name, saveRequest.tab.path ?? saveRequest.tab.cloudOrigin?.name)}
-          localPath={saveRequest.saveAs ? undefined : saveRequest.tab.path}
-          origin={tabs.find((tab) => tab.key === saveRequest.tab.key)?.cloudOrigin}
-          startInCloud={Boolean(saveRequest.tab.cloudOrigin && !saveRequest.tab.path)}
-          saveAs={saveRequest.saveAs}
-          onCommit={saveRequest.commit}
-          onClose={saveRequest.cancel}
-          onLogin={() => setModal('mallLogin')}
-          loginOpen={modal === 'mallLogin'}
-        />
-      )}
+      {saveRequest && (() => {
+        const saveOrigin = tabs.find((tab) => tab.key === saveRequest.tab.key)?.cloudOrigin
+        const restrictedSave = resolveTabElementEditMode(saveRequest.tab.doc, saveRequest.tab.elementEditMode) === 'restricted'
+        return (
+          <TemplateSaveDialog
+            key={saveRequest.tab.key}
+            options={options}
+            member={mallMember}
+            name={cloudTemplateName(saveRequest.tab.doc.name, saveRequest.tab.path ?? saveOrigin?.name)}
+            localPath={saveRequest.saveAs ? undefined : saveRequest.tab.path}
+            origin={restrictedSave ? undefined : saveOrigin}
+            startInCloud={restrictedSave ? false : Boolean(saveOrigin && !saveRequest.tab.path)}
+            localOnly={restrictedSave}
+            saveAs={saveRequest.saveAs}
+            onCommit={saveRequest.commit}
+            onClose={saveRequest.cancel}
+            onLogin={() => setModal('mallLogin')}
+            loginOpen={modal === 'mallLogin'}
+          />
+        )
+      })()}
 
       {barcodePreflightDialog}
 

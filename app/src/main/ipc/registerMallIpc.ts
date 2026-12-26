@@ -78,6 +78,7 @@ function normalizeTestMember(parsed: Partial<MallMember> | null): MallMember | n
     ...(typeof parsed.companyName === 'string' ? { companyName: parsed.companyName } : {}),
     ...(typeof parsed.avatarUrl === 'string' ? { avatarUrl: parsed.avatarUrl } : {}),
     ...(isEdition(parsed.edition) ? { edition: parsed.edition } : {}),
+    ...(typeof parsed.orgId === 'number' && Number.isInteger(parsed.orgId) && parsed.orgId > 0 ? { orgId: parsed.orgId } : {}),
     subscriptionActive: parsed.subscriptionActive === true,
     ...(parsed.subscriptionSource ? { subscriptionSource: parsed.subscriptionSource } : {}),
     ...(typeof parsed.orgName === 'string' && parsed.orgName ? { orgName: parsed.orgName } : {}),

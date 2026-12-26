@@ -11,6 +11,7 @@ import type { AppOptions } from './OptionsDialog'
 import { canDeleteFolder, canManageFolder, canWriteFolder } from '../../../shared/domain/shareFolderRules'
 import { useI18n } from '../features/i18n/useI18n'
 import SpacePagination, { hasNextSharePage, SHARE_PAGE_SIZE } from '../features/cloud/SpacePagination'
+import { cloudContentCanEdit } from '../features/cloud/shareLibrary'
 import { localizePropertyLabel } from '../../../shared/i18n/property.en-US'
 import { cloudContentKind } from '../io/msdx'
 import { textFilePayload } from '../io/saveText'
@@ -413,7 +414,8 @@ export default function ShareSpaceDialog({ options, onClose, onLoad, docName, do
           return
         }
         onLoad(content, result.item.name, {
-          id: item.id, scope: item.scope, folderId: item.folderId ?? null, name: item.name, context
+          id: item.id, scope: item.scope, folderId: item.folderId ?? null, name: item.name, context,
+          canEdit: cloudContentCanEdit(result.item)
         })
       } else if (result.item.downloadUrl) window.open(result.item.downloadUrl, '_blank')
       else setMessage(L('该内容没有可打开的数据'))

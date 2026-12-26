@@ -1809,6 +1809,13 @@ export const PROPERTY_EN_US: Record<string, string> = {
   '数字 Numeric': 'Numeric',
   '初始值(I):': 'Initial value (I):',
   '支持输入前导 0 指定位数，例如 001 → 002 → 003。': 'Leading zeros set the width, e.g. 001 → 002 → 003.',
+  '允许其他成员修改此元素': 'Allow other members to modify this element',
+  '开放给其他成员编辑': 'Open for member editing',
+  '取消开放编辑': 'Close for shared editing',
+  '开放编辑': 'Open for editing',
+  '未开放编辑': 'Locked',
+  '开放编辑模式下不可修改图层': 'Layers cannot be changed while element editing is restricted',
+  '开放编辑模式下不可修改可见性': 'Visibility cannot be changed while element editing is restricted',
 }
 
 export function localizePropertyLabel(label: string, language: Language): string {

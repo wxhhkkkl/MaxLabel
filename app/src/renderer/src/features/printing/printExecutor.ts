@@ -2,7 +2,7 @@ import { compilePrintTemplate, resolvePrintJob } from '../../../../shared/print/
 import { translate, localizeIpcMessage } from '../../../../shared/i18n/translate'
 import type { Language } from '../../../../shared/i18n/types'
 import { localizeErrorText } from '../../../../shared/i18n/errors.en-US'
-import { buildResolvedCommands, type CommandSegment } from '../../../../shared/print/engine'
+import { buildResolvedCommands, printerNameOf, type CommandSegment } from '../../../../shared/print/engine'
 import { buildCompactPrintPlan, type CompactPrintPlan, type PrintPlanPage, type PrintPlanCell } from '../../../../shared/print/plan'
 import { layoutCount } from '../../rendering/pageLayout'
 import { driverPageSizeMm, printLayoutOf, singleLabelLayout } from '../../../../shared/print/layout'
@@ -13,10 +13,16 @@ import { buildGdiPrintJob } from '../../print/gdiJob'
 import { prepareBitmapsForPrintJob } from '../../print/bitmapSource'
 import { MAX_DRIVER_PAGES } from '../../../../shared/print/limits'
 import { PrintLogSnapshot } from '../../../../shared/print/logSnapshot'
+import {
+  buildPrintSnapshotPage,
+  createPrintSnapshotPackage,
+  type PrintSnapshotPage,
+  type PrintSnapshotReport
+} from '../../../../shared/print/printSnapshot'
 import type { CommandPayload, PrintBatchReceipt, PrintTransportResult } from '../../../../shared/ipcContract'
 import { activeDatasetView, createPrintContext, snapshotResolvedScene } from './printJob'
 import { printJobJournal } from './printJobJournal'
-import type { LabelDoc, PrinterConfig } from '../../../../shared/domain'
+import type { LabelDoc, LabelObject, PrinterConfig } from '../../../../shared/domain'
 import { runGlobalScript, type SerialAdvanceCounts } from '../../../../shared/domain/datasource'
 import { prepareDocumentForPrint } from '../../../../shared/print/layout'
 import { effectiveStartLabel } from './startSlot'
@@ -85,6 +91,8 @@ export interface PrintExecutionDeps {
    */
   confirmBarcodePreflight?: (issues: BarcodePreflightIssue[], signal?: AbortSignal) => Promise<boolean>
   logPrint: (mode: string, test: boolean, dataSnapshot: string[] | undefined, targetDoc: LabelDoc, summary: { logicalCount: number; physicalCount: number; copies: number; status: PrintLogStatus; sentCount: number; dataSnapshotTruncated?: boolean }) => Promise<void>
+  /** 正式打印完成后异步上报最终模板与解析数据快照（不阻塞打印）。 */
+  logSnapshot?: (report: PrintSnapshotReport) => void | Promise<void>
   setBusy: (busy: boolean) => void
   setStatus: (status: string) => void
   /** 打印进度：null = 任务结束（成功提交/失败/取消），供编辑页顶部的进度条显示。 */
@@ -167,6 +175,10 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
   let shouldUpdateSerial = options.advanced.updateSerial
   let resolvedSnapshots = new PrintLogSnapshot()
   let logWriteFailed = false
+  let snapshotPages: PrintSnapshotPage[] = []
+  let snapshotDoc: LabelDoc | undefined
+  let snapshotRenderObjects: LabelObject[] = []
+  let snapshotCompiledById = new Map<string, LabelObject>()
   // 场景解析阶段跳过的内容（多联版式里放到标签格之外的对象）。
   const sceneWarnings = new Set<string>()
   const reportQualityWarning = (message: string) => sceneWarnings.add(localizeErrorText(deps.language ?? 'zh-CN', message))
@@ -201,6 +213,32 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       })
     } catch {
       logWriteFailed = true
+    }
+    if (!deps.logSnapshot || !snapshotDoc) return
+    try {
+      const summary = printSummary(plannedSummary, printTab.copies)
+      const snapshot = createPrintSnapshotPackage({
+        doc: snapshotDoc,
+        renderObjects: snapshotRenderObjects,
+        pages: snapshotPages,
+        sourcePath: printPath
+      })
+      const report: PrintSnapshotReport = {
+        time: new Date().toISOString(),
+        title: printDoc.name,
+        mode: printMode,
+        count: summary.logicalCount,
+        copies: summary.copies,
+        physicalCount: summary.physicalCount,
+        status,
+        sentCount,
+        printer: printerNameOf(printer),
+        labelHeightMm: printDoc.heightMm,
+        snapshot
+      }
+      void Promise.resolve(deps.logSnapshot(report)).catch(() => undefined)
+    } catch {
+      // 快照失败不影响打印结果。
     }
   }
   const reportTerminal = (message: string) => deps.setStatus(message + (logWriteFailed ? ' · ' + tr('print.status.logWriteFailed') : ''))
@@ -278,6 +316,9 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
     shouldUpdateSerial = options.advanced.updateSerial || hasKeyboardInitialSerial(printDoc)
     let layout = printLayoutOf(printDoc, printDoc.layout)
     const compiled = compilePrintTemplate(printDoc, { includeSuppressed: options.printNonPrintable })
+    snapshotDoc = printDoc
+    snapshotRenderObjects = compiled as unknown as LabelObject[]
+    snapshotCompiledById = new Map(compiled.map((object) => [object.id, object as unknown as LabelObject]))
     const datasetView = activeDatasetView(printDoc, printTab.datasetName)
     const recordCount = datasetView.rows.length
     const recordsPerLabel = datasetView.recordsPerLabel
@@ -519,9 +560,9 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
             deps.setStatus(gdiFallbackNotice)
             return 'fallback'
           }
-          if (!test) for (const { scene } of batch.sheets) {
-            if (resolvedSnapshots.truncated) break
-            resolvedSnapshots.append(snapshotResolvedScene(scene))
+          if (!test) for (const sheet of batch.sheets) {
+            resolvedSnapshots.append(snapshotResolvedScene(sheet.scene))
+            snapshotPages.push(buildPrintSnapshotPage(sheet.scene, sheet.plan.pageIndex, snapshotCompiledById, sheet.plan))
           }
           if (!result.ok) {
             const status = result.status === 'unknown' ? 'unknown' : result.canceled ? 'canceled' : sentLabelCount ? 'partial' : 'failed'
@@ -556,7 +597,8 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
     const fileSegments: CommandSegment[] = []
     const fileSnapshots = new PrintLogSnapshot()
     const stagedSnapshots = new PrintLogSnapshot()
-    const batches: Array<{ payload: CommandPayload; receipt: PrintBatchReceipt; snapshotEnd: number; truncated: boolean; logicalCount: number }> = []
+    const fileSnapshotPages: PrintSnapshotPage[] = []
+    const batches: Array<{ payload: CommandPayload; receipt: PrintBatchReceipt; snapshotEnd: number; truncated: boolean; logicalCount: number; snapshotPages: PrintSnapshotPage[] }> = []
     const stage = !fileOutput && executablePlan.physicalPageCount > PRINT_BATCH_PAGES
     let preparedLabels = 0
     let fileBytes = 0
@@ -574,6 +616,9 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       assertPrintActive(signal)
       const { batchPlan, resolvedJob, finishScript } = resolveBatch(pages, scriptState)
       const preparedJob = await prepareBitmapsForPrintJob(resolvedJob, printer, reportQualityWarning)
+      const batchSnapshotPages: PrintSnapshotPage[] = test
+        ? []
+        : preparedJob.pages.map(({ page, scene }) => buildPrintSnapshotPage(scene, page.pageIndex, snapshotCompiledById, page))
       const commandResult = buildResolvedCommands(printer, {
         count: executablePlan.logicalLabelCount,
         copy: printTab.copies,
@@ -608,9 +653,9 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
         if (fileBytes > 64 * 1024 * 1024 || fileSegments.length + commandResult.segments.length > 100000) throw new Error(tr('print.status.fileTooLarge'))
         fileSegments.push(...commandResult.segments)
         if (!test) for (const { scene } of preparedJob.pages) {
-          if (fileSnapshots.truncated) break
-          fileSnapshots.append(snapshotResolvedScene(scene))
+          if (!fileSnapshots.truncated) fileSnapshots.append(snapshotResolvedScene(scene))
         }
+        fileSnapshotPages.push(...batchSnapshotPages)
         deps.setStatus(tr('print.status.preparingFile', { page: Math.min(offset + PRINT_BATCH_PAGES, executablePlan.physicalPageCount), total: executablePlan.physicalPageCount }))
         deps.setPrintProgress?.({ done: Math.min(offset + PRINT_BATCH_PAGES, executablePlan.physicalPageCount), total: executablePlan.physicalPageCount })
         continue
@@ -637,9 +682,9 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
         if (stagedSnapshots.truncated) break
         stagedSnapshots.append(snapshotResolvedScene(scene))
       }
-      batches.push({ payload: stage ? { encoding: payload.encoding, port: payload.port, language: payload.language } : payload, receipt, snapshotEnd: stagedSnapshots.rows.length, truncated: stagedSnapshots.truncated, logicalCount: pages.at(-1)!.cells.at(-1)!.logicalIndex + 1 })
+      batches.push({ payload: stage ? { encoding: payload.encoding, port: payload.port, language: payload.language } : payload, receipt, snapshotEnd: stagedSnapshots.rows.length, truncated: stagedSnapshots.truncated, logicalCount: pages.at(-1)!.cells.at(-1)!.logicalIndex + 1, snapshotPages: batchSnapshotPages })
     }
-    for (const { payload, receipt, snapshotEnd, truncated, logicalCount } of batches) {
+    for (const { payload, receipt, snapshotEnd, truncated, logicalCount, snapshotPages: batchSnapshotPages } of batches) {
       assertPrintActive(signal)
       const result = await submit(() => window.maxlabel.printCommand(payload, journalId, receipt))
       if (!result.ok) {
@@ -662,6 +707,7 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       printJobJournal.progress(journalId, { sentLogicalCount, sentPhysicalCount: sentLabelCount, batchIndex: receipt.index })
       for (let row = resolvedSnapshots.rows.length; row < snapshotEnd; row++) resolvedSnapshots.rows.push(stagedSnapshots.rows[row])
       resolvedSnapshots.truncated = truncated
+      snapshotPages.push(...batchSnapshotPages)
       deps.setStatus(tr('print.status.sending', { sent: sentLabelCount, total: executablePlan.physicalLabelCount }))
       deps.setPrintProgress?.({ done: sentLabelCount, total: executablePlan.physicalLabelCount })
     }
@@ -675,6 +721,7 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       sentLabelCount = executablePlan.physicalLabelCount
       sentLogicalCount = executablePlan.logicalLabelCount
       resolvedSnapshots = fileSnapshots
+      snapshotPages.push(...fileSnapshotPages)
       printJobJournal.progress(journalId, { sentLogicalCount, sentPhysicalCount: sentLabelCount, batchIndex: 1 })
     }
     const serial = await commitKnownSerials()

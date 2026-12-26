@@ -67,6 +67,11 @@ export interface LabelDoc {
   orientation?: PageOrientation
   thumb?: string
   colorIndexTable?: string[]
+  /**
+   * 企业模板开放给其他可访问成员修改的顶层对象 id 列表。
+   * 字段存在（含空数组）即表示启用元素级限制；缺失表示普通可编辑模板。
+   */
+  openObjectIds?: string[]
 }
 
 type UnknownRecord = Record<string, unknown>
@@ -808,6 +813,16 @@ export function normalizeDocument(value: unknown): LabelDoc {
         ? (() => { throw new Error('colorIndexTable数量过多') })()
         : migrated.colorIndexTable.map((item, index) => normalizeColor(item, '#000000', `colorIndexTable[${index}]`))
       : (() => { throw new Error('colorIndexTable格式无效') })()
+  const openObjectIds = migrated.openObjectIds === undefined
+    ? undefined
+    : Array.isArray(migrated.openObjectIds)
+      ? migrated.openObjectIds.length > MAX_DOCUMENT_OBJECTS
+        ? (() => { throw new Error('openObjectIds数量过多') })()
+        : [...new Set(migrated.openObjectIds.map((item, index) => {
+          if (typeof item !== 'string' || item.length > 128) throw new Error(`openObjectIds[${index}]格式无效`)
+          return item.trim()
+        }).filter(Boolean))]
+      : (() => { throw new Error('openObjectIds格式无效') })()
 /**
  * 键盘输入项以 `label` 为身份，重名会被合并成一个输入框（用户看到"不同文字共用一个输入"）。
  * 打开文档时把**后来**的重名项拆成 `名字 (2)`、`名字 (3)`…；第一个保留原名。
@@ -861,6 +876,7 @@ function disambiguateKeyboardLabels(objects: LabelObject[]): LabelObject[] {
     ...(thumb ? { thumb } : {}),
     ...(keyboardOrder ? { keyboardOrder } : {}),
     ...(colorIndexTable ? { colorIndexTable } : {}),
+    ...(openObjectIds !== undefined ? { openObjectIds } : {}),
     ...(layout ? { layout } : {})
   } as LabelDoc
 }

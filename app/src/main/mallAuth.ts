@@ -79,6 +79,7 @@ async function buildMember(context: MallContext, tokens: MallTokens): Promise<Ma
     ...(subscription.subscriptionSource
       ? { subscriptionSource: subscription.subscriptionSource }
       : {}),
+    ...(subscription.orgId ? { orgId: subscription.orgId } : {}),
     ...(subscription.orgName ? { orgName: subscription.orgName } : {}),
     subscriptionEndDate: subscription.subscriptionEndDate ?? null,
     subscriptionEndTime: subscription.subscriptionEndTime ?? null,
