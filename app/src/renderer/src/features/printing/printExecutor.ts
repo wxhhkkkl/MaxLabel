@@ -8,6 +8,7 @@ import { layoutCount } from '../../rendering/pageLayout'
 import { driverPageSizeMm, printLayoutOf, singleLabelLayout } from '../../../../shared/print/layout'
 import { renderDriverPage } from '../../print/driverPage'
 import { nativeGdiPrintEnabled, nativeTextPrintRequested } from '../../print/nativeText'
+import { loadPrinterList } from '../shell/printerCache'
 import { streamDriverBatches, type DriverSheet } from './driverBatches'
 import { buildGdiPrintJob } from '../../print/gdiJob'
 import { prepareBitmapsForPrintJob } from '../../print/bitmapSource'
@@ -60,6 +61,8 @@ export interface PrintExecutionOptions {
   keyboardValues: Record<string, string>
   /** 0-based dataset row indexes selected in the print dialog (unknown/undefined = all/current behavior). */
   recordIndices?: number[]
+  /** Confirmed for this preview only. */
+  firstCopies?: number
   /** Electronic-scale auto-print: one stable reading prints exactly one logical label. */
   singleLogicalLabel?: boolean
 }
@@ -92,7 +95,7 @@ export interface PrintExecutionDeps {
   confirmBarcodePreflight?: (issues: BarcodePreflightIssue[], signal?: AbortSignal) => Promise<boolean>
   logPrint: (mode: string, test: boolean, dataSnapshot: string[] | undefined, targetDoc: LabelDoc, summary: { logicalCount: number; physicalCount: number; copies: number; status: PrintLogStatus; sentCount: number; dataSnapshotTruncated?: boolean }) => Promise<void>
   /** 打印前询问第一个标签的拷贝数量（应用内输入弹窗）；未提供时按取消处理。 */
-  askFirstCopies?: (options: { title: string; defaultValue: string }, signal?: AbortSignal) => Promise<string | null>
+  askFirstCopies?: (copies: number, signal?: AbortSignal) => Promise<number | null>
   /** 正式打印完成后异步上报最终模板与解析数据快照（不阻塞打印）。 */
   logSnapshot?: (report: PrintSnapshotReport) => void | Promise<void>
   setBusy: (busy: boolean) => void
@@ -289,6 +292,18 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       }
     }
     const port = printer.port
+    const nativeGdi = port.type === 'driver' && nativeGdiPrintEnabled()
+    if (nativeGdi && !printer.printerName?.trim()) {
+      // GDI 需要真实队列名。只解析本次任务，模板继续跟随系统默认打印机。
+      const { printers } = await loadPrinterList()
+      assertPrintActive(signal)
+      const printerName = printers.find((item) => item.isDefault)?.name.trim()
+      if (!printerName) {
+        deps.setStatus(tr('print.status.selectDefaultPrinter'))
+        return false
+      }
+      printer = { ...printer, printerName }
+    }
     const endpoint = port.tcpHost ? [port.tcpHost, port.tcpPort].filter(Boolean).join(':') : port.usbPort ?? port.comPort ?? port.lptPort
     const receiptDestination = {
       template: printPath?.slice(0, 4096),
@@ -358,17 +373,17 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
     const scriptTotal = beginContext.totalLabelsOverridden ? beginContext.totalLabels : undefined
     if (scriptTotal !== undefined && options.singleLogicalLabel !== true) pcount = scriptTotal
     const scriptState = { sharedVars: { ...beginContext.sharedVars }, scriptVars: { ...beginContext.scriptVars } }
-    let firstCopies: number | undefined
+    const askCopies = !test && options.advanced.firstCopyAsk && options.singleLogicalLabel !== true
+    let firstCopies = askCopies ? options.firstCopies : undefined
     assertPrintActive(signal)
-    if (!test && options.advanced.firstCopyAsk && options.singleLogicalLabel !== true) {
-      const value = deps.askFirstCopies
-        ? await deps.askFirstCopies({ title: tr('prompt.firstCopies'), defaultValue: String(printTab.copies) }, signal)
-        : null
+    if (askCopies && firstCopies === undefined) {
+      const value = await deps.askFirstCopies?.(printTab.copies, signal) ?? null
+      assertPrintActive(signal)
       if (value === null) {
         deps.setStatus(tr('print.status.canceled'))
         return false
       }
-      firstCopies = Math.max(1, parseInt(value.trim() || '1', 10) || 1)
+      firstCopies = value
     }
     const planInput = {
       test,
@@ -537,7 +552,7 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       }
       const completed = await streamDriverBatches({
         sheets: sheets(),
-        native: nativeGdiPrintEnabled(),
+        native: nativeGdi,
         checkActive: () => assertPrintActive(signal),
         buildNative: (sheet) => buildGdiPrintJob([sheet], printer, pageSize, reportQualityWarning),
         async render({ scene, copies }) {

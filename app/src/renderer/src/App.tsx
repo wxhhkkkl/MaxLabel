@@ -32,6 +32,7 @@ import ObjectInfoPopup from './dialogs/ObjectInfoPopup'
 import OpenTemplateDialog from './dialogs/OpenTemplateDialog'
 import TemplateSaveDialog, { type TemplateSaveChoice } from './dialogs/TemplateSaveDialog'
 import { useBarcodePreflightDialog } from './dialogs/BarcodePreflightDialog'
+import { MAX_PRINT_COPIES } from '../../shared/print/plan'
 import { usePromptDialog } from './dialogs/PromptDialog'
 import { FIXED_SERVER_URL, loadOptions, saveOptions, type AppOptions, type ToolbarGroupKey } from './dialogs/OptionsDialog'
 import { collectKeyboardLabels, collectKeyboardPlaceholders, collectKeyboardSerialCharsets, mergeKeyboardOrder } from './dialogs/KeyInputOrderDialog'
@@ -178,6 +179,11 @@ function openMallStore(options: AppOptions, onError?: (message: string) => void,
     .catch((error) => onError?.(String((error as { message?: string }).message ?? error)))
 }
 
+interface PrintSelection {
+  recordIndices?: number[]
+  firstCopies?: number
+}
+
 export default function App() {
   useNumericInputDraft()
   const { tabs, setTabs, tabsRef, active, setActive, activeTab: activeDocumentTab, isStart, patchTab, patchDocument: patchDocumentBase, setActiveDoc } = useDocumentWorkspace()
@@ -239,7 +245,7 @@ export default function App() {
   /** 图形工具当前选中的形状（工具栏图形面板写回，拖拽创建时落到对象上）。 */
   const [shapeKind, setShapeKind] = useState<RectShape>('rect')
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
-  const [keyboardDraft, setKeyboardDraft] = useState<{ labels: string[]; isTest: boolean; count?: number; recordIndices?: number[] } | null>(null)
+  const [keyboardDraft, setKeyboardDraft] = useState<{ labels: string[]; isTest: boolean; count?: number; selection?: PrintSelection } | null>(null)
   /** 已选中、等待页码确认的 PDF；确认后作为图片对象插入当前标签。 */
   const [pdfImport, setPdfImport] = useState<{ fileName: string; data: Uint8Array } | null>(null)
   const [keyboardValues, setKeyboardValues] = useState<Record<string, string>>({})
@@ -400,12 +406,23 @@ export default function App() {
   const [contextMenu, setContextMenu] = useState<{ visible: boolean; x: number; y: number; hasSelection: boolean; selectionCount: number } | null>(null)
   const beginAsyncOperation = useAsyncOperation()
   const activeOperationRef = useRef<{ id: number; isCurrent: () => boolean; cancel: () => void } | null>(null)
-  const printFromPreviewRef = useRef<(tab: DocTab) => void>(() => {})
+  const printFromPreviewRef = useRef<(tab: DocTab, firstCopies?: number) => void>(() => {})
   // The tab whose print/preview/export is running, so closing it can release the scale port.
   const activeOperationTabRef = useRef<string | null>(null)
   const { run: runPrint, cancel: cancelPrintWorkflow } = usePrintWorkflow(beginAsyncOperation)
   const { confirm: confirmBarcodePreflight, dialog: barcodePreflightDialog } = useBarcodePreflightDialog()
   const { prompt: askPrompt, dialog: promptDialog } = usePromptDialog()
+  const askFirstCopies = async (copies: number, signal?: AbortSignal): Promise<number | null> => {
+    const input = await askPrompt({
+      title: tr('prompt.firstCopies'),
+      defaultValue: String(copies),
+      inputMode: 'numeric',
+      validate: (value) => /^[0-9]+$/.test(value.trim()) && Number(value) >= 1 && Number(value) <= MAX_PRINT_COPIES
+        ? undefined
+        : tr('prompt.invalidCopies', { max: MAX_PRINT_COPIES })
+    }, signal)
+    return input === null ? null : Number(input)
+  }
   const { run: runPreview, cancel: cancelPreview } = usePreviewWorkflow(beginAsyncOperation)
   const { run: runCommandExport, cancel: cancelCommandExport } = useCommandExportWorkflow(beginAsyncOperation)
   const licenseState = useLicenseStartup(serverUrlKey)
@@ -483,7 +500,7 @@ export default function App() {
     setModal('new')
   }, [entitlement.editable, tr])
 
-  const hasRunningOperation = () => busy || Boolean(activeOperationRef.current?.isCurrent?.())
+  const hasRunningOperation = () => busy || !!promptDialog || Boolean(activeOperationRef.current?.isCurrent?.())
 
   const cancelCurrentOperation = useCallback(() => {
     activeOperationTabRef.current = null
@@ -561,7 +578,7 @@ export default function App() {
     }
     // 模板里没有指定打印机：与真机一样回退到**系统默认打印机**，而不是自造占位词。
     if (!wanted && isDriverPort) {
-      const fallback = systemPrinters.find((item) => item.isDefault) ?? systemPrinters[0]
+      const fallback = systemPrinters.find((item) => item.isDefault)
       if (fallback) return { label: fallback.displayName || fallback.name, position: fallback.port || '—' }
     }
     // 原版 内置打印机（自带端口配置）：沿用配置里的端口描述。
@@ -577,7 +594,7 @@ export default function App() {
     setOutOfBounds({ tab: active, ids: boxes.map((box) => box.id) })
   }, [active])
   const outOfBoundsCount = outOfBounds.tab === active ? outOfBounds.ids.length : 0
-  const [printWarning, setPrintWarning] = useState<{ test: boolean; count?: number; values: Record<string, string>; recordIndices?: number[] } | null>(null)
+  const [printWarning, setPrintWarning] = useState<{ test: boolean; count?: number; values: Record<string, string>; selection?: PrintSelection } | null>(null)
   const {
     canUndo: canUndoBase,
     canRedo: canRedoBase,
@@ -1716,12 +1733,12 @@ export default function App() {
     }
     let firstCopies: number | undefined
     if (dbAdv.firstCopyAsk) {
-      const value = await askPrompt({ title: tr('prompt.firstCopies'), defaultValue: String(activeTab.copies) })
+      const value = await askFirstCopies(activeTab.copies)
       if (value === null) {
         setStatus(tr('status.previewCanceled'))
         return
       }
-      firstCopies = Math.max(1, parseInt(value.trim() || '1', 10) || 1)
+      firstCopies = value
     }
     const operation = runPreview({
       doc,
@@ -1738,7 +1755,7 @@ export default function App() {
       setPreviewUrl,
       setBusy,
       setStatus,
-      onPrintRequested: () => printFromPreviewRef.current(previewTab),
+      onPrintRequested: () => printFromPreviewRef.current(previewTab, firstCopies),
       language: options.language
     })
     activeOperationRef.current = operation
@@ -1833,7 +1850,7 @@ export default function App() {
     tr
   })
 
-  const doPrint = async (test: boolean, kv: Record<string, string>, countOverride?: number, scaleValues?: Record<string, string[]>, singleLogicalLabel = false, recordIndices?: number[]): Promise<(AsyncOperation & { done: Promise<boolean> }) | undefined> => {
+  const doPrint = async (test: boolean, kv: Record<string, string>, countOverride?: number, scaleValues?: Record<string, string[]>, singleLogicalLabel = false, selection?: PrintSelection): Promise<(AsyncOperation & { done: Promise<boolean> }) | undefined> => {
     if (!doc || !activeTab) return undefined
     if (checkingPrintRecovery || hasRunningOperation()) {
       setStatus(tr('status.busy'))
@@ -1865,12 +1882,12 @@ export default function App() {
         autoRotateOutput: options.autoRotateOutput,
         advanced: dbAdv,
         keyboardValues: kv,
-        ...(recordIndices && recordIndices.length ? { recordIndices } : {}),
+        ...selection,
         ...(singleLogicalLabel ? { singleLogicalLabel: true } : {})
       },
       refreshAutoDb,
       confirmBarcodePreflight,
-      askFirstCopies: askPrompt,
+      askFirstCopies,
       // 只读状态允许打印，但不得推进序列号或触发自动保存。
       bumpSerial: serialBumpFor(entitlement, bumpSerial),
       advanceRecord,
@@ -1943,12 +1960,12 @@ export default function App() {
   }, [keyboardSerialCharsets, keyboardValues])
 
   /** 打印前统一入口：有元素越出标签时先提醒，确认后才真正开始打印。 */
-  const requestPrint = (test: boolean, countOverride?: number, values: Record<string, string> = keyboardValues, recordIndices?: number[]) => {
+  const requestPrint = (test: boolean, countOverride?: number, values: Record<string, string> = keyboardValues, selection?: PrintSelection) => {
     if (outOfBoundsCount > 0 && !options.skipOutOfBoundsWarning) {
-      setPrintWarning({ test, count: countOverride, values, ...(recordIndices ? { recordIndices } : {}) })
+      setPrintWarning({ test, count: countOverride, values, selection })
       return
     }
-    void doPrint(test, values, countOverride, undefined, false, recordIndices)
+    void doPrint(test, values, countOverride, undefined, false, selection)
   }
 
   const confirmPrintWarning = (neverRemind: boolean) => {
@@ -1962,7 +1979,7 @@ export default function App() {
         return next
       })
     }
-    if (pending) void doPrint(pending.test, pending.values, pending.count, undefined, false, pending.recordIndices)
+    if (pending) void doPrint(pending.test, pending.values, pending.count, undefined, false, pending.selection)
   }
 
   const cancelPrintWarning = () => {
@@ -1970,7 +1987,7 @@ export default function App() {
     setStatus(tr('print.status.canceled'))
   }
 
-  const handlePrintNow = (test: boolean, countOverride?: number, recordIndices?: number[]) => {
+  const handlePrintNow = (test: boolean, countOverride?: number, selection?: PrintSelection) => {
     if (!doc || hasRunningOperation()) {
       if (hasRunningOperation()) setStatus(tr('status.busy'))
       return
@@ -1978,22 +1995,22 @@ export default function App() {
     // 面板里已经填好的直接用；还有空项时才弹输入框补齐（别拿着空值去打印）
     const missing = missingKeyboardLabels(keyboardInputFields(keyboardInputLabels, keyboardValues, keyboardPlaceholders, keyboardInputErrors))
     if (missing.length) {
-      setKeyboardDraft({ labels: keyboardInputLabels, isTest: test, count: countOverride, ...(recordIndices ? { recordIndices } : {}) })
+      setKeyboardDraft({ labels: keyboardInputLabels, isTest: test, count: countOverride, selection })
       return
     }
     // 不符合字符集的输入：错误已显示在输入框内，不进入下方状态栏提醒也不开始打印。
     if (Object.keys(keyboardInputErrors).length) return
-    requestPrint(test, countOverride, keyboardValues, recordIndices)
+    requestPrint(test, countOverride, keyboardValues, selection)
   }
 
-  printFromPreviewRef.current = (previewTab) => {
+  printFromPreviewRef.current = (previewTab, firstCopies) => {
     if (!doc || activeTab.key !== previewTab.key || activeTab.revision !== previewTab.revision ||
       activeTab.datasetName !== previewTab.datasetName || activeTab.recordIdx !== previewTab.recordIdx ||
       activeTab.copies !== previewTab.copies || activeTab.startLabel !== previewTab.startLabel) {
       setStatus(tr('print.preview.stale'))
       return
     }
-    handlePrintNow(false, previewTab.count)
+    handlePrintNow(false, previewTab.count, { firstCopies })
   }
 
   const openPrintDialog = () => {
@@ -2025,7 +2042,7 @@ export default function App() {
     const t = keyboardDraft?.isTest ?? false
     setKeyboardValues(vals)
     setKeyboardDraft(null)
-    requestPrint(t, keyboardDraft?.count, vals, keyboardDraft?.recordIndices)
+    requestPrint(t, keyboardDraft?.count, vals, keyboardDraft?.selection)
   }
 
   // ---------- 电子称自动打印 ----------
@@ -2323,7 +2340,7 @@ export default function App() {
     selectNext: selectNextObject,
     tool: handleTool,
     move: (dx, dy) => guardEdit(entitlement, tr, setStatus, () => moveSelectedBy(dx, dy))
-  }, Boolean(saveRequest))
+  }, Boolean(saveRequest || promptDialog))
 
   // ---------- 渲染 ----------
   const startHint = () => setStatus(translate(options.language, 'status.createOrOpenFirst'))
@@ -2842,7 +2859,7 @@ export default function App() {
         setPrintStartLabel={(value) => { if (activeTab) patchTab(active, (tab) => ({ ...tab, startLabel: Math.max(1, value) })) }}
         printAdvanced={dbAdv}
         setPrintAdvanced={setPrintAdvanced}
-        onPrint={(count, recordIndices) => { setModal(null); handlePrintNow(false, count, recordIndices) }}
+        onPrint={(count, recordIndices) => { setModal(null); handlePrintNow(false, count, { recordIndices }) }}
         onSetActive={setActive}
         onRefreshLibrary={() => {}}
       />

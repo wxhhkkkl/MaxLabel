@@ -3,6 +3,9 @@ import type { LabelDoc } from '@shared/domain/document'
 import { normalizeDocument } from '@shared/domain'
 import type { DocTab } from '@/features/workspace/useDocumentWorkspace'
 import { printerConfig, sampleDoc } from '../../helpers/factories'
+import { loadPrinterList } from '@/features/shell/printerCache'
+
+vi.mock('@/features/shell/printerCache', () => ({ loadPrinterList: vi.fn() }))
 
 vi.mock('@/print/renderLabel', () => ({
   pageSizeMm: () => ({ widthMm: 60, heightMm: 40 }),
@@ -18,7 +21,9 @@ vi.mock('@/print/bitmapSource', () => ({
 }))
 
 vi.mock('@/print/gdiJob', () => ({
-  buildGdiPrintJob: vi.fn(async () => ({ printerName: 'Microsoft Print to PDF', widthMm: 210, heightMm: 297, pages: [] }))
+  buildGdiPrintJob: vi.fn(async (_sheets: unknown, printer: PrintExecutionDeps['printer']) => ({
+    printerName: printer.printerName, widthMm: 210, heightMm: 297, pages: []
+  }))
 }))
 
 vi.mock('@/features/printing/printJobJournal', () => ({
@@ -291,6 +296,27 @@ describe('print pipeline safety', () => {
 
 describe('driver printing', () => {
   const driver = printerConfig({ printerName: 'Test', port: { type: 'driver', encoding: 'utf8' } })
+  it('resolves the default GDI queue by name for this job only', async () => {
+    const { printGdiNative } = installWindow(undefined, undefined, { nativeGdi: true })
+    vi.mocked(loadPrinterList).mockResolvedValueOnce({ loadedAt: 1, printers: [
+      { name: 'Other', displayName: 'Other' },
+      { name: 'Queue', displayName: 'Friendly name', isDefault: true }
+    ] })
+    const d = deps(sampleDoc(), { ...driver, printerName: ' ' })
+    await expect(executePrint(false, d, {})).resolves.toBe(true)
+    expect(printGdiNative.mock.calls[0]).toMatchObject({ 0: { printerName: 'Queue' } })
+    expect(d.printer.printerName).toBe(' ')
+  })
+
+  it('never sends to the first queue when Windows has no default', async () => {
+    const { printGdiNative, printLabel } = installWindow(undefined, undefined, { nativeGdi: true })
+    vi.mocked(loadPrinterList).mockResolvedValueOnce({ loadedAt: 1, printers: [{ name: 'Other', displayName: 'Other' }] })
+    const d = deps(sampleDoc(), { ...driver, printerName: '' })
+    await expect(executePrint(false, d, {})).resolves.toBe(false)
+    expect(printGdiNative).not.toHaveBeenCalled()
+    expect(printLabel).not.toHaveBeenCalled()
+    expect(d.bumpSerial).not.toHaveBeenCalled()
+  })
   it.each(['missing', 'field', 'offset', 'blank'])('blocks %s barcode data before the first batch, even with a sample', async reason => {
     const { printLabel, printGdiNative } = installWindow(undefined, undefined, { nativeGdi: true })
     const doc = sampleDoc()
@@ -711,17 +737,31 @@ describe('native command printing', () => {
   it('asks for the first label copies through the injected in-app prompt instead of window.prompt', async () => {
     const { printLabel, prompt } = installWindow()
     const onPrinted = vi.fn()
-    const askFirstCopies = vi.fn(async () => '3')
+    const askFirstCopies = vi.fn(async () => 3)
     const doc = sampleDoc()
     const d = deps(doc, printerConfig(), { onPrinted, askFirstCopies, printTab: tab(doc, { count: 1, copies: 2 }) })
     d.options.advanced.firstCopyAsk = true
 
     await expect(executePrint(false, d, {})).resolves.toBe(true)
 
-    expect(askFirstCopies).toHaveBeenCalledWith({ title: expect.any(String), defaultValue: '2' }, undefined)
+    expect(askFirstCopies).toHaveBeenCalledWith(2, undefined)
     expect(prompt).not.toHaveBeenCalled()
     expect(printLabel).toHaveBeenCalled()
     expect(onPrinted).toHaveBeenCalledWith(3)
+  })
+
+  it('keeps the preview quantity for the first label only, without asking again', async () => {
+    installWindow()
+    const doc = sampleDoc()
+    const onPrinted = vi.fn()
+    const askFirstCopies = vi.fn(async () => 1)
+    const d = deps(doc, printerConfig(), { onPrinted, askFirstCopies, printTab: tab(doc, { count: 2, copies: 2 }) })
+    d.options.advanced.firstCopyAsk = true
+    d.options.firstCopies = 3
+
+    await expect(executePrint(false, d, {})).resolves.toBe(true)
+    expect(askFirstCopies).not.toHaveBeenCalled()
+    expect(onPrinted).toHaveBeenCalledWith(5)
   })
 
   it('cancels printing when the first-copies prompt is dismissed', async () => {
