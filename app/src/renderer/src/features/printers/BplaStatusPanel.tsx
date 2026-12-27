@@ -10,6 +10,7 @@ import {
   bplaWatermark
 } from '../../../../shared/print/bplaCommands'
 import { useI18n } from '../i18n/useI18n'
+import { usePromptDialog } from '../../dialogs/PromptDialog'
 import { bplaControl, bplaMaintenance, bplaSendMaintenance, readBplaStatus, type BplaControlAction, type BplaMaintenanceAction, type BplaStatusReading } from './printerStatus'
 
 interface Props {
@@ -42,6 +43,7 @@ const FAILURE_KEY: Record<string, string> = {
 
 export default function BplaStatusPanel({ printer }: Props) {
   const { t } = useI18n()
+  const { prompt: ask, dialog: promptDialog } = usePromptDialog()
   const [reading, setReading] = useState<BplaStatusReading | null>(null)
   const [loading, setLoading] = useState(false)
   const [controlMessage, setControlMessage] = useState('')
@@ -97,8 +99,8 @@ export default function BplaStatusPanel({ printer }: Props) {
     }
   }
 
-  const setWatermark = () => {
-    const name = window.prompt(t('printer.bpla.advanced.watermarkPrompt'))
+  const setWatermark = async () => {
+    const name = await ask({ title: t('printer.bpla.advanced.watermarkPrompt') })
     if (!name) return
     try {
       void sendAdvanced(bplaWatermark(name.trim()))
@@ -107,8 +109,8 @@ export default function BplaStatusPanel({ printer }: Props) {
     }
   }
 
-  const setHorizontalOffset = () => {
-    const input = window.prompt(t('printer.bpla.advanced.horizontalPrompt'))
+  const setHorizontalOffset = async () => {
+    const input = await ask({ title: t('printer.bpla.advanced.horizontalPrompt') })
     if (input === null) return
     const value = Number(input)
     if (!Number.isInteger(value) || Math.abs(value) > 9999) {
@@ -192,9 +194,9 @@ export default function BplaStatusPanel({ printer }: Props) {
         {([
           ['bpla-advanced-gray-on', 'printer.bpla.advanced.grayOn', () => void sendAdvanced(bplaGrayMode(true))],
           ['bpla-advanced-gray-off', 'printer.bpla.advanced.grayOff', () => void sendAdvanced(bplaGrayMode(false))],
-          ['bpla-advanced-watermark', 'printer.bpla.advanced.watermark', setWatermark],
+          ['bpla-advanced-watermark', 'printer.bpla.advanced.watermark', () => void setWatermark()],
           ['bpla-advanced-datetime', 'printer.bpla.advanced.datetime', () => void sendAdvanced(bplaDateTime(new Date()))],
-          ['bpla-advanced-horizontal', 'printer.bpla.advanced.horizontal', setHorizontalOffset],
+          ['bpla-advanced-horizontal', 'printer.bpla.advanced.horizontal', () => void setHorizontalOffset()],
           ['bpla-advanced-sensor-front', 'printer.bpla.advanced.sensorFront', () => void sendAdvanced(bplaSensorPositionMode('front'))],
           ['bpla-advanced-sensor-back', 'printer.bpla.advanced.sensorBack', () => void sendAdvanced(bplaSensorPositionMode('back'))],
           ['bpla-advanced-default-ram', 'printer.bpla.advanced.defaultRam', () => void sendAdvanced(bplaDefaultModule('A'))],
@@ -213,6 +215,8 @@ export default function BplaStatusPanel({ printer }: Props) {
       {controlMessage && (
         <div data-testid="bpla-status-control-message" style={{ marginTop: 8, fontSize: 12, color: '#2E6E93' }}>{controlMessage}</div>
       )}
+
+      {promptDialog}
     </div>
   )
 }

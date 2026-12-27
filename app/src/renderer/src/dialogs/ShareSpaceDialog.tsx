@@ -7,6 +7,7 @@ import type {
   ShareSpaceOverview
 } from '../../../shared/ipcContract'
 import Modal from './Modal'
+import { usePromptDialog } from './PromptDialog'
 import type { AppOptions } from './OptionsDialog'
 import { canDeleteFolder, canManageFolder, canWriteFolder } from '../../../shared/domain/shareFolderRules'
 import { useI18n } from '../features/i18n/useI18n'
@@ -94,6 +95,7 @@ function sizeText(bytes?: number): string {
 export default function ShareSpaceDialog({ options, onClose, onLoad, docName, docJson, docWidthMm, docHeightMm }: Props) {
   const { language } = useI18n()
   const L = (text: string) => localizePropertyLabel(text, language)
+  const { prompt: ask, dialog: promptDialog } = usePromptDialog()
   const context = { baseUrl: options.mallBaseUrl, tenantId: options.mallTenantId }
   const [tab, setTab] = useState<Tab>('personal')
   const [overview, setOverview] = useState<ShareSpaceOverview | null>(null)
@@ -221,7 +223,7 @@ export default function ShareSpaceDialog({ options, onClose, onLoad, docName, do
   }
 
   const createPersonalFolder = async () => {
-    const name = window.prompt(L('新建文件夹名称'))
+    const name = await ask({ title: L('新建文件夹名称') })
     if (!name || !name.trim()) return
     setBusy(true)
     try {
@@ -235,7 +237,7 @@ export default function ShareSpaceDialog({ options, onClose, onLoad, docName, do
   }
 
   const renamePersonalFolder = async (folder: ShareFolderItem) => {
-    const name = window.prompt(L('文件夹新名称'), folder.name)
+    const name = await ask({ title: L('文件夹新名称'), defaultValue: folder.name })
     if (!name || !name.trim() || name.trim() === folder.name) return
     setBusy(true)
     try {
@@ -484,7 +486,7 @@ export default function ShareSpaceDialog({ options, onClose, onLoad, docName, do
 
   const createFolder = async () => {
     if (enterpriseReadOnly) { setMessage(L('企业授权已到期或企业已停用，不能新增上传。')); return }
-    const name = window.prompt(L('文件夹名称'))
+    const name = await ask({ title: L('文件夹名称') })
     if (!name || !name.trim()) return
     setBusy(true)
     try {
@@ -498,7 +500,7 @@ export default function ShareSpaceDialog({ options, onClose, onLoad, docName, do
 
   const renameFolder = async (folder: ShareFolderItem) => {
     if (enterpriseReadOnly) { setMessage(L('企业授权已到期或企业已停用，不能新增上传。')); return }
-    const name = window.prompt(L('文件夹新名称'), folder.name)
+    const name = await ask({ title: L('文件夹新名称'), defaultValue: folder.name })
     if (!name || !name.trim() || name.trim() === folder.name) return
     setBusy(true)
     try {
@@ -558,6 +560,7 @@ export default function ShareSpaceDialog({ options, onClose, onLoad, docName, do
     : ''
 
   return (
+    <>
     <Modal title={L('模板库')} onClose={onClose} width={860}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {!options.mallBaseUrl && <div style={{ color: '#B3261E' }}>{L('请先在「系统设置 → 商城地址」配置商城地址。')}</div>}
@@ -715,5 +718,7 @@ export default function ShareSpaceDialog({ options, onClose, onLoad, docName, do
         <SpacePagination page={pageInfo.page} hasNext={pageInfo.hasNext} busy={busy} onPage={(page) => void goToPage.current?.(page)} />
       </div>
     </Modal>
+    {promptDialog}
+    </>
   )
 }

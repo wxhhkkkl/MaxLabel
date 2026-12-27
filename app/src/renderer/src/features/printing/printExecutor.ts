@@ -91,6 +91,8 @@ export interface PrintExecutionDeps {
    */
   confirmBarcodePreflight?: (issues: BarcodePreflightIssue[], signal?: AbortSignal) => Promise<boolean>
   logPrint: (mode: string, test: boolean, dataSnapshot: string[] | undefined, targetDoc: LabelDoc, summary: { logicalCount: number; physicalCount: number; copies: number; status: PrintLogStatus; sentCount: number; dataSnapshotTruncated?: boolean }) => Promise<void>
+  /** 打印前询问第一个标签的拷贝数量（应用内输入弹窗）；未提供时按取消处理。 */
+  askFirstCopies?: (options: { title: string; defaultValue: string }, signal?: AbortSignal) => Promise<string | null>
   /** 正式打印完成后异步上报最终模板与解析数据快照（不阻塞打印）。 */
   logSnapshot?: (report: PrintSnapshotReport) => void | Promise<void>
   setBusy: (busy: boolean) => void
@@ -359,7 +361,9 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
     let firstCopies: number | undefined
     assertPrintActive(signal)
     if (!test && options.advanced.firstCopyAsk && options.singleLogicalLabel !== true) {
-      const value = window.prompt(tr('prompt.firstCopies'), String(printTab.copies))
+      const value = deps.askFirstCopies
+        ? await deps.askFirstCopies({ title: tr('prompt.firstCopies'), defaultValue: String(printTab.copies) }, signal)
+        : null
       if (value === null) {
         deps.setStatus(tr('print.status.canceled'))
         return false

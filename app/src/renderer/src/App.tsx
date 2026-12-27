@@ -32,6 +32,7 @@ import ObjectInfoPopup from './dialogs/ObjectInfoPopup'
 import OpenTemplateDialog from './dialogs/OpenTemplateDialog'
 import TemplateSaveDialog, { type TemplateSaveChoice } from './dialogs/TemplateSaveDialog'
 import { useBarcodePreflightDialog } from './dialogs/BarcodePreflightDialog'
+import { usePromptDialog } from './dialogs/PromptDialog'
 import { FIXED_SERVER_URL, loadOptions, saveOptions, type AppOptions, type ToolbarGroupKey } from './dialogs/OptionsDialog'
 import { collectKeyboardLabels, collectKeyboardPlaceholders, collectKeyboardSerialCharsets, mergeKeyboardOrder } from './dialogs/KeyInputOrderDialog'
 import { optimizeDocumentImages } from './print/imageValidation'
@@ -404,6 +405,7 @@ export default function App() {
   const activeOperationTabRef = useRef<string | null>(null)
   const { run: runPrint, cancel: cancelPrintWorkflow } = usePrintWorkflow(beginAsyncOperation)
   const { confirm: confirmBarcodePreflight, dialog: barcodePreflightDialog } = useBarcodePreflightDialog()
+  const { prompt: askPrompt, dialog: promptDialog } = usePromptDialog()
   const { run: runPreview, cancel: cancelPreview } = usePreviewWorkflow(beginAsyncOperation)
   const { run: runCommandExport, cancel: cancelCommandExport } = useCommandExportWorkflow(beginAsyncOperation)
   const licenseState = useLicenseStartup(serverUrlKey)
@@ -1714,7 +1716,7 @@ export default function App() {
     }
     let firstCopies: number | undefined
     if (dbAdv.firstCopyAsk) {
-      const value = window.prompt(tr('prompt.firstCopies'), String(activeTab.copies))
+      const value = await askPrompt({ title: tr('prompt.firstCopies'), defaultValue: String(activeTab.copies) })
       if (value === null) {
         setStatus(tr('status.previewCanceled'))
         return
@@ -1868,6 +1870,7 @@ export default function App() {
       },
       refreshAutoDb,
       confirmBarcodePreflight,
+      askFirstCopies: askPrompt,
       // 只读状态允许打印，但不得推进序列号或触发自动保存。
       bumpSerial: serialBumpFor(entitlement, bumpSerial),
       advanceRecord,
@@ -2912,6 +2915,7 @@ export default function App() {
       })()}
 
       {barcodePreflightDialog}
+      {promptDialog}
 
       {(recoveryJobs.length > 0 || unreadableReceipts > 0) && (
         <Modal

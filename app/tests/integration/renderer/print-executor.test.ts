@@ -91,6 +91,7 @@ function installWindow(
   options: { nativeGdi?: boolean } = {}
 ) {
   const printGdiNative = vi.fn(async () => ({ ok: true }))
+  const prompt = vi.fn()
   ;(globalThis as { window?: unknown }).window = {
     maxlabel: {
       printLabel,
@@ -99,11 +100,11 @@ function installWindow(
       printCommandFile: vi.fn(async () => ({ ok: true, status: 'submitted' })),
       ...(options.nativeGdi ? { printGdiNative } : {})
     },
-    prompt: vi.fn(),
+    prompt,
     // 原生 GDI 开关读取 localStorage：新安装默认开启（没有选项记录）。
     ...(options.nativeGdi ? { localStorage: { getItem: () => null } } : {})
   }
-  return { printLabel, printCommand, printGdiNative }
+  return { printLabel, printCommand, printGdiNative, prompt }
 }
 
 beforeEach(() => {
@@ -705,5 +706,36 @@ describe('native command printing', () => {
     await expect(executePrint(false, d, {})).resolves.toBe(true)
     expect(onPrinted).toHaveBeenCalledWith(3)
     expect(advanceRecord).toHaveBeenCalledWith('tab-1', 4, 1)
+  })
+
+  it('asks for the first label copies through the injected in-app prompt instead of window.prompt', async () => {
+    const { printLabel, prompt } = installWindow()
+    const onPrinted = vi.fn()
+    const askFirstCopies = vi.fn(async () => '3')
+    const doc = sampleDoc()
+    const d = deps(doc, printerConfig(), { onPrinted, askFirstCopies, printTab: tab(doc, { count: 1, copies: 2 }) })
+    d.options.advanced.firstCopyAsk = true
+
+    await expect(executePrint(false, d, {})).resolves.toBe(true)
+
+    expect(askFirstCopies).toHaveBeenCalledWith({ title: expect.any(String), defaultValue: '2' }, undefined)
+    expect(prompt).not.toHaveBeenCalled()
+    expect(printLabel).toHaveBeenCalled()
+    expect(onPrinted).toHaveBeenCalledWith(3)
+  })
+
+  it('cancels printing when the first-copies prompt is dismissed', async () => {
+    const { printLabel } = installWindow()
+    const askFirstCopies = vi.fn(async () => null)
+    const doc = sampleDoc()
+    const d = deps(doc, printerConfig(), { askFirstCopies, printTab: tab(doc, { count: 1, copies: 2 }) })
+    d.options.advanced.firstCopyAsk = true
+
+    await expect(executePrint(false, d, {})).resolves.toBe(false)
+
+    expect(printLabel).not.toHaveBeenCalled()
+    expect(d.logPrint).not.toHaveBeenCalled()
+    expect(d.bumpSerial).not.toHaveBeenCalled()
+    expect(d.setStatus).toHaveBeenLastCalledWith(expect.stringContaining('取消'))
   })
 })
