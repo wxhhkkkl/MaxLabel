@@ -190,7 +190,6 @@ test('fits the English print, printer-settings and object-properties dialogs at 
     await w.locator('[data-menu-item="Common Properties"]').click()
     await expect(w.locator('[data-testid="property-panel"]')).toBeVisible()
     expect((await w.locator('[data-testid="property-panel"]').textContent()) ?? '').not.toMatch(/[一-鿿]/)
-    await w.locator('[data-testid="print-tab-server"]').click()
     const dockText = (await w.locator('[data-testid="print-dock"]').textContent()) ?? ''
     const dockTitle = (await w.locator('[data-testid="print-dock-title"]').textContent()) ?? ''
     // The dock title contains user-authored template content and must remain untranslated.

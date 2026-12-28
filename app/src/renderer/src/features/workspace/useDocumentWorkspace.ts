@@ -11,8 +11,12 @@ export interface CloudOrigin {
   folderId?: number | null
   name: string
   context: MallContext
+  /** 当前会员是否有该企业模板的编辑权限；false 时进入元素级受限编辑。 */
+  canEdit?: boolean
   pendingLsdxDeleteId?: number
 }
+
+import type { PrintRecordRange } from '../../../../shared/print/recordSelection'
 
 export interface DocTab {
   key: string
@@ -31,10 +35,15 @@ export interface DocTab {
   tool: string
   recordIdx: number
   startLabel: number
+  /** 打印范围：全部记录或所选记录（仅内存标签页状态，不写入模板）。 */
+  printRange?: PrintRecordRange
+  printSelectedRecords?: string
   /** 当前文档对应的可覆盖保存路径；导入 原版 文件时为空。 */
   path?: string
   /** 云空间来源；有值时保存前询问是否覆盖云端模板。 */
   cloudOrigin?: CloudOrigin
+  /** 本标签页的元素级编辑模式；企业编辑者另存本地后仍保留 full，本地重开由文档标记判定。 */
+  elementEditMode?: import('../../../../shared/domain/elementEditPolicy').ElementEditMode
   /** 另存为时已导出的云图片：对象 id → 相对（或跨盘绝对）链接路径。运行期字段，不写入文档。 */
   cloudImageLinks?: Record<string, string>
   /** 自上次成功保存后是否发生过编辑。 */

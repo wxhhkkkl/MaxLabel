@@ -1,4 +1,4 @@
-import { serialInitialValue, serialNumberText, serialSequenceIndex, serialUsesRecords, type DataCtx, type SerialSource } from '../domain/datasource'
+import { parseSerialKeyboardInitial, serialCharsetOf, serialInitialValue, serialNumberText, serialSequenceIndex, serialUsesRecords, type DataCtx, type SerialSource } from '../domain/datasource'
 import type { LabelDoc } from '../domain/document'
 import type { LabelObject } from '../domain/objects'
 import { orderedVisibleObjects } from '../domain/layers'
@@ -37,6 +37,31 @@ function availableSteps(source: SerialSource, initial: number): number {
   const end = source.end as number
   if (source.step > 0) return end >= initial ? Math.floor((end - initial) / source.step) + 1 : 0
   return initial >= end ? Math.floor((initial - end) / -source.step) + 1 : 0
+}
+
+/** 校验所有「初始值来源=键盘输入」的序列号输入是否符合其字符集；返回第一条错误提示。 */
+export function findSerialKeyboardInputError(doc: LabelDoc, keyboardValues: Record<string, string>): string | null {
+  let error: string | null = null
+  const visit = (object: LabelObject): void => {
+    if (error) return
+    if (object.type === 'group') {
+      object.children.forEach(visit)
+      return
+    }
+    const sources = [('source' in object ? object.source : undefined), ...(('subSources' in object ? object.subSources : undefined) ?? [])]
+      .filter((source): source is SerialSource => Boolean(source && source.kind === 'serial'))
+    for (const source of sources) {
+      if (source.initialValueSource !== 'keyboard') continue
+      const prompt = (source.initialValueField ?? '').trim()
+      const parsed = parseSerialKeyboardInitial(source, keyboardValues[prompt] ?? keyboardValues[prompt || '请输入'])
+      if (!parsed.ok) {
+        error = `序列号「${prompt || '请输入'}」${parsed.error ?? '输入无效'}（字符集 ${serialCharsetOf(source)}）`
+        return
+      }
+    }
+  }
+  doc.objects.forEach(visit)
+  return error
 }
 
 /** 仅条码对象的序列号受边界值约束；越界时报出第一个越界项。 */

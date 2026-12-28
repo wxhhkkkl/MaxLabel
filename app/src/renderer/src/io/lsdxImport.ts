@@ -382,12 +382,8 @@ function paperShapeFromLsdx(form: Element | null): 'rect' | 'roundRect' | 'ellip
 }
 
 /**
- * 原版保存的打印机名 → 指令集。同族机型复用现有引擎（EZPL/GPLZ/BPLZ→ZPL、PPLA→TSPL、BPLA→BPLA 等）。
- *
- * 导入模板一律先按 Windows **驱动端口**（GDI/Chromium 驱动打印）输出，驱动打印不使用
- * `driver` 指令集字段；因此识别不出私有指令集时不能再提示“已按 TSPL 绑走、请勿直接打印”
- * —— 这句话对驱动打印是误导。这里只保留一个 TSPL 兜底值，等用户真正切到 USB/网络直连时
- * 再由打印机设置页确认指令集。
+ * 原版保存的打印机名 → 指令集。同族机型复用现有引擎（EZPL/GPLZ/BPLZ→ZPL、PPLA→TSPL、BPLA→BPLA 等）；
+ * 本机找不到 / 不认识的打印机名按 TSPL 兜底；暂不在导入时弹窗提醒（用户可稍后在打印机设置里改）。
  */
 function commandSetFromPrinterName(name: string): CommandSet {
   const family = printerLanguageFamily(name)

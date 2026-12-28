@@ -8,10 +8,12 @@ import type {
 } from '../../../../shared/ipcContract'
 import type { AppOptions } from '../../dialogs/OptionsDialog'
 import Modal from '../../dialogs/Modal'
+import { usePromptDialog } from '../../dialogs/PromptDialog'
 import ShareFolderMembersDialog from '../../dialogs/ShareFolderMembersDialog'
 import TemplateUploadProgressDialog from '../../dialogs/TemplateUploadProgressDialog'
 import { useI18n } from '../../features/i18n/useI18n'
 import SpacePagination, { hasNextSharePage, SHARE_PAGE_SIZE } from '../../features/cloud/SpacePagination'
+import { cloudContentCanEdit } from '../../features/cloud/shareLibrary'
 import { fromDocJson } from '../../io/msdx'
 import { renderLabelDataUrl } from '../../print/renderLabel'
 import type { CloudOrigin } from '../../features/workspace/useDocumentWorkspace'
@@ -265,6 +267,7 @@ interface Props {
 /** 起始页右栏：平台 / 个人 / 企业共享空间的内容浏览与上传。 */
 export default function StartSpacePanel({ options, member, space, onLoad, onLogin }: Props) {
   const { t } = useI18n()
+  const { prompt: ask, dialog: promptDialog } = usePromptDialog()
   const context = useMemo(
     () => ({ baseUrl: options.mallBaseUrl, tenantId: options.mallTenantId }),
     [options.mallBaseUrl, options.mallTenantId]
@@ -545,12 +548,12 @@ export default function StartSpacePanel({ options, member, space, onLoad, onLogi
           isCanceled: () => cancelBatch.current,
           onUpdate: (items) => setBatchItems([...items]),
           askConflict: async ({ name }) => {
-            const answer = window.prompt(t('templateLibrary.batch.conflictPrompt', { name }), '2')
+            const answer = await ask({ title: t('templateLibrary.batch.conflictPrompt', { name }), defaultValue: '2' })
             if (answer === '1') return 'overwrite'
             if (answer === '3') return 'rename'
             return 'skip'
           },
-          askRename: async () => window.prompt(t('templateLibrary.batch.renamePrompt')) ?? undefined
+          askRename: async () => await ask({ title: t('templateLibrary.batch.renamePrompt') }) ?? undefined
         })
         setBatchItems(result.items)
         setBatchResult(result)
@@ -690,7 +693,8 @@ export default function StartSpacePanel({ options, member, space, onLoad, onLogi
       }
       if (result.item.storageType === 1 && result.item.content) {
         onLoad(result.item.content, result.item.name, {
-          id: item.id, scope: item.scope, folderId: item.folderId ?? null, name: item.name, context
+          id: item.id, scope: item.scope, folderId: item.folderId ?? null, name: item.name, context,
+          canEdit: cloudContentCanEdit(result.item)
         })
       } else if (result.item.downloadUrl) window.open(result.item.downloadUrl, '_blank')
       else setError(t('start.spaceNoData'))
@@ -1159,6 +1163,8 @@ export default function StartSpacePanel({ options, member, space, onLoad, onLogi
           onClose={() => { setBatchOpen(false); setBatchResult(null) }}
         />
       )}
+
+      {promptDialog}
     </section>
   )
 }

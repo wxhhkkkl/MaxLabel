@@ -58,7 +58,7 @@ export function autoRotateDocumentForPrint<T extends Pick<LabelDoc, 'widthMm' | 
   const pageLandscape = pageWidth > pageHeight
   const contentLandscape = label.widthMm > label.heightMm
   if (pageLandscape === contentLandscape || pageWidth === pageHeight || label.widthMm === label.heightMm) return doc
-  return { ...doc, orientation: ((normalizePageOrientation(doc.orientation) + 90) % 360) as PageOrientation }
+  return { ...doc, orientation: ((effectivePageOrientation(doc) + 90) % 360) as PageOrientation }
 }
 
 /** 打印标签边框的线宽（毫米）；真机该选项没有线宽设置。 */
@@ -98,14 +98,38 @@ function printBorderObject(doc: Pick<LabelDoc, 'widthMm' | 'heightMm' | 'orienta
 
 /** Compose the two output-only orientation switches in one shared helper. */
 export function prepareDocumentForPrint<T extends Pick<LabelDoc, 'widthMm' | 'heightMm' | 'orientation' | 'layout'> & Partial<Pick<LabelDoc, 'objects'>>>(doc: T, options: { autoRotateOutput?: boolean; rotate180?: boolean; printBorder?: boolean } = {}): T {
-  const rotated = autoRotateDocumentForPrint(rotateDocumentForPrint(doc, options.rotate180 === true), options.autoRotateOutput === true)
+  const effective = effectivePageOrientation(doc)
+  const base = effective === normalizePageOrientation(doc.orientation) ? doc : { ...doc, orientation: effective }
+  const rotated = autoRotateDocumentForPrint(rotateDocumentForPrint(base, options.rotate180 === true), options.autoRotateOutput === true)
   if (options.printBorder !== true || !rotated.objects) return rotated
   if (rotated.objects.some((object) => object.id === PRINT_BORDER_ID)) return rotated
   return { ...rotated, objects: [...rotated.objects, printBorderObject(rotated)] } as T
 }
 
-export function orientedLabelSize(doc: Pick<LabelDoc, 'widthMm' | 'heightMm' | 'orientation'>) {
+/**
+ * 实际生效的页面方向。
+ *
+ * 文档的 widthMm/heightMm 是编辑画布的显示框尺寸，orientation 是从显示框转回物理标签的旋转
+ * （`.lsdx` 的「旋转标签显示」）。但旧导入链路会把云端模板的标签旋转字段直接写成 orientation，
+ * 而显示框/纸张都还是原方向：例如 60×40 的标签配 62×40 的纸张却带 orientation=270，
+ * 旋转后 40×60 根本放不进纸张，预览/打印会倒过来并被裁掉，和编辑画布对不上。
+ * 此时 90/270 不可能成立（未旋转的显示框能放进纸张），按 0 处理，保持与编辑展示一致。
+ */
+export function effectivePageOrientation(
+  doc: Pick<LabelDoc, 'widthMm' | 'heightMm' | 'orientation'> & { layout?: Pick<PageLayout, 'pageWidthMm' | 'pageHeightMm'> }
+): PageOrientation {
   const orientation = normalizePageOrientation(doc.orientation)
+  if (orientation !== 90 && orientation !== 270) return orientation
+  const pageWidth = doc.layout?.pageWidthMm
+  const pageHeight = doc.layout?.pageHeightMm
+  if (!(typeof pageWidth === 'number' && typeof pageHeight === 'number' && pageWidth > 0 && pageHeight > 0)) return orientation
+  const tolerance = 0.01
+  const fits = (width: number, height: number) => width <= pageWidth + tolerance && height <= pageHeight + tolerance
+  return !fits(doc.heightMm, doc.widthMm) && fits(doc.widthMm, doc.heightMm) ? 0 : orientation
+}
+
+export function orientedLabelSize(doc: Pick<LabelDoc, 'widthMm' | 'heightMm' | 'orientation'> & { layout?: Pick<PageLayout, 'pageWidthMm' | 'pageHeightMm'> }) {
+  const orientation = effectivePageOrientation(doc)
   return orientation === 90 || orientation === 270
     ? { widthMm: doc.heightMm, heightMm: doc.widthMm }
     : { widthMm: doc.widthMm, heightMm: doc.heightMm }

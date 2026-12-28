@@ -125,6 +125,18 @@ export function httpRequestMultipart(
   timeoutMs = 30000,
   maxResponseBytes = 16 * 1024 * 1024
 ): Promise<{ status: number; body: string }> {
+  return httpRequestMultipartFiles(url, fields, [{ ...file, field: 'file' }], headers, timeoutMs, maxResponseBytes)
+}
+
+/** multipart/form-data 上传（支持多个文件字段 + 文本字段，打印快照用）。 */
+export function httpRequestMultipartFiles(
+  url: string,
+  fields: Record<string, string>,
+  files: Array<{ field: string; name: string; type?: string; data: Buffer }>,
+  headers: Record<string, string> = {},
+  timeoutMs = 30000,
+  maxResponseBytes = 16 * 1024 * 1024
+): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     let settled = false
     const fail = (error: Error) => {
@@ -137,9 +149,12 @@ export function httpRequestMultipart(
     for (const [key, value] of Object.entries(fields)) {
       parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${key}"\r\n\r\n${value}\r\n`, 'utf-8'))
     }
-    parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${file.name.replace(/"/g, '')}"\r\nContent-Type: ${file.type || 'application/octet-stream'}\r\n\r\n`, 'utf-8'))
-    parts.push(file.data)
-    parts.push(Buffer.from(`\r\n--${boundary}--\r\n`, 'utf-8'))
+    for (const file of files) {
+      parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${file.field.replace(/"/g, '')}"; filename="${file.name.replace(/"/g, '')}"\r\nContent-Type: ${file.type || 'application/octet-stream'}\r\n\r\n`, 'utf-8'))
+      parts.push(file.data)
+      parts.push(Buffer.from('\r\n', 'utf-8'))
+    }
+    parts.push(Buffer.from(`--${boundary}--\r\n`, 'utf-8'))
     const body = Buffer.concat(parts)
     const parsed = new URL(url)
     const requestFn = parsed.protocol === 'https:' ? httpsRequest : httpRequest

@@ -90,9 +90,10 @@ export function buildCompactPrintPlan(input: PrintPlanInput, options: Executable
   if (!options.deduplicateRecords || input.test || !input.dataset?.rows.length || !plan.records.length) return plan
   const seen = new Set<string>()
   const recordIndices: number[] = []
+  const stride = Math.max(1, Math.floor(Number(input.dataset.recordsPerLabel ?? 1) || 1))
   for (const { recordIndex } of plan.records) {
-    const row = input.dataset.rows[recordIndex]
-    const fingerprint = row ? JSON.stringify(row) : `record:${recordIndex}`
+    const group = Array.from({ length: stride }, (_, offset) => input.dataset!.rows[recordIndex + offset])
+    const fingerprint = group.some(Boolean) ? JSON.stringify(group) : `record:${recordIndex}`
     if (seen.has(fingerprint)) continue
     seen.add(fingerprint)
     recordIndices.push(recordIndex)
@@ -110,7 +111,10 @@ function compactPlan(input: PrintPlanInput): CompactPrintPlan {
   const limited = !input.test && input.physicalLabelLimit !== undefined
   const physicalLimit = limited ? positiveInt(input.physicalLabelLimit!, MAX_PRINT_PHYSICAL_LABELS, MAX_PRINT_PHYSICAL_LABELS) : MAX_PRINT_PHYSICAL_LABELS
   const recordStart = Math.max(0, Math.floor(input.recordStart || 0))
-  const rawIndices = input.recordIndices?.length ? input.recordIndices.slice(0, requested) : Array.from({ length: requested }, (_, index) => recordStart + index)
+  const recordsPerLabel = Math.max(1, Math.floor(Number(input.dataset?.recordsPerLabel ?? 1) || 1))
+  const rawIndices = input.recordIndices?.length
+    ? input.recordIndices.slice(0, requested)
+    : Array.from({ length: requested }, (_, index) => recordStart + index * recordsPerLabel)
   const dataset = input.dataset
   const sourceIndices = dataset ? rawIndices.filter((index) => index >= 0 && index < dataset.rows.length) : rawIndices
   const recordCount = dataset ? sourceIndices.length : requested

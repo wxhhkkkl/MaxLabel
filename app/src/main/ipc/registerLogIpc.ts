@@ -3,7 +3,7 @@ import { join } from 'path'
 import { writeFile } from 'fs/promises'
 import { validatePrintLogPayload } from './validation'
 import { assertKnownIpcChannel, secureIpcHandler } from './senderGuard'
-import { reportPrintRecord } from '../printReport'
+import { enqueuePrintSnapshot, startPrintOutbox } from '../printOutbox'
 import { normalizeLanguage, translate } from '../../shared/i18n/translate'
 import {
   MAX_PRINT_LOG_ROWS,
@@ -34,19 +34,17 @@ export function registerLogIpc(getMainWindow: () => BrowserWindow | null): void 
     try {
       const safePayload = validatePrintLogPayload(payload)
       await queueLogWrite(() => appendPrintLog(printLogPath(), JSON.stringify({ ...safePayload, app: 'maxlabel' }) + '\n'))
-      // 商城上报是旁路：本地日志写成功后才尝试，失败完全吞掉；测试打印/未开启/未配置都跳过。
-      const mall = (payload as { mall?: unknown } | null)?.mall
-      if (!safePayload.test && mall && typeof mall === 'object') {
-        const context = mall as { baseUrl?: unknown; tenantId?: unknown; enabled?: unknown }
-        const baseUrl = typeof context.baseUrl === 'string' ? context.baseUrl.trim() : ''
-        const tenantId = Number(context.tenantId)
-        if (context.enabled === true && baseUrl && Number.isInteger(tenantId) && tenantId > 0) {
-          void reportPrintRecord({ baseUrl, tenantId }, safePayload).catch(() => {})
-        }
-      }
+      // 云端上报改走本地待传队列（print:snapshotEnqueue）：先落盘、离线可续传，不阻塞本地日志。
       return { ok: true, path: printLogPath() }
     } catch (error) {
       return { ok: false, message: String((error as { message?: string }).message ?? error), messageKey: 'error.log' }
+    }
+  })
+  ipcMain.handle('print:snapshotEnqueue', async (_event, payload: unknown) => {
+    try {
+      return await enqueuePrintSnapshot(payload)
+    } catch (error) {
+      return { ok: false, error: String((error as { message?: string }).message ?? error) }
     }
   })
   ipcMain.handle('log:list', async () => {
@@ -105,4 +103,5 @@ export function registerLogIpc(getMainWindow: () => BrowserWindow | null): void 
       return { ok: false, message: String((error as { message?: string }).message ?? error), messageKey: 'error.log' }
     }
   })
+  startPrintOutbox()
 }

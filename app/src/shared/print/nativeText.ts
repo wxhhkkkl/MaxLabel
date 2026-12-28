@@ -216,8 +216,30 @@ export function nativeTextEligible(obj: TextObj): boolean {
   return rightAngle(obj.rotation ?? 0)
 }
 
+/**
+ * 中文与拉丁字母/数字/空格混排，且中英文由不同字体承载（如 `Arial, 宋体`）。
+ * GDI 只按一个字体出字，会把空格和数字也画成中文载体的字宽（宋体空格约是 Arial 的 1.8 倍），
+ * 与 LabelShop 的 GDI 字体链接和编辑器字体栈（逐字回退）都不一致；这类文字交给画布字体栈渲染。
+ */
+export function nativeTextMixedFontRuns(obj: Pick<TextObj, 'fontFamily'>, text: string): boolean {
+  const stack = obj.fontFamily ?? ''
+  const primary = firstFontFamily(stack)
+  const cjk = cjkFontFamily(stack)
+  const carrier = CJK_FAMILY_PATTERN.test(cjk) ? cjk : '宋体'
+  if (primary.toLowerCase() === carrier.toLowerCase()) return false
+  let wide = false
+  let narrow = false
+  for (const ch of Array.from(text)) {
+    if (ch === '\n' || ch === '\r') continue
+    if (CJK_PATTERN.test(ch)) wide = true
+    else narrow = true
+    if (wide && narrow) return true
+  }
+  return false
+}
+
 export function nativeTextApplies(obj: TextObj, text: string): boolean {
-  return nativeTextEligible(obj) && text.trim().length > 0
+  return nativeTextEligible(obj) && text.trim().length > 0 && !nativeTextMixedFontRuns(obj, text)
 }
 
 export function isSmallPrintText(obj: TextObj, text: string): boolean {
@@ -225,7 +247,7 @@ export function isSmallPrintText(obj: TextObj, text: string): boolean {
 }
 
 export function nativeTextAppliesSmall(obj: TextObj, text: string): boolean {
-  return isSmallPrintText(obj, text) && nativeTextEligible(obj)
+  return isSmallPrintText(obj, text) && nativeTextEligible(obj) && !nativeTextMixedFontRuns(obj, text)
 }
 
 export function sceneNeedsNativeText(

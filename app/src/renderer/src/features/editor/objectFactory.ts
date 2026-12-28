@@ -62,9 +62,9 @@ export function createLabelObject(type: CreatableObjectType, x: number, y: numbe
   const base = { id, type, x, y, w: 40, h: 8, rotation: 0 }
   switch (type) {
     case 'text': {
-      // 框贴合文字：新建的文本框不该远大于文字本身（020 现场）
-      const frame = measureTextFrameMm('文字内容', 4, '微软雅黑') ?? { widthMm: 40, heightMm: 8 }
-      return { ...base, w: frame.widthMm, h: frame.heightMm, type: 'text', fontFamily: '微软雅黑', fontSize: 4, bold: false, align: 'center', color: '#000000', fontWidthScale: 1, charSpacing: 0, textType: 'single', backgroundTransparent: true, source: { kind: 'constant', value: '文字内容' } }
+      // 框贴合文字：新建的文本框不该远大于文字本身（020 现场）；默认内容 12345678
+      const frame = measureTextFrameMm('12345678', 4, '微软雅黑') ?? { widthMm: 40, heightMm: 8 }
+      return { ...base, w: frame.widthMm, h: frame.heightMm, type: 'text', fontFamily: '微软雅黑', fontSize: 4, bold: false, align: 'center', color: '#000000', fontWidthScale: 1, charSpacing: 0, textType: 'single', backgroundTransparent: true, source: { kind: 'constant', value: '12345678' } }
     }
     case 'data': {
       const frame = measureTextFrameMm('数据字段', 4, '微软雅黑') ?? { widthMm: 44, heightMm: 8 }

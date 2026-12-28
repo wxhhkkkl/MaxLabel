@@ -63,6 +63,46 @@ test('模板有键盘输入时，打印面板出现对应输入框且可填写',
   }
 })
 
+test('键盘输入的「文字内容提示」显示在右侧输入框标签和打印输入弹窗', async () => {
+  const launched = await launchApp({}, { seedInstalledPrinters: ['ls-001'] })
+  const w = launched.window
+  try {
+    await createLabel(w)
+    await w.locator('[data-tool="text"]').click()
+    await w.locator('canvas').first().click({ position: { x: 300, y: 300 }, force: true })
+    await w.keyboard.press('Alt+Enter')
+    await expect(w.locator('[data-testid="object-props-dialog"]')).toBeVisible({ timeout: 10_000 })
+    await w.locator('[data-testid="object-props-tab-datasource"]').click()
+    await w.locator('[data-testid="source-kind-select"]').selectOption('keyboard')
+    await w.locator('[data-testid="keyboard-label"]').fill('输入项目1')
+    await w.locator('[data-testid="keyboard-placeholder"]').fill('哈哈')
+    // 属性页底部「示例」显示文字内容提示；键盘输入设置里不显示灰色小字提示。
+    await expect(w.locator('[data-testid="source-example"]')).toContainText('哈哈')
+    await expect(w.locator('[data-testid="data-source-editor"]')).not.toContainText('仅在打印作业开始时请求输入')
+    await expect(w.locator('[data-testid="data-source-editor"]')).not.toContainText('仅用于设计画布预览')
+    await expect(w.locator('[data-testid="data-source-editor"]')).not.toContainText('键盘输入由操作员在打印时手工输入')
+    await expect(w.locator('[data-testid="data-source-editor"]')).not.toContainText('仅限英文字母和数字')
+    await w.locator('[data-testid="object-props-ok"]').click()
+
+    // 右侧：标签显示「提示」，输入框内以占位符显示「文字内容提示」。
+    const panel = w.locator('[data-testid="print-keyboard-inputs"]')
+    await expect(panel).toContainText('输入项目1', { timeout: 10_000 })
+    const rightInput = w.locator('[data-testid="print-keyboard-input-0"]')
+    await expect(rightInput).toHaveAttribute('placeholder', '哈哈')
+    await expect(rightInput).toHaveValue('')
+
+    // 空输入点打印 → 弹窗标签仍是「提示」，输入框占位符显示「文字内容提示」。
+    await w.locator('[data-testid="print-submit"]').click()
+    const modal = w.locator('[data-testid="keyboard-input-modal"]')
+    await expect(modal).toBeVisible({ timeout: 10_000 })
+    await expect(modal).toContainText('输入项目1')
+    await expect(w.locator('[data-testid="keyboard-input-输入项目1"]')).toHaveAttribute('placeholder', '哈哈')
+    await w.locator('[data-testid="keyboard-input-cancel"]').click()
+  } finally {
+    await launched.close()
+  }
+})
+
 test('打印机下拉在默认（驱动）模式下可展开', async () => {
   const launched = await launchApp({}, { seedInstalledPrinters: ['ls-001'] })
   const w = launched.window
@@ -112,7 +152,7 @@ test('两个键盘输入元素各自一个输入框（不再是同一个）', as
       await w.waitForTimeout(150)
     }
 
-    const inputs = w.locator('[data-testid^="print-keyboard-input-"]')
+    const inputs = w.locator('input[data-testid^="print-keyboard-input-"]')
     await expect(inputs).toHaveCount(2, { timeout: 10_000 })
     // 各自的默认名不同，分别填写互不影响
     await inputs.nth(0).fill('A')

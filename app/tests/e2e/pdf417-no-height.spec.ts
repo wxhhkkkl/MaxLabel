@@ -51,6 +51,22 @@ test('PDF417 没有码高，也不能直接拉高', async () => {
     await expect(w.locator('[data-testid="object-props-dialog"]')).toBeVisible({ timeout: 10_000 })
     await w.locator('[data-testid="object-props-tab-barcode"]').click()
     expect(await w.locator('[data-testid="barcode-height"]').count()).toBe(0)
+
+    // 层数 / 列数下拉固定向下展开，不再被系统弹成上拉。
+    for (const [testId, option] of [['pdf417-rows', '5'], ['pdf417-columns', '7']] as const) {
+      const trigger = w.locator(`[data-testid="${testId}-trigger"]`)
+      await trigger.click()
+      const list = w.locator(`[data-testid="${testId}-list"]`)
+      await expect(list).toBeVisible()
+      const triggerBox = await trigger.boundingBox()
+      const listBox = await list.boundingBox()
+      if (!triggerBox || !listBox) throw new Error('missing dropdown boxes')
+      expect(listBox.y).toBeGreaterThanOrEqual(triggerBox.y + triggerBox.height - 1)
+      await w.locator(`[data-testid="${testId}-option-${option}"]`).click()
+      await expect(list).toHaveCount(0)
+      await expect(w.locator(`[data-testid="${testId}"]`)).toHaveValue(option)
+    }
+
     await w.locator('[data-testid="object-props-tab-general"]').click()
     // 常规页扩展也只剩宽度，高度被隐藏。
     expect(await w.locator('[data-testid="obj-general-extension"] input').count()).toBe(1)

@@ -9,6 +9,15 @@ ipcRenderer.on(IPC_CHANNELS.previewPageRequest, (_event, raw: unknown) => {
   previewPageListener?.({ id: request.id, index: request.index })
 })
 
+// 主进程可能在页面脚本挂载监听前就推送被顶号通知（例如启动校验时发现）。
+// 先缓存一次，等渲染层订阅后再交付，避免启动时的提示丢失。
+let mallKickedListener: (() => void) | undefined
+let mallKickedPending = false
+ipcRenderer.on(IPC_CHANNELS.mallKicked, () => {
+  if (mallKickedListener) mallKickedListener()
+  else mallKickedPending = true
+})
+
 const api: MaxLabelAPI = {
   printLabel: (payload, jobId, receipt) =>
     ipcRenderer.invoke(IPC_CHANNELS.printLabel, payload, jobId, receipt),
@@ -104,6 +113,8 @@ const api: MaxLabelAPI = {
   },
   logPrint: (payload: Parameters<MaxLabelAPI['logPrint']>[0]) =>
     ipcRenderer.invoke(IPC_CHANNELS.logPrint, payload),
+  enqueuePrintSnapshot: (payload: Parameters<MaxLabelAPI['enqueuePrintSnapshot']>[0]) =>
+    ipcRenderer.invoke(IPC_CHANNELS.printSnapshotEnqueue, payload),
   listPrintLogs: () => ipcRenderer.invoke(IPC_CHANNELS.logList),
   readImage: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.imageRead, filePath),
   readPdfFile: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.pdfRead, filePath),
@@ -135,6 +146,14 @@ const api: MaxLabelAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.mallLogin, context, payload),
     logout: (context: { baseUrl: string; tenantId: number }) => ipcRenderer.invoke(IPC_CHANNELS.mallLogout, context),
     session: (context: { baseUrl: string; tenantId: number }) => ipcRenderer.invoke(IPC_CHANNELS.mallSession, context),
+    onKicked: (callback) => {
+      mallKickedListener = callback
+      if (mallKickedPending) {
+        mallKickedPending = false
+        queueMicrotask(callback)
+      }
+      return () => { if (mallKickedListener === callback) mallKickedListener = undefined }
+    },
     open: (context: { baseUrl: string; tenantId: number }, path?: string) => ipcRenderer.invoke(IPC_CHANNELS.mallOpen, context, path),
     plans: (context: { baseUrl: string; tenantId: number }) => ipcRenderer.invoke(IPC_CHANNELS.mallPlans, context),
     enterpriseRole: (context: { baseUrl: string; tenantId: number }) => ipcRenderer.invoke(IPC_CHANNELS.mallEnterpriseRole, context),
@@ -162,7 +181,8 @@ const api: MaxLabelAPI = {
       load: (context: { baseUrl: string; tenantId: number }, id: number) => ipcRenderer.invoke(IPC_CHANNELS.mallTemplateLoad, context, id),
       save: (context: { baseUrl: string; tenantId: number }, payload: { id?: number; name: string; content: string; widthMm?: number; heightMm?: number; category?: string; keywords?: string }) =>
         ipcRenderer.invoke(IPC_CHANNELS.mallTemplateSave, context, payload),
-      delete: (context: { baseUrl: string; tenantId: number }, id: number) => ipcRenderer.invoke(IPC_CHANNELS.mallTemplateDelete, context, id)
+      delete: (context: { baseUrl: string; tenantId: number }, id: number) => ipcRenderer.invoke(IPC_CHANNELS.mallTemplateDelete, context, id),
+      createShare: (context: { baseUrl: string; tenantId: number }, payload: unknown) => ipcRenderer.invoke(IPC_CHANNELS.mallTemplateShare, context, payload)
     },
     shared: {
       list: (context: { baseUrl: string; tenantId: number }, keyword?: string, category?: string) => ipcRenderer.invoke(IPC_CHANNELS.mallSharedList, context, keyword, category),
@@ -171,6 +191,7 @@ const api: MaxLabelAPI = {
     purchasedLabels: (context: { baseUrl: string; tenantId: number }) => ipcRenderer.invoke(IPC_CHANNELS.mallPurchasedLabels, context),
     openProduct: (context: { baseUrl: string; tenantId: number }, keyword: string) => ipcRenderer.invoke(IPC_CHANNELS.mallOpenProduct, context, keyword)
   },
+  downloadShareFile: (url: string) => ipcRenderer.invoke(IPC_CHANNELS.shareFileDownload, url),
   share: {
     overview: (context: { baseUrl: string; tenantId: number }) => ipcRenderer.invoke(IPC_CHANNELS.shareOverview, context),
     content: {

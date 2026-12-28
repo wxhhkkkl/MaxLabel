@@ -8,17 +8,23 @@ import { colorCtx, textObject } from '../../../helpers/color'
 const ctx = (over: Partial<DataCtx> = {}): DataCtx => ({ ...colorCtx(), ...over }) as DataCtx
 
 describe('共享变量名', () => {
-  it('只保留英文和数字，并去掉开头的数字/符号', () => {
+  it('保留中文、英文和数字，去掉符号/空格', () => {
     expect(sanitizeSharedName('haha-1')).toBe('haha1')
-    expect(sanitizeSharedName('批次A1')).toBe('A1')
-    expect(sanitizeSharedName('12abc')).toBe('abc')
+    expect(sanitizeSharedName('批次A1')).toBe('批次A1')
+    expect(sanitizeSharedName('批次-1')).toBe('批次1')
+    expect(sanitizeSharedName('12abc')).toBe('12abc')
+    expect(sanitizeSharedName('123456')).toBe('123456')
     expect(sanitizeSharedName('A_1')).toBe('A1')
   })
 
-  it('校验规则：英文开头、仅英文数字', () => {
+  it('校验规则：允许中文、英文、数字及纯数字', () => {
     expect(isValidSharedName('Batch01')).toBe(true)
-    expect(isValidSharedName('1Batch')).toBe(false)
+    expect(isValidSharedName('1Batch')).toBe(true)
+    expect(isValidSharedName('123456')).toBe(true)
+    expect(isValidSharedName('批次号')).toBe(true)
+    expect(isValidSharedName('批次A1')).toBe(true)
     expect(isValidSharedName('Batch-1')).toBe(false)
+    expect(isValidSharedName('批次-1')).toBe(false)
     expect(isValidSharedName('')).toBe(true)
   })
 })

@@ -8,3 +8,5 @@ playwright-report/
 *.tsbuildinfo
 .DS_Store
 native/bin/
+
+native/virbox/

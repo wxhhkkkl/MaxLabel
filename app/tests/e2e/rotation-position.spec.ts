@@ -77,3 +77,27 @@ for (const kind of ['table', 'rect', 'barcode'] as const) {
     }
   })
 }
+
+test('对齐栏标签旋转按钮与右键标签旋转一致，连续点击按每次角度累加', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    await createLabel(w)
+    const rotator = w.locator('[data-testid="label-board-rotator"]')
+    const click = (title: string) => w.locator(`[data-testid="align-bar"] button[title="${title}"]`).click()
+    await expect(rotator).toHaveAttribute('style', /rotate\(0deg\)/)
+    // 未选中对象时标签旋转按钮也可用；左旋连续点击 3 次：0 → 270 → 180 → 90。
+    await click('标签左旋转90度')
+    await expect(rotator).toHaveAttribute('style', /rotate\(270deg\)/)
+    await click('标签左旋转90度')
+    await expect(rotator).toHaveAttribute('style', /rotate\(180deg\)/)
+    await click('标签左旋转90度')
+    await expect(rotator).toHaveAttribute('style', /rotate\(90deg\)/)
+    await click('标签右旋转90度')
+    await expect(rotator).toHaveAttribute('style', /rotate\(180deg\)/)
+    await click('标签旋转180度')
+    await expect(rotator).toHaveAttribute('style', /rotate\(0deg\)/)
+  } finally {
+    await launched.close()
+  }
+})

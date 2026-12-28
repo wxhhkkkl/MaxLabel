@@ -1,5 +1,5 @@
 // ---------- ZPL（Zebra 及兼容机指令集） ----------
-import { barcodeHumanTextBlockMm, type BarcodeObj, type RfidObj, type TableObj, type TextObj } from '../domain/objects'
+import { barcodeHumanTextBlockMm, barcodeHumanTextOffsetMm, type BarcodeObj, type RfidObj, type TableObj, type TextObj } from '../domain/objects'
 import type { MonoBitmap } from '../domain/units'
 import type { PrinterConfig } from '../domain/printer'
 import { mm2dot } from './geometry'
@@ -240,7 +240,7 @@ function zplBarcodeHumanText(obj: BarcodeObj, text: string, d: number, barHeight
   const estWmm = (humanText.length * w) / (d / 25.4)
   const align = obj.barcodeOptions?.humanAlign ?? 'center'
   const xMm = align === 'left' ? obj.x : align === 'right' ? obj.x + Math.max(0, obj.w - estWmm) : obj.x + Math.max(0, (obj.w - estWmm) / 2)
-  const gap = Math.max(0, obj.barcodeOptions?.humanOffsetMm ?? 0)
+  const gap = barcodeHumanTextOffsetMm(obj, obj.barcodeOptions)
   // 文字块在对象框内部：上方文字贴着框顶，下方文字接在柱体下方（柱体已让出文字块）。
   const yMm = obj.barcodeOptions?.humanPosition === 'above'
     ? Math.max(0, obj.y)

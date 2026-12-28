@@ -86,9 +86,10 @@ test('第三行工具栏末尾的锁定按钮：锁定后元素不能鼠标拖�
     await lockButton.click()
     await expect(w.locator('[data-testid="status-bar"]')).toHaveAttribute('title', /已切换位置锁定/)
     await expect(lockButton).toHaveAttribute('data-locked', 'true')
-    // 只保留图标：按钮内没有“位置锁定/解除锁定”文字，状态通过图标高亮与 title 表达。
+    // 只保留图标：按钮内没有“位置锁定/解除锁定”文字，状态通过开锁图标高亮与 title 表达。
     await expect(lockButton).toHaveText('')
     await expect(lockButton).toHaveAttribute('title', /解除锁定/)
+    await expect(lockButton).toHaveAttribute('data-icon', 'unlock')
 
     // 锁标记出现在元素右上角。
     const locked = await snapshot(w)
@@ -110,6 +111,8 @@ test('第三行工具栏末尾的锁定按钮：锁定后元素不能鼠标拖�
     await expect.poll(async () => (await snapshot(w)).ids[0]).toBe(lockId)
     await expect(w.locator('[data-object-locks]')).toHaveCount(1)
     await expect(lockButton).toHaveAttribute('data-locked', 'true')
+    // 点击锁定元素选中后，工具栏锁按钮显示开锁图标。
+    await expect(lockButton).toHaveAttribute('data-icon', 'unlock')
 
     // 鼠标拖动锁定元素：模型位置不变。
     const xBefore = Number(await objectRow.getAttribute('data-object-x'))
@@ -127,6 +130,7 @@ test('第三行工具栏末尾的锁定按钮：锁定后元素不能鼠标拖�
     await lockButton.click()
     await expect(w.locator('[data-testid="status-bar"]')).toHaveAttribute('title', /已切换位置锁定/)
     await expect(lockButton).toHaveAttribute('data-locked', 'false')
+    await expect(lockButton).toHaveAttribute('data-icon', 'lock')
     await expect(w.locator('[data-object-locks]')).toHaveCount(0)
   } finally {
     await launched.close()

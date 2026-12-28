@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useI18n } from '../i18n/useI18n'
+import { parseSerialKeyboardInitial } from '../../../../shared/domain/datasource'
 
 export function PreviewModal({ url, label, onClose }: { url: string; label: string; onClose: () => void }) {
   const { t } = useI18n()
@@ -74,14 +75,22 @@ export function PrintOutOfBoundsNotice({ count, onCancel, onContinue }: {
   )
 }
 
-export function KeyboardInputModal({ labels, initial, onClose, onSubmit, onHelp, isTest }: { labels: string[]; initial: Record<string, string>; onClose: () => void; onSubmit: (vals: Record<string, string>) => void; onHelp: () => void; isTest: boolean }) {
+export function KeyboardInputModal({ labels, placeholders, serialCharsets, initial, onClose, onSubmit, onHelp, isTest }: { labels: string[]; placeholders?: Record<string, string>; serialCharsets?: Record<string, string>; initial: Record<string, string>; onClose: () => void; onSubmit: (vals: Record<string, string>) => void; onHelp: () => void; isTest: boolean }) {
   const { t } = useI18n()
   const [vals, setVals] = useState<Record<string, string>>(() => {
     const result: Record<string, string> = {}
     for (const label of labels) result[label] = initial[label] ?? ''
     return result
   })
-  const submit = () => onSubmit(vals)
+  const errors: Record<string, string> = {}
+  for (const label of labels) {
+    const charset = serialCharsets?.[label]
+    const value = vals[label] ?? ''
+    if (!charset || !value.trim()) continue
+    const parsed = parseSerialKeyboardInitial({ charset }, value)
+    if (!parsed.ok && parsed.error) errors[label] = parsed.error
+  }
+  const submit = () => { if (Object.keys(errors).length) return; onSubmit(vals) }
   return (
     <div data-testid="keyboard-input-modal" role="dialog" aria-modal="true" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 110 }}>
       <div style={{ background: '#fff', padding: 20, borderRadius: 12, width: 380, maxWidth: '92vw', boxShadow: '0 8px 40px rgba(0,0,0,0.3)' }} onClick={(e) => e.stopPropagation()}>
@@ -92,7 +101,10 @@ export function KeyboardInputModal({ labels, initial, onClose, onSubmit, onHelp,
             {labels.map((label, index) => (
               <div key={label} style={{ display: 'grid', gridTemplateColumns: '70px 1fr', alignItems: 'center', gap: 8, marginBottom: index === labels.length - 1 ? 0 : 10 }}>
                 <label htmlFor={`keyboard-input-${label}`}>{label}:</label>
-                <input id={`keyboard-input-${label}`} data-testid={`keyboard-input-${label}`} value={vals[label] ?? ''} onChange={(e) => setVals((current) => ({ ...current, [label]: e.target.value }))} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); submit() } }} style={{ width: '100%', padding: '7px 8px', border: '1px solid #B9B9B9', borderRadius: 2, fontSize: 13, boxSizing: 'border-box' }} autoFocus={index === 0} />
+                <div data-testid={`keyboard-input-box-${label}`} style={{ width: '100%', border: errors[label] ? '1px solid #C0392B' : '1px solid #B9B9B9', borderRadius: 2, background: '#fff', padding: '0 8px', boxSizing: 'border-box' }}>
+                  <input id={`keyboard-input-${label}`} data-testid={`keyboard-input-${label}`} value={vals[label] ?? ''} placeholder={placeholders?.[label]} aria-invalid={errors[label] ? 'true' : undefined} title={errors[label]} onChange={(e) => setVals((current) => ({ ...current, [label]: e.target.value }))} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); submit() } }} style={{ width: '100%', padding: '7px 0', border: 'none', outline: 'none', background: 'transparent', fontSize: 13, boxSizing: 'border-box' }} autoFocus={index === 0} />
+                  {errors[label] && <div data-testid={`keyboard-input-error-${label}`} style={{ color: '#C0392B', fontSize: 11, lineHeight: 1.4, padding: '0 0 5px' }}>{errors[label]}</div>}
+                </div>
               </div>
             ))}
           </fieldset>

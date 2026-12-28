@@ -26,4 +26,26 @@ describe('multi-line CJK text wrapping', () => {
     expect(lines.length).toBeGreaterThan(1)
     expect(lines.join('')).toBe('过敏原信息：本产品含有麸质的谷物成分，本生产线还加工含有芝麻、花生、大豆、坚果成分的产品')
   })
+
+  it('shrinks and wraps multi-line digits/latin text instead of stopping at the longest word', async () => {
+    const text = textObject({
+      x: 1,
+      y: 1,
+      w: 6,
+      h: 20,
+      fontSize: 2.1167,
+      fontFamily: 'Arial',
+      align: 'left',
+      textType: 'multi',
+      source: { kind: 'constant', value: '12345678' }
+    })
+    const node = await makeObject(text, SC, { vectorBarcodes: 'canvas', nativeTextDpi: 203 })
+    expect(node).not.toBeNull()
+    const box = node as fabric.Textbox
+    const lines = box.textLines ?? []
+    expect(lines.length).toBeGreaterThan(1)
+    expect(lines.join('')).toBe('12345678')
+    // 请求 6mm 宽时不得被最长词宽度撑回去。
+    expect(box.width).toBeLessThan(6 * SC + 1)
+  })
 })

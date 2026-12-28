@@ -14,10 +14,11 @@ interface Props {
   /** Reserve a fixed content area for tabbed dialogs so changing tabs cannot move the window. */
   stableContentHeight?: number
   trapFocus?: boolean
+  isolateKeys?: boolean
   testId?: string
 }
 
-export default function Modal({ title, onClose, children, footer, width = 580, stableContentHeight, trapFocus = false, testId }: Props) {
+export default function Modal({ title, onClose, children, footer, width = 580, stableContentHeight, trapFocus = false, isolateKeys = false, testId }: Props) {
   const { t } = useI18n()
   const drag = useDialogDrag()
   useEffect(() => {
@@ -31,6 +32,10 @@ export default function Modal({ title, onClose, children, footer, width = 580, s
   }, [trapFocus])
 
   const keepFocus = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (isolateKeys) {
+      event.stopPropagation()
+      if (event.key === 'Escape' && !event.nativeEvent.isComposing) onClose()
+    }
     if (event.key !== 'Tab') return
     const panel = event.currentTarget
     const controls = Array.from(panel.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href]'))

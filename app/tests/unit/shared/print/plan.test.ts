@@ -37,6 +37,19 @@ describe('print plan', () => {
     expect(plan.serialAdvanceCount).toBe(10)
   })
 
+  it('steps through consecutive recordsPerLabel records per label', () => {
+    const multi: Dataset = {
+      name: '多条', columns: ['名称'],
+      rows: [['甲'], ['乙'], ['丙'], ['丁'], ['戊']],
+      recordsPerLabel: 2
+    }
+    const plan = buildPrintPlan({ test: false, requestedCount: 5, recordStart: 0, dataset: multi, cellsPerPage: 2, defaultCopies: 1 })
+    // 每个标签取连续 2 条记录：第 1 枚用 0/1，第 2 枚用 2/3，第 3 枚用 4（不足补空）。
+    expect(plan.pages.map((page) => page.cells.map((cell) => cell.recordIndex))).toEqual([[0, 2], [4]])
+    expect(plan.logicalLabelCount).toBe(3)
+    expect(plan.physicalLabelCount).toBe(3)
+  })
+
   it('keeps empty slots for the first-page start position', () => {
     const plan = buildPrintPlan({ test: false, requestedCount: 2, recordStart: 0, dataset, cellsPerPage: 3, startSlot: 2, defaultCopies: 1 })
     expect(plan.pages[0].cells.map((cell) => cell.slotIndex)).toEqual([1, 2])

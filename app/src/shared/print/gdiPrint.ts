@@ -27,6 +27,8 @@ export interface GdiTextOp {
   wrap: boolean
   /** 单行字间距（毫米）：非 0 时主进程逐字绘制并加上字符间距。 */
   charSpacingMm?: number
+  /** 字体宽度方向缩放倍数（1 = 原始宽度）；对应模型 fontWidthScale。 */
+  fontWidthScale?: number
   lineSpacingMm?: number
   lineSpacing?: number
 }
@@ -77,6 +79,8 @@ export interface GdiImageOp {
   dataUrl: string
   /** 可选的彩色 PNG（图片对象）：仅彩色打印机使用，尺寸必须与单色位图一致。 */
   colorDataUrl?: string
+  /** 位图带不透明底色（实心矩形/反白文字等）：白色像素要覆盖下层内容；缺省时白色透明。 */
+  opaque?: boolean
   barcode?: boolean
   xMm: number
   yMm: number

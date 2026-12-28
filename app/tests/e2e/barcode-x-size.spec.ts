@@ -138,3 +138,50 @@ test('拉伸过的条码改 X 尺寸后，显示宽度重新跟着 X 走', async
     await rm(dir, { recursive: true, force: true }).catch(() => undefined)
   }
 })
+
+test('属性页改 X 尺寸后对象框宽和顶部标尺选区跟着实际条码宽度更新', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'maxlabel-xsize-frame-'))
+  const path = join(dir, 'xframe.msdx')
+  await writeFile(path, JSON.stringify({
+    format: 'maxlabel-msdx', version: 3, app: 'MaxLabel',
+    doc: {
+      version: 3, name: 'X尺寸框', widthMm: 100, heightMm: 40,
+      layout: { rows: 1, cols: 1, rowGapMm: 0, colGapMm: 0, shape: 'rect', mediaType: 1 },
+      objects: [{
+        id: 'bc', type: 'barcode', x: 3, y: 3, w: 22.18, h: 18, rotation: 0,
+        symbology: 'code128', showText: false, fontFamily: 'Arial', fontSize: 2.8,
+        bold: false, italic: false, underline: false, strikeout: false, reverse: false,
+        fontWidthScale: 1, charSpacing: 0, color: '#000000', backgroundTransparent: true,
+        barcodeAlign: 'left',
+        barcodeOptions: { xSizeMil: 10, xSizeMm: 0.254, w2n: 2, humanPosition: 'below', humanAlign: 'center', humanOffsetMm: 0 },
+        source: { kind: 'constant', value: '1234567890' }
+      }]
+    }
+  }), 'utf8')
+  const launched = await launchApp({ MAXLABEL_OPEN_PATH: path })
+  const w = launched.window
+  try {
+    await openFixture(w)
+    const row = w.locator('[data-testid="layer-object-row"]').first()
+    await row.click()
+    const beforeW = Number(await row.getAttribute('data-object-w'))
+    const bandWidth = () => w.locator('[data-testid="ruler-x-selection"]').evaluate((el) => parseFloat((el as HTMLElement).style.width))
+    const beforeBand = await bandWidth()
+    await w.keyboard.press('Alt+Enter')
+    await w.locator('[data-testid="object-props-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="object-props-tab-barcode"]').click()
+    await w.locator('[data-testid="barcode-x-size"]').selectOption('19.70 mil')
+    await w.locator('[data-testid="object-props-ok"]').click()
+    await w.waitForTimeout(1000)
+
+    const afterW = Number(await row.getAttribute('data-object-w'))
+    const afterBand = await bandWidth()
+    expect(afterW).toBeGreaterThan(beforeW * 1.8)
+    expect(afterW).toBeLessThan(beforeW * 2.2)
+    // 标尺选区与对象框一起变宽（修复前对象框/选区停在旧宽度）。
+    expect(afterBand).toBeGreaterThan(beforeBand * 1.8)
+  } finally {
+    await launched.close()
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+  }
+})

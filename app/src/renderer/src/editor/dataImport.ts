@@ -207,6 +207,8 @@ export interface FileImportOptions {
   encoding?: TextEncoding
   /** 导入时文件的真实路径（Electron webUtils 取得）；随数据集保存，供「查看文件」使用。 */
   sourcePath?: string
+  /** 单个标签上使用的数据记录条数（原版导入数据库选项），默认 1。 */
+  recordsPerLabel?: number
 }
 
 /** 将上传文件转为数据集（首行为列名）。 */
@@ -232,6 +234,7 @@ export async function fileToDataset(file: File, options: FileImportOptions = {})
       name,
       columns: cols,
       rows: aoa.slice(hasHeader ? 1 : 0),
+      recordsPerLabel: options.recordsPerLabel ?? 1,
       ...(options.sourcePath ? { sourcePath: options.sourcePath } : {}),
       sourceFormat: { hasHeader, ...(sheetName ? { sheetName } : {}) }
     }, name)
@@ -248,6 +251,7 @@ export async function fileToDataset(file: File, options: FileImportOptions = {})
     name,
     columns: cols,
     rows: rows.slice(hasHeader ? 1 : 0),
+    recordsPerLabel: options.recordsPerLabel ?? 1,
     ...(options.sourcePath ? { sourcePath: options.sourcePath } : {}),
     sourceFormat: { delimiter, encoding: options.encoding ?? 'auto', hasHeader }
   }, name)

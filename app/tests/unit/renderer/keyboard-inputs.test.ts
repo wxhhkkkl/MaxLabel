@@ -15,6 +15,15 @@ describe('键盘输入字段', () => {
     ])
   })
 
+  it('文字内容提示作为输入框占位符，字段标签仍是原提示', () => {
+    expect(keyboardInputFields(['输入项目1'], {}, { 输入项目1: '哈哈' })).toEqual([
+      { label: '输入项目1', placeholder: '哈哈', value: '' }
+    ])
+    expect(keyboardInputFields(['输入项目1'], { 输入项目1: 'V' }, { 输入项目1: '  ' })).toEqual([
+      { label: '输入项目1', value: 'V' }
+    ])
+  })
+
   it('没有键盘输入源时返回空列表', () => {
     expect(keyboardInputFields([], { 批次号: 'x' })).toEqual([])
   })

@@ -35,6 +35,7 @@ import {
   fetchMallSubscription,
   loginMallWithPassword,
   loginMallWithSms,
+  MALL_DESKTOP_SESSION_KICKED_CODE,
   MallApiError,
   queryMallWechatScan,
   refreshMallTokens
@@ -47,6 +48,7 @@ import {
   logoutMallAccount,
   queryMallWechatLogin,
   readMallSession,
+  setMallKickedHandler,
   withMallToken
 } from '@main/mallAuth'
 
@@ -67,8 +69,12 @@ const queryScan = vi.mocked(queryMallWechatScan)
 const syncSession = vi.mocked(syncMallSession)
 const clearSession = vi.mocked(clearMallSession)
 
+const kicked = () => new MallApiError(MALL_DESKTOP_SESSION_KICKED_CODE, '账号已在其他设备登录')
+const onKicked = vi.fn()
+
 beforeEach(() => {
   vi.clearAllMocks()
+  setMallKickedHandler(onKicked)
   readCredential.mockResolvedValue(credential)
   member.mockResolvedValue({ userId: 1001, mobileMasked: '138****0000', nickname: '张三' })
   subscription.mockResolvedValue({ subscriptionActive: true, remainingDays: 365, subscriptionEndDate: '2027-10-20' })
@@ -234,6 +240,37 @@ describe('mall auth', () => {
 
     await expect(readMallSession(context)).resolves.toBeNull()
     expect(clearCredential).toHaveBeenCalledWith('https://mall.test', expect.objectContaining({ accessToken: 'a1', refreshToken: 'r1' }))
+  })
+
+  it('clears the session and notifies when the account was kicked from another computer', async () => {
+    const expired = { ...tokens, expiresTime: Date.now() - 1000 }
+    readCredential.mockResolvedValue({ ...credential, tokens: expired })
+    refresh.mockRejectedValue(kicked())
+
+    await expect(readMallSession(context)).resolves.toBeNull()
+    expect(clearCredential).toHaveBeenCalledWith('https://mall.test', expired)
+    expect(clearSession).toHaveBeenCalledWith(context)
+    expect(onKicked).toHaveBeenCalledOnce()
+  })
+
+  it('notifies a kicked mall call after its token refresh is rejected', async () => {
+    refresh.mockRejectedValue(kicked())
+    const run = vi.fn().mockRejectedValueOnce(new MallApiError(401, 'expired', 401))
+
+    await expect(withMallToken(context, run)).rejects.toMatchObject({
+      code: MALL_DESKTOP_SESSION_KICKED_CODE
+    })
+    expect(clearCredential).toHaveBeenCalledWith('https://mall.test', tokens)
+    expect(clearSession).toHaveBeenCalledWith(context)
+    expect(onKicked).toHaveBeenCalledOnce()
+  })
+
+  it('does not show the kicked notice for an ordinary rejected refresh token', async () => {
+    readCredential.mockResolvedValue({ ...credential, tokens: { ...tokens, expiresTime: Date.now() - 1000 } })
+    refresh.mockRejectedValue(new MallApiError(401, 'expired', 401))
+
+    await expect(readMallSession(context)).resolves.toBeNull()
+    expect(onKicked).not.toHaveBeenCalled()
   })
 
   it('keeps the cached member when the refresh fails on the network', async () => {

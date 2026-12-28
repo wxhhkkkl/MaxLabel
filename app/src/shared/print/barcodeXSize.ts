@@ -67,6 +67,28 @@ export function xSizeMilFromOptionLabel(label: string): number | undefined {
   return Number.isFinite(parsed) ? parsed : DEFAULT_X_SIZE_MIL
 }
 
+// Preserve a majority of each DM module and at least 5 mil of ink.
+export function dmReductionLimit(moduleDots: number, dpi: number): number {
+  return Math.max(0, moduleDots - Math.max(Math.floor(moduleDots / 2) + 1, Math.round(0.005 * dpi)))
+}
+
+export function dmReductionDots(mil: number, moduleDots: number, dpi: number): number {
+  // Use the same 0.01 mm precision as the saved document.
+  return Math.min(dmReductionLimit(moduleDots, dpi), Math.round(round2(mil * 0.0254) * dpi / 25.4))
+}
+
+export function dmReductionLadder(moduleDots: number, dpi: number): number[] {
+  const values = [0]
+  const limit = dmReductionLimit(moduleDots, dpi)
+  let previous = 0
+  for (let mil = 5; mil <= 100 && previous < limit; mil += 5) {
+    const dots = dmReductionDots(mil, moduleDots, dpi)
+    if (dots > previous) values.push(mil)
+    previous = dots
+  }
+  return values
+}
+
 /**
  * 缩减量阶梯：0、5、10…，上限 = 吸附后的最细条 − 5mil。
  * 例：X=15mil（600dpi）→ 0/5/10；X=10mil（203dpi，实际 9.85）→ 只有 0。

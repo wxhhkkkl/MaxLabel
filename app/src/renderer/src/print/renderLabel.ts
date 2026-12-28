@@ -167,6 +167,9 @@ export async function renderLabel(doc: LabelDoc, opts: RenderOptions): Promise<H
         if (primitive.object.monoMode !== 'threshold') imageUsesThreshold = false
       }
       if (object) {
+        // 关闭 Fabric 对象缓存：缓存画布按取整后的尺寸重建、再经非整数缩放/旋转贴回，
+        // 细笔画字体（如宋体）在 203/300dpi 预览里会发灰发虚；直接按目标分辨率绘制更清晰。
+        object.set({ objectCaching: false })
         reportQrClipped(primitive, object, scene, opts.onQualityWarning)
         addPrintObject(output, object, primitive.clipCell)
       }

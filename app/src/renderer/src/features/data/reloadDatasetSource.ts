@@ -26,6 +26,7 @@ export async function reloadDatasetFromSource(dataset: Dataset): Promise<Dataset
   const format = dataset.sourceFormat ?? {}
   const options: FileImportOptions = {
     sourcePath,
+    recordsPerLabel: dataset.recordsPerLabel ?? 1,
     ...(format.delimiter ? { delimiter: format.delimiter } : {}),
     ...(format.encoding !== undefined ? { encoding: format.encoding as FileImportOptions['encoding'] } : {}),
     ...(format.hasHeader !== undefined ? { hasHeader: format.hasHeader } : {}),
@@ -33,5 +34,5 @@ export async function reloadDatasetFromSource(dataset: Dataset): Promise<Dataset
   }
   const parsed = await fileToDataset(file, options)
   if (!parsed.columns.length) throw new Error('文件为空或格式不正确')
-  return { ...parsed, name: dataset.name }
+  return { ...parsed, name: dataset.name, recordsPerLabel: dataset.recordsPerLabel ?? parsed.recordsPerLabel ?? 1 }
 }

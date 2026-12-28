@@ -109,6 +109,16 @@ describe('resize constraints', () => {
     expect(result.heightMm).toBe(5)
   })
 
+  it('multi-line text cannot stretch its height', () => {
+    const object = textObject({ textType: 'multi', w: 30, h: 13.28 })
+    const bottom = constrainFabricResize({ ...base, object, baseWidthPx: 300, baseHeightPx: 132.8, scaleX: 1, scaleY: 1.4, corner: 'mb', baseScaleX: 1, baseScaleY: 1 })
+    expect(bottom.scaleY).toBeCloseTo(1, 6)
+    expect(bottom.widthMm).toBeCloseTo(30, 6)
+    const corner = constrainFabricResize({ ...base, object, baseWidthPx: 300, baseHeightPx: 132.8, scaleX: 1.2, scaleY: 1.5, corner: 'br', baseScaleX: 1, baseScaleY: 1 })
+    expect(corner.scaleY).toBeCloseTo(1, 6)
+    expect(corner.scaleX).toBeCloseTo(1.2, 6)
+  })
+
   it('图片保持长宽比：角手柄按当前显示比例等比缩放', () => {
     // 原图 100×50px，创建缩放 2 → 当前显示 200×100px（2:1）。
     // 自由拖动到 scaleX=4、scaleY=2（横向 2 倍、纵向 1 倍），应以变化更大的横向为准等比放大。

@@ -20,7 +20,7 @@ import type {
   ShareSpaceOverview
 } from '../shared/ipcContract'
 import { isEdition, type Edition } from '../shared/domain/entitlement'
-import { httpRequestJson, httpRequestMultipart } from './net'
+import { httpRequestJson, httpRequestMultipart, httpRequestMultipartFiles } from './net'
 import { collectPurchasedLabels, type PurchasedLabelSpec } from './mallPurchasedLabels'
 import type { MallTokens } from './mallCredentials'
 import { normalizeServerUrl } from './serverUrlPolicy'
@@ -30,6 +30,13 @@ export class MallApiError extends Error {
     super(message)
     this.name = 'MallApiError'
   }
+}
+
+/** 商城后端错误码：同一账号在另一台电脑登录，本机桌面会话被顶掉。 */
+export const MALL_DESKTOP_SESSION_KICKED_CODE = 1_004_003_009
+
+export function isMallSessionKickedError(error: unknown): boolean {
+  return error instanceof MallApiError && error.code === MALL_DESKTOP_SESSION_KICKED_CODE
 }
 
 interface Envelope<T> {
@@ -377,6 +384,7 @@ export async function fetchMallSubscription(context: MallContext, token: string)
     periodMonths?: number
     sourceOrderNo?: string
     sourceType?: number
+    orgId?: number
     orgName?: string
     edition?: string
     activeEditions?: string[]
@@ -393,6 +401,7 @@ export async function fetchMallSubscription(context: MallContext, token: string)
     periodMonths: data?.periodMonths ?? null,
     sourceOrderNo: data?.sourceOrderNo ?? null,
     subscriptionSource: data?.sourceType === 2 ? 'enterprise' : 'personal',
+    ...(typeof data?.orgId === 'number' && Number.isInteger(data.orgId) && data.orgId > 0 ? { orgId: data.orgId } : {}),
     ...(typeof data?.orgName === 'string' && data.orgName ? { orgName: data.orgName } : {}),
     ...(edition ? { edition } : {}),
     ...(activeEditions.length ? { activeEditions } : {})
@@ -486,6 +495,17 @@ export async function deleteMallTemplate(context: MallContext, token: string, id
   await requestMall<boolean>(context, token, 'DELETE', `/member/cloud-template/delete${query({ id })}`)
 }
 
+/** 文件 → 分享：把当前模板上传到 maxLabelMall 生成公开分享地址。 */
+export async function createTemplateShare(
+  context: MallContext,
+  token: string | null,
+  payload: { title: string; content: string; previewImage?: string; expiresInDays?: number; widthMm?: number; heightMm?: number }
+): Promise<{ url?: string; token?: string }> {
+  const data = await requestMall<{ shareUrl?: string; url?: string; token?: string } | null>(
+    context, token, 'POST', '/member/template-share/create', payload, 16 * 1024 * 1024)
+  return { url: data?.shareUrl ?? data?.url, token: data?.token }
+}
+
 export async function fetchMallSharedTemplates(
   context: MallContext,
   token: string,
@@ -512,6 +532,36 @@ export async function reportMallPrintRecord(
   record: Record<string, unknown>
 ): Promise<void> {
   await requestMall<{ id?: number }>(context, token, 'POST', '/member/print-record/create', record)
+}
+
+/** 上传打印记录元数据 + 最终模板/解析数据快照（gzip）。 */
+export async function uploadMallPrintSnapshot(
+  context: MallContext,
+  token: string,
+  payload: {
+    meta: Record<string, unknown>
+    templateGz: Buffer
+    dataGz: Buffer
+  }
+): Promise<number> {
+  const { baseUrl, tenantId } = validateMallContext(context)
+  const recordUid = String(payload.meta.recordUid ?? 'record')
+  const response = await httpRequestMultipartFiles(
+    `${baseUrl}${API_PREFIX}/member/print-record/create-snapshot`,
+    { meta: JSON.stringify(payload.meta) },
+    [
+      { field: 'template', name: `${recordUid}-template.json.gz`, type: 'application/gzip', data: payload.templateGz },
+      { field: 'data', name: `${recordUid}-data.json.gz`, type: 'application/gzip', data: payload.dataGz }
+    ],
+    headersFor(tenantId, token),
+    120000,
+    1024 * 1024
+  )
+  const data = parseUploadEnvelope<unknown>(response.status, response.body)
+  const raw = data && typeof data === 'object' && 'id' in data ? (data as { id: unknown }).id : data
+  const id = Number(raw)
+  if (!Number.isSafeInteger(id) || id <= 0) throw new MallApiError(-1, '商城返回的打印记录编号无效')
+  return id
 }
 
 export async function logoutMall(context: MallContext, token: string): Promise<void> {

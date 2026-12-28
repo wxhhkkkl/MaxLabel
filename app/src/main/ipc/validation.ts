@@ -1,3 +1,4 @@
+import { redactObjectSecrets } from '../../shared/domain/document'
 import { open } from 'fs/promises'
 import { isAbsolute } from 'path'
 import type { CloudTemplateMetadata, CommandPayload, DriverPrintPage, DriverPrintPayload } from '../../shared/ipcContract'
@@ -58,8 +59,15 @@ export function validateTemplatePath(filePath: unknown): string {
   return path
 }
 
+export const MAX_TEMPLATE_BYTES = 16 * 1024 * 1024
+
+function checkTemplateSize(text: string): string {
+  if (Buffer.byteLength(text, 'utf8') > MAX_TEMPLATE_BYTES) throw new Error('模板超过 16 MiB，请减少内嵌图片或数据集大小后重试')
+  return text
+}
+
 export function validateTemplateJson(json: unknown): string {
-  const text = asString(json, '模板内容', 16 * 1024 * 1024)
+  const text = checkTemplateSize(asString(json, '模板内容', Number.MAX_SAFE_INTEGER))
   try {
     JSON.parse(text)
   } catch {
@@ -89,14 +97,11 @@ export function redactTemplateJson(json: unknown): string {
   }
   // RFID 读写/销毁口令与数据库口令同属设备凭据，上传/共享前必须剥离。
   if (Array.isArray(doc.objects)) {
-    doc.objects = doc.objects.map((object) => {
-      if (!object || typeof object !== 'object' || Array.isArray(object)) return object
-      if ((object as Record<string, unknown>).type !== 'rfid') return object
-      const { accessPwd: _accessPwd, killPwd: _killPwd, ...safe } = object as Record<string, unknown>
-      return safe
-    })
+    doc.objects = doc.objects.map(redactObjectSecrets)
   }
-  return JSON.stringify(value, null, 2)
+  const pretty = JSON.stringify(value, null, 2)
+  // Preserve compact templates that fit on disk only without indentation.
+  return checkTemplateSize(Buffer.byteLength(pretty, 'utf8') <= MAX_TEMPLATE_BYTES ? pretty : JSON.stringify(value))
 }
 
 export async function readBoundedFile(filePath: string, maxBytes: number): Promise<Buffer> {

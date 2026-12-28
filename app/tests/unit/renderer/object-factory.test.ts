@@ -11,7 +11,7 @@ function create(type: Parameters<typeof createLabelObject>[0], defaults: Paramet
 
 describe('new object defaults', () => {
   it('creates text and data objects with the documented defaults', () => {
-    expect(create('text')).toMatchObject({ type: 'text', x: 5, y: 6, w: 40, h: 8, fontSize: 4, align: 'center', source: { kind: 'constant', value: '文字内容' } })
+    expect(create('text')).toMatchObject({ type: 'text', x: 5, y: 6, w: 40, h: 8, fontSize: 4, align: 'center', source: { kind: 'constant', value: '12345678' } })
     expect(create('data')).toMatchObject({ type: 'text', w: 44, h: 8, source: { kind: 'constant', value: '数据字段' } })
   })
 

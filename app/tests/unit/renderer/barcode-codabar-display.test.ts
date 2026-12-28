@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clampBarcodeHumanTextStyle, displayBarcodeText, eanHriGapPx, eanHriInkTopOffsetPx, eanHriSpec, resolveBarcode, EAN_HRI_MIN_GAP_MM } from '@/editor/barcode'
+import { clampBarcodeHumanTextStyle, displayBarcodeText, eanHriGapPx, eanHriInkTopOffsetPx, eanHriSpec, resolveBarcode } from '@/editor/barcode'
 import { splitEanAddon } from '@shared/domain/barcodeCharset'
 
 describe('CodaBar 起始符/终止符显示', () => {
@@ -72,10 +72,10 @@ describe('EAN/UPC 附加码', () => {
 
   it('附加码参与 HRI 布局：模块数与文本都进入 EanHriSpec', () => {
     const spec = eanHriSpec('ean13', '0000012345670', '90')!
-    expect(spec.moduleCount).toBe(95 + 12 + 20)
-    expect(spec.addon).toEqual({ text: '90', startModule: 95 + 12, modules: 20 })
+    expect(spec.moduleCount).toBe(95 + 9 + 20)
+    expect(spec.addon).toEqual({ text: '90', startModule: 95 + 9, modules: 20 })
     const five = eanHriSpec('ean8', '00001234', '12345')!
-    expect(five.moduleCount).toBe(67 + 12 + 47)
+    expect(five.moduleCount).toBe(67 + 9 + 47)
     expect(five.addon?.modules).toBe(47)
   })
 })
@@ -217,16 +217,13 @@ describe('EAN/UPC 人读文字贴紧柱体', () => {
     expect(eanHriInkTopOffsetPx(12, 15)).toBe(0)
   })
 
-  it('默认留 1mm 可见间隙，小字号按行高余量收缩，用户更大偏移优先', () => {
+  it('间隙严格按垂直偏移设置，不再强加 1mm 最小间距', () => {
     const dpm = 203 / 25.4
-    expect(EAN_HRI_MIN_GAP_MM).toBe(1)
-    // 8pt 的行高余量足够：1mm。
-    expect(eanHriGapPx(0, dpm, 21, 13)).toBe(Math.round(dpm))
-    // 小字号只剩 3px 余量：不能再下移，避免数字底部被裁。
-    expect(eanHriGapPx(0, dpm, 16, 13)).toBe(3)
+    // 默认偏移 0：数字紧贴柱体底边，填满保护条脚之间的区间。
+    expect(eanHriGapPx(0, dpm)).toBe(0)
+    // .lsdx 导入的 EAN/UPC 偏移 0.2mm 原样保留，不会被放大到 1mm。
+    expect(eanHriGapPx(0.2, dpm)).toBe(Math.round(0.2 * dpm))
     // 用户设置 2mm 时以用户为准。
-    expect(eanHriGapPx(2, dpm, 40, 13)).toBe(Math.round(2 * dpm))
-    // 用户设置小于 1mm 时仍保证 1mm 的最小间隙。
-    expect(eanHriGapPx(0.2, dpm, 40, 13)).toBe(Math.round(dpm))
+    expect(eanHriGapPx(2, dpm)).toBe(Math.round(2 * dpm))
   })
 })

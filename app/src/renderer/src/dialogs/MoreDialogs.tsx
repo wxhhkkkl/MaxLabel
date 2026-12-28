@@ -9,6 +9,7 @@ import { SCALE_PROTOCOLS as PROTOCOL_SPECS } from '../../../shared/scale/protoco
 import { SCALE_BAUD_RATES, SCALE_PROTOCOLS as SCALE_PROTOCOL_IDS, type ScaleProtocol, type ScaleTestResult } from '../../../shared/scale/types'
 import type { ScalePortInfo } from '../../../shared/scale/settings'
 import { readScaleSettings, writeScaleSettings } from '../features/scale/scalePreferences'
+import { locateRecordIndex, type LocateSearchState } from '../features/printing/locateRecord'
 
 const btnStyle: React.CSSProperties = { padding: '7px 22px', borderRadius: 7, border: '1px solid #2E6E93', background: '#2E6E93', color: '#fff', cursor: 'pointer', fontSize: 13, fontFamily: 'inherit' }
 const ghostStyle: React.CSSProperties = { padding: '7px 18px', borderRadius: 7, border: '1px solid #D5D4CD', background: '#fff', cursor: 'pointer', fontSize: 13, fontFamily: 'inherit' }
@@ -19,6 +20,8 @@ export function LocateRecordDialog({
   dsCols = [],
   dsRows = [],
   currentIndex = 0,
+  search,
+  onSearchChange,
   onLocate,
   onClose
 }: {
@@ -26,90 +29,89 @@ export function LocateRecordDialog({
   dsCols?: string[]
   dsRows?: string[][]
   currentIndex?: number
+  search: LocateSearchState
+  onSearchChange: (patch: Partial<LocateSearchState>) => void
   onLocate: (idx: number) => void
   onClose: () => void
 }) {
   const { language } = useI18n()
   const L = (text: string) => localizePropertyLabel(text, language)
   const [n, setN] = useState('1')
-  const [mode, setMode] = useState<'num' | 'field'>('num')
-  // 默认循环查找：否则当前记录在目标之前时，会提示“未找到”，与用户按内容查整库的预期不符。
-  const [direction, setDirection] = useState<'from-start' | 'forward' | 'backward' | 'forward-cycle' | 'backward-cycle'>('forward-cycle')
-  const [field, setField] = useState(dsCols[0] ?? '')
-  const [content, setContent] = useState('')
-  const [fuzzy, setFuzzy] = useState(true)
   const [found, setFound] = useState<null | string>(null)
+  const mode = search.mode
+  const direction = search.direction
+  const selectedField = search.field && dsCols.includes(search.field) ? search.field : (dsCols[0] ?? '')
+  const content = search.content
+  const fuzzy = search.fuzzy
 
   const go = () => {
-    if (mode === 'num') {
-      const v = parseInt(n, 10)
-      if (isNaN(v) || v < 1) { setFound(L('请输入有效的记录号')); return }
-      onLocate(Math.min(v - 1, Math.max(0, total - 1)))
-      onClose()
+    const result = locateRecordIndex(
+      { ...search, field: selectedField },
+      { total, cols: dsCols, rows: dsRows, currentIndex, recordNumber: n }
+    )
+    if (!result.ok) {
+      setFound(
+        result.error === 'invalid-number'
+          ? L('请输入有效的记录号')
+          : result.error === 'missing-field'
+            ? L('请选择索引字段并输入查找内容')
+            : L('未找到匹配的记录')
+      )
       return
     }
-    // 按字段内容查找
-    const colIdx = dsCols.indexOf(field)
-    if (colIdx < 0 || !content) { setFound(L('请选择索引字段并输入查找内容')); return }
-    const fromStart = direction === 'from-start'
-    const step = direction.startsWith('backward') ? -1 : 1
-    const cycle = direction.endsWith('-cycle')
-    const origin = fromStart
-      ? -1
-      : Math.max(0, Math.min(Math.max(0, total - 1), currentIndex))
-    const matches = (i: number) => {
-      const cell = dsRows[i]?.[colIdx] ?? ''
-      return fuzzy ? cell.toLowerCase().includes(content.toLowerCase()) : cell === content
-    }
-    const candidates: number[] = []
-    for (let i = origin + step; i >= 0 && i < total; i += step) candidates.push(i)
-    if (cycle && total > 0) {
-      for (let i = step > 0 ? 0 : total - 1; i !== origin; i += step) {
-        if (i >= 0 && i < total) candidates.push(i)
-      }
-    }
-    const foundIndex = candidates.find((i) => matches(i))
-    if (foundIndex !== undefined) {
-      onLocate(foundIndex)
-      onClose()
-      return
-    }
-    setFound(L('未找到匹配的记录'))
+    onLocate(result.index)
+    onClose()
   }
 
   const select: React.CSSProperties = { width: '100%', padding: '7px 9px', border: '1px solid #D5D4CD', borderRadius: 6, fontSize: 13, fontFamily: 'inherit', boxSizing: 'border-box', background: '#fff' }
+  const inputStyle: React.CSSProperties = { width: '100%', padding: '7px 9px', border: '1px solid #D5D4CD', borderRadius: 6, fontSize: 13, fontFamily: 'inherit', boxSizing: 'border-box' }
+  const groupStyle = (active: boolean): React.CSSProperties => ({
+    border: '1px solid #D9D8D2',
+    borderRadius: 4,
+    padding: '8px 12px 12px',
+    background: active ? '#fff' : '#FAFAF8'
+  })
+  const subsectionStyle = (active: boolean): React.CSSProperties => ({
+    marginTop: 8,
+    opacity: active ? 1 : 0.55
+  })
   return (
-    <Modal title={L('定位记录')} onClose={onClose} width={400} footer={<>
-      <button type="button" style={ghostStyle} onClick={onClose}><LText text="取消"/></button>
+    <Modal title={L('定位记录')} onClose={onClose} width={420} footer={<>
+      <button type="button" data-testid="locate-cancel" style={ghostStyle} onClick={onClose}><LText text="取消"/></button>
       <button type="button" data-testid="locate-submit" style={btnStyle} onClick={go}><LText text="定位"/></button>
     </>}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <div style={{ display: 'flex', gap: 16, fontSize: 13, color: '#1A1B1C' }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-            <input data-testid="locate-mode-record" type="radio" checked={mode === 'num'} onChange={() => setMode('num')} style={{ width: 14, height: 14 }} /> <LText text="指定记录号"/>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div data-testid="locate-section-record" style={groupStyle(mode === 'num')}>
+          <div style={{ fontSize: 13, fontWeight: 600, color: '#1A1B1C', marginBottom: 8 }}><LText text="指定记录号"/></div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 13, color: '#1A1B1C' }}>
+            <input data-testid="locate-mode-record" type="radio" checked={mode === 'num'} onChange={() => onSearchChange({ mode: 'num' })} style={{ width: 14, height: 14 }} /> <LText text="移到指定记录"/>
           </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-            <input data-testid="locate-mode-field" type="radio" checked={mode === 'field'} onChange={() => setMode('field')} style={{ width: 14, height: 14 }} /> <LText text="按字段内容查找"/>
-          </label>
+          <div style={subsectionStyle(mode === 'num')}>
+            <FormField label={L('记录号（1 - ') + Math.max(1, total) + L('）')}>
+              <input
+                style={inputStyle}
+                type="number"
+                data-testid="locate-record-number"
+                min={1}
+                max={Math.max(1, total)}
+                value={n}
+                disabled={mode !== 'num'}
+                onChange={(e) => setN(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter' && mode === 'num') go() }}
+              />
+            </FormField>
+          </div>
         </div>
-        {mode === 'num' ? (
-          <FormField label={L('记录号（1 - ') + Math.max(1, total) + L('）')}>
-            <input
-              style={{ width: '100%', padding: '7px 9px', border: '1px solid #D5D4CD', borderRadius: 6, fontSize: 13, fontFamily: 'inherit', boxSizing: 'border-box' }}
-              type="number"
-              data-testid="locate-record-number"
-              min={1}
-              max={Math.max(1, total)}
-              value={n}
-              onChange={(e) => setN(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') go() }}
-            />
-          </FormField>
-        ) : (
-          <>
+
+        <div data-testid="locate-section-field" style={groupStyle(mode === 'field')}>
+          <div style={{ fontSize: 13, fontWeight: 600, color: '#1A1B1C', marginBottom: 8 }}><LText text="按字段内容查找"/></div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 13, color: '#1A1B1C' }}>
+            <input data-testid="locate-mode-field" type="radio" checked={mode === 'field'} onChange={() => onSearchChange({ mode: 'field' })} style={{ width: 14, height: 14 }} /> <LText text="查找匹配记录"/>
+          </label>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, ...subsectionStyle(mode === 'field') }}>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
               <FormField label="查找方向">
-                <select data-testid="locate-direction" style={select} value={direction} onChange={(e) => setDirection(e.target.value as typeof direction)}>
+                <select data-testid="locate-direction" disabled={mode !== 'field'} style={select} value={direction} onChange={(e) => onSearchChange({ direction: e.target.value as LocateSearchState['direction'] })}>
                   <option value="from-start"><LText text="从头查找"/></option>
                   <option value="forward"><LText text="仅向前查找"/></option>
                   <option value="backward"><LText text="仅向后查找"/></option>
@@ -118,7 +120,7 @@ export function LocateRecordDialog({
                 </select>
               </FormField>
               <FormField label="索引字段">
-                <select style={select} value={field} onChange={(e) => setField(e.target.value)}>
+                <select data-testid="locate-field" disabled={mode !== 'field'} style={select} value={selectedField} onChange={(e) => onSearchChange({ field: e.target.value })}>
                   {dsCols.length === 0 && <option value=""><LText text="（无字段）"/></option>}
                   {dsCols.map((c) => (
                     <option key={c} value={c}>{c}</option>
@@ -129,20 +131,21 @@ export function LocateRecordDialog({
             <FormField label="字段内容">
               <input
                 data-testid="locate-field-content"
-                style={{ width: '100%', padding: '7px 9px', border: '1px solid #D5D4CD', borderRadius: 6, fontSize: 13, fontFamily: 'inherit', boxSizing: 'border-box' }}
+                disabled={mode !== 'field'}
+                style={inputStyle}
                 value={content}
-                onChange={(e) => setContent(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') go() }}
+                onChange={(e) => onSearchChange({ content: e.target.value })}
+                onKeyDown={(e) => { if (e.key === 'Enter' && mode === 'field') go() }}
                 placeholder={L('输入要查找的内容')}
               />
             </FormField>
             <div style={{ display: 'flex', alignItems: 'center', gap: 14, fontSize: 12.5, color: '#1A1B1C' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                <input data-testid="locate-fuzzy" type="checkbox" checked={fuzzy} onChange={(e) => setFuzzy(e.target.checked)} style={{ width: 14, height: 14 }} /> <LText text="模糊查找（包含）"/>
+                <input data-testid="locate-fuzzy" disabled={mode !== 'field'} type="checkbox" checked={fuzzy} onChange={(e) => onSearchChange({ fuzzy: e.target.checked })} style={{ width: 14, height: 14 }} /> <LText text="模糊查找（包含）"/>
               </label>
             </div>
-          </>
-        )}
+          </div>
+        </div>
         {found && <div style={{ fontSize: 12, color: '#C0392B' }}>{found}</div>}
         <div style={{ fontSize: 11, color: '#9CA3AF' }}>{L('共 ')}{Math.max(0, total)}{L(' 条记录')}</div>
       </div>

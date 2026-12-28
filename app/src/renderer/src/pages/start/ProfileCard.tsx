@@ -60,6 +60,11 @@ export default function ProfileCard({ member, entitlement, onLogin, onBuy, onMal
       )}
       <div className="start-profile-expiry-row">
         <div className="start-profile-expiry" data-testid="start-expiry">{expiry}</div>
+        {entitlement.dongle.notice && (
+          <div className="start-profile-expiry" data-testid="start-dongle-notice" style={{ color: '#B26A00' }}>
+            {entitlement.dongle.notice}
+          </div>
+        )}
         {profile.loggedIn && (
           <button
             type="button"

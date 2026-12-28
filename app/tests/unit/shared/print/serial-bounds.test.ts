@@ -3,7 +3,7 @@ import type { DataCtx, Dataset, SerialSource } from '@shared/domain/datasource'
 import type { LabelDoc } from '@shared/domain/document'
 import type { LabelObject } from '@shared/domain/objects'
 import { buildCompactPrintPlan, buildPrintPlan } from '@shared/print/plan'
-import { findSerialBoundaryViolation } from '@shared/print/serialBounds'
+import { findSerialBoundaryViolation, findSerialKeyboardInputError } from '@shared/print/serialBounds'
 import { dataCtx } from '../../../helpers/factories'
 
 function serial(overrides: Partial<SerialSource> = {}): SerialSource {
@@ -128,5 +128,14 @@ describe('序列号边界值', () => {
     const violation = findSerialBoundaryViolation(d, planFor(101), ctxWith())
     expect(violation?.endText).toBe('100')
     expect(violation?.available).toBe(100)
+  })
+})
+
+describe('键盘输入序列号初始值校验', () => {
+  it('字符集为数字时 1A 给出错误提醒，合法输入通过', () => {
+    const source = serial({ serialType: undefined, charset: '0123456789', initialValueSource: 'keyboard', initialValueField: '起始号' })
+    const d = doc([barcode({ ...source })])
+    expect(findSerialKeyboardInputError(d, { 起始号: '1A' })).toContain('不符合')
+    expect(findSerialKeyboardInputError(d, { 起始号: '12' })).toBeNull()
   })
 })

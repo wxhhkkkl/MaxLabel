@@ -1,4 +1,5 @@
 import type { BarcodeObj, LabelObject } from '../../types'
+import { isHorizontalMultilineText } from '../../../../shared/domain/objects'
 import { isSquareMatrixCode, isTwoDimensional } from '../../editor/barcodeTypes'
 import { snapXSizeMil } from '../../../../shared/print/barcodeXSize'
 
@@ -87,6 +88,7 @@ export function constrainFabricResize(input: FabricResizeInput): FabricResizeOut
   const signX = input.scaleX < 0 ? -1 : 1
   const signY = input.scaleY < 0 ? -1 : 1
   const corner = isCornerHandle(input.corner)
+  const multilineText = input.object.type === 'text' && isHorizontalMultilineText(input.object)
   let widthMm = Math.abs(input.scaleX) * width / input.pixelsPerMm
   let heightMm = Math.abs(input.scaleY) * height / input.pixelsPerMm
 
@@ -105,7 +107,7 @@ export function constrainFabricResize(input: FabricResizeInput): FabricResizeOut
       : input.corner === 'mr' || input.corner === 'ml' ? factorX : factorY
     widthMm = factor * baseX * width / input.pixelsPerMm
     heightMm = factor * baseY * height / input.pixelsPerMm
-  } else if (input.object.type === 'text' && corner) {
+  } else if (input.object.type === 'text' && !multilineText && corner) {
     // Text's corner handles keep the rendered glyph ratio.  Middle handles
     // intentionally do not, matching the original app's "长扁字" behavior.
     // 比例必须用**当前视觉尺寸**，而不是字框本身：纵向拉伸过的字在模型里是
@@ -166,8 +168,20 @@ export function constrainFabricResize(input: FabricResizeInput): FabricResizeOut
   }
 
   if (hasOutputStep(input.object)) {
-    widthMm = barcodeXSnapped ? Math.round(widthMm * 100) / 100 : snapResizeMm(widthMm)
+    // 一维码只拖上下边手柄时横向没有改动，不能把宽度也吸附到 0.1mm：
+    // 否则第一次拉高会把 22.52mm 的框吸成 22.2/符号宽，顶部标尺选区跟着跳。
+    const preserveBarcodeWidth = input.object.type === 'barcode' &&
+      (input.corner === 'mt' || input.corner === 'mb')
+    widthMm = barcodeXSnapped
+      ? Math.round(widthMm * 100) / 100
+      : preserveBarcodeWidth ? widthMm : snapResizeMm(widthMm)
     heightMm = snapResizeMm(heightMm)
+  }
+
+  // 多行文本：高度由折行自动决定，不能纵向拉伸（锁回创建时的纵向缩放）。
+  if (multilineText) {
+    const baseScaleY = Math.abs(input.baseScaleY ?? 1) || 1
+    heightMm = Math.max(0.1, height * baseScaleY / input.pixelsPerMm)
   }
 
   return {

@@ -72,6 +72,8 @@ interface Props {
   unit?: 'mm' | 'inch'
   /** 当前标签页标识：切换标签/打开新文档时触发一次"适应窗口"自动缩放 */
   docKey?: string | number
+  /** 元素级受限编辑模式下不可交互的顶层对象 id。 */
+  lockedObjectIds?: string[]
 }
 
 function isEditableTarget(t: unknown): boolean {
@@ -678,6 +680,7 @@ export default function WorkArea(props: Props) {
                     labelRotation={labelRotation}
                     onOutOfBoundsChange={props.onOutOfBoundsChange}
                     selectionRequest={props.selectionRequest}
+                    lockedObjectIds={props.lockedObjectIds}
                     labelShape={doc.layout?.shape ?? 'rect'}
                   />
                 </div>

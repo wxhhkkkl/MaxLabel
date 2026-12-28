@@ -140,4 +140,37 @@ describe('FormatBar 选中条码时的人读文字格式', () => {
     expect(button(el, '居右').getAttribute('data-active')).toBe('true')
     expect(button(el, '居左').getAttribute('data-active')).not.toBe('true')
   })
+
+  it('文字对象的居左/居中/居右/撑满同时写入对齐与文本停靠', () => {
+    const onPatch = vi.fn()
+    const text = {
+      id: 'text-1', type: 'text' as const, x: 0, y: 0, w: 30, h: 8, rotation: 0,
+      fontFamily: 'Arial', fontSize: 4, bold: false, align: 'left' as const,
+      color: '#000000', textType: 'multi' as const, textDock: 'left' as const,
+      source: { kind: 'constant' as const, value: '12345678' }
+    }
+    const el = render(text, onPatch)
+    button(el, '居左').click()
+    button(el, '居中').click()
+    button(el, '居右').click()
+    button(el, '撑满（两端对齐）').click()
+    expect(onPatch.mock.calls.map((call) => call[0])).toEqual([
+      { align: 'left', textDock: 'left' },
+      { align: 'center', textDock: 'center' },
+      { align: 'right', textDock: 'right' },
+      { align: 'justify', textDock: 'both' }
+    ])
+  })
+
+  it('文本停靠方向决定工具栏当前激活的对齐按钮', () => {
+    const text = {
+      id: 'text-1', type: 'text' as const, x: 0, y: 0, w: 30, h: 8, rotation: 0,
+      fontFamily: 'Arial', fontSize: 4, bold: false, align: 'left' as const,
+      color: '#000000', textType: 'multi' as const, textDock: 'both' as const,
+      source: { kind: 'constant' as const, value: '12345678' }
+    }
+    const el = render(text, vi.fn())
+    expect(button(el, '居左').getAttribute('data-active')).toBe('true')
+    expect(button(el, '撑满（两端对齐）').getAttribute('data-active')).not.toBe('true')
+  })
 })

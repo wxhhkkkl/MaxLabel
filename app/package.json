@@ -1,6 +1,6 @@
 {
   "name": "maxlabel-win7",
-  "version": "1.4.9",
+  "version": "1.5.1",
   "description": "MaxLabel —— 桌面端条码标签设计打印软件（LabelShop 操作兼容）",
   "main": "./out/main/index.js",
   "author": "MaxLabel",
@@ -20,7 +20,7 @@
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json",
     "typecheck:test": "tsc --noEmit -p tsconfig.test.json",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
-    "test:installer": "node scripts/installer-license.test.cjs && node scripts/installer-uninstall.test.cjs",
+    "test:installer": "node scripts/installer-license.test.cjs && node scripts/installer-uninstall.test.cjs && node scripts/installer-virbox.test.cjs",
     "test": "npm run typecheck && npm run typecheck:test && vitest run",
     "test:unit": "vitest run --project unit",
     "test:dom": "vitest run --project dom",
@@ -30,7 +30,7 @@
     "test:e2e": "npm run build && playwright test",
     "test:e2e:headed": "npm run build && playwright test --headed",
     "test:spike": "npm run build && playwright test tests/e2e/spike.spec.ts --reporter=list",
-    "test:release": "node scripts/installer-license.test.cjs && node scripts/installer-uninstall.test.cjs",
+    "test:release": "node scripts/installer-license.test.cjs && node scripts/installer-uninstall.test.cjs && node scripts/installer-virbox.test.cjs",
     "build:win": "node scripts/build-windows.cjs",
     "build:mac": "node scripts/build-macos.cjs",
     "build:linux": "node scripts/build-linux.cjs",
@@ -47,6 +47,7 @@
     "files": [
       "out/**/*",
       "package.json",
+      "native/virbox/*.dll",
       "node_modules/iconv-lite/**/*",
       "node_modules/serialport/**/*",
       "node_modules/@serialport/**/*",
@@ -76,7 +77,15 @@
       "provider": "generic",
       "url": "https://new.yuwangchenfa.com/updates/win7/"
     },
-    "beforePack": "./scripts/build-print-core.cjs",
+    "beforePack": "./scripts/before-pack.cjs",
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    },
     "asar": true,
     "npmRebuild": false,
     "win": {

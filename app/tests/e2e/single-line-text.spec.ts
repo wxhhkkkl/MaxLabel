@@ -32,7 +32,8 @@ test('单行文本的常量内容不能换行，切到多行后恢复', async ()
     await w.locator('[data-testid="text-type-multi"]').check()
     await w.locator('[data-testid="object-props-tab-datasource"]').click()
     await editor.fill('第一行\n第二行')
-    await expect(editor).toHaveValue('第一行\n第二行')
+    // 多行文本的换行统一显示/保存为 <CR><LF> 记号（画布按正常换行渲染）。
+    await expect(editor).toHaveValue('第一行<CR><LF>第二行')
     await w.locator('[data-testid="object-props-ok"]').click()
   } finally {
     await launched.close()

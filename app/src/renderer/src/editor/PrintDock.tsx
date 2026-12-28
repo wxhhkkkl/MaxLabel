@@ -18,48 +18,87 @@ import { defaultPrinterConfig } from '../../../shared/domain/printer'
 import { useI18n } from '../features/i18n/useI18n'
 import { useEntitlements } from '../features/entitlement/useEntitlements'
 import LText from '../features/i18n/LText'
+import { localizePropertyLabel } from '../../../shared/i18n/property.en-US'
+import type { LocateResult } from '../features/printing/locateRecord'
 import { MAX_PRINT_COPIES, MAX_PRINT_LOGICAL_LABELS } from '../../../shared/print/plan'
-import { TabPanel, TabPanels } from '../dialogs/Modal'
 import ContextMenu from './ContextMenu'
+import { Icon } from './icons'
 import type { MenuItem } from './MenuBar'
 
 interface Props {
   doc: LabelDoc
-  title?: string
   busy: boolean
   count: number
   setCount: (n: number) => void
   copies: number
   setCopies: (n: number) => void
-  datasetNames: string[]
-  datasetName: string
-  onDatasetChange: (name: string) => void
   /** 数据库当前记录（0 基）与总行数；无数据库时 total=0。 */
   recordIndex: number
   recordTotal: number
   onRecordChange: (index: number) => void
+  /** 与「定位记录」共用的快捷搜索条件与执行入口。 */
+  locateField?: string
+  locateContent?: string
+  onLocateContentChange?: (value: string) => void
+  onLocateSearch?: () => LocateResult
   onPrinterSettings: () => void
   onPrinterChange?: (printer: PrinterConfig) => void
   /** 模板里的键盘输入项（已排除电子秤来源），直接显示在「输入数据」里 */
-  keyboardInputs?: Array<{ label: string; value: string }>
+  keyboardInputs?: Array<{ label: string; placeholder?: string; error?: string; value: string }>
   onKeyboardValueChange?: (label: string, value: string) => void
   /** 实际生效的打印机（doc.printer 为空时是「保存为默认值」那份）——下拉可用性按它判断 */
   effectivePrinter?: PrinterConfig
   onData: () => void
+  /** 打开定位记录对话框。 */
+  onOpenLocate?: () => void
+  /** 打开「打印...」对话框（与菜单栏一致）。 */
+  onOpenPrintDialog?: () => void
   onPrint: () => void
   onCancel?: () => void
   /** Shown only when a weigh source enables automatic printing. */
   autoPrintAvailable?: boolean
   autoPrinting?: boolean
   onToggleAutoPrint?: () => void
-  /** 打开打印历史记录 */
-  onHistory?: () => void
   /** 隐藏面板（停靠菜单"隐藏"项） */
   onHide?: () => void
 }
 
+function GearIcon() {
+  return (
+    <Icon size={15}>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    </Icon>
+  )
+}
+
+function LocateIcon() {
+  return (
+    <Icon size={15}>
+      <circle cx="12" cy="12" r="7" />
+      <circle cx="12" cy="12" r="2" />
+      <path d="M12 2v4m0 12v4M2 12h4m12 0h4" />
+    </Icon>
+  )
+}
+
+const blockIconButtonStyle: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  width: 24,
+  height: 24,
+  padding: 0,
+  border: 'none',
+  borderRadius: 4,
+  background: 'transparent',
+  color: '#6B7280',
+  cursor: 'pointer'
+}
+
 export default function PrintDock(props: Props) {
-  const { t } = useI18n()
+  const { t, language } = useI18n()
+  const L = (text: string) => localizePropertyLabel(text, language)
   const { state: entitlement } = useEntitlements()
   const features = entitlement.features
   const { doc, busy } = props
@@ -67,6 +106,7 @@ export default function PrintDock(props: Props) {
     ? Math.min(Math.max(0, props.recordIndex), props.recordTotal - 1)
     : 0
   const [recordDraft, setRecordDraft] = useState('')
+  const [searchError, setSearchError] = useState('')
   useEffect(() => {
     setRecordDraft(props.recordTotal > 0 ? String(currentRecord + 1) : '')
   }, [currentRecord, props.recordTotal])
@@ -80,6 +120,21 @@ export default function PrintDock(props: Props) {
     const index = Math.max(0, Math.min(props.recordTotal - 1, Math.trunc(requested) - 1))
     props.onRecordChange(index)
     setRecordDraft(String(index + 1))
+  }
+  const submitQuickSearch = (): void => {
+    const result = props.onLocateSearch?.()
+    if (!result) return
+    if (result.ok) {
+      setSearchError('')
+      return
+    }
+    setSearchError(
+      result.error === 'missing-field'
+        ? L('请选择索引字段并输入查找内容')
+        : result.error === 'not-found'
+          ? L('未找到匹配的记录')
+          : L('请输入有效的记录号')
+    )
   }
   // 生效中的打印机：模板没存打印机时实际打印用的是「保存为默认值」那份。
   const activePrinter = props.effectivePrinter ?? doc.printer
@@ -103,7 +158,6 @@ export default function PrintDock(props: Props) {
           : modeHint.mode === 'driver' ? t('print.modeDriver')
             : t('print.modeFile')
     : null
-  const [tab, setTab] = useState<'params' | 'server' | 'help'>('params')
   const [dockMenu, setDockMenu] = useState<{ x: number; y: number } | null>(null)
   // 打印机清单走启动时预取的缓存：面板打开即可用，不再每次重新跑 PowerShell。
   const [installedPrinters, setInstalledPrinters] = useState(() => peekPrinterList()?.printers ?? [])
@@ -179,7 +233,7 @@ export default function PrintDock(props: Props) {
   ]
 
   return (
-    <div data-testid="print-dock" style={{ width: 300, background: '#FBFBF8', borderLeft: '1px solid #E4E3DD', display: 'flex', flexDirection: 'column', boxSizing: 'border-box', overflow: 'auto' }}>
+    <div data-testid="print-dock" style={{ width: 340, background: '#FBFBF8', borderLeft: '1px solid #E4E3DD', display: 'flex', flexDirection: 'column', boxSizing: 'border-box', overflow: 'auto' }}>
       <div
         onContextMenu={(e) => {
           e.preventDefault()
@@ -187,49 +241,50 @@ export default function PrintDock(props: Props) {
         }}
         style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 8px 8px 12px', fontSize: 12, color: '#6B7280', borderBottom: '1px solid #ECEBE6', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', cursor: 'default' }}
       >
-        <span data-testid="print-dock-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{t('print.dock.title', { title: props.title ?? doc.name })}</span>
+        <span data-testid="print-dock-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{t('print.dock.title')}</span>
         <span style={{ display: 'flex', gap: 2, alignItems: 'center', flexShrink: 0, marginLeft: 8 }}>
           <span aria-hidden="true" title={t('print.dock.autoHideTitle')} style={{ color: '#9AA0A6', fontSize: 12 }}>📌</span>
           <span onClick={() => props.onHide?.()} title={t('print.dock.closeTitle')} style={{ cursor: 'pointer', color: '#9AA0A6', padding: '0 2px', fontSize: 14, lineHeight: 1 }}>×</span>
         </span>
       </div>
-      <div style={{ display: 'flex', borderBottom: '1px solid #ECEBE6', background: '#F6F5F2' }}>
-        {(
-          [
-            ['params', t('print.tab.params')],
-            ['server', t('print.tab.server')],
-            ['help', t('print.tab.help')]
-          ] as const
-        ).map(([k, label]) => (
-          <button
-            key={k}
-            type="button"
-            data-testid={`print-tab-${k}`}
-            disabled={k === 'help'}
-            onClick={() => { if (k !== 'help') setTab(k) }}
-            style={{
-              flex: 1,
-              padding: '7px 0',
-              fontSize: 12.5,
-              border: 'none',
-              background: tab === k ? '#FFFFFF' : 'transparent',
-              borderBottom: tab === k ? '2px solid #2E6E93' : '2px solid transparent',
-              color: k === 'help' ? '#B0AFA9' : tab === k ? '#1A1B1C' : '#6B7280',
-              cursor: k === 'help' ? 'not-allowed' : 'pointer',
-              fontFamily: 'inherit'
-            }}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      <TabPanels>
-      <TabPanel active={tab === 'params'}>
         <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
           {props.recordTotal > 0 && (
             <div data-testid="print-db-position" style={{ border: '1px solid #E4E3DD', padding: '10px 10px 12px', boxSizing: 'border-box' }}>
-              <div style={{ fontSize: 12, color: '#6B7280', marginBottom: 8 }}>{t('print.database')}</div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                <span style={{ fontSize: 12, color: '#6B7280' }}>{t('print.database')}</span>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                  <button type="button" data-testid="print-db-locate" title={t('print.locateRecord')} onClick={() => props.onOpenLocate?.()} style={blockIconButtonStyle}>
+                    <LocateIcon/>
+                  </button>
+                  <button type="button" data-testid="print-db-settings" title={t('print.databaseSettings')} onClick={() => props.onData()} style={blockIconButtonStyle}>
+                    <GearIcon/>
+                  </button>
+                </span>
+              </div>
+              <div data-testid="print-db-quick-search" style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+                <span
+                  title={props.locateField}
+                  style={{ fontSize: 12.5, color: '#4B5563', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 110, flexShrink: 0 }}
+                >
+                  {(props.locateField || '—') + ':'}
+                </span>
+                <input
+                  data-testid="print-db-search-input"
+                  value={props.locateContent ?? ''}
+                  onChange={(e) => { setSearchError(''); props.onLocateContentChange?.(e.target.value) }}
+                  onKeyDown={(e) => { if (e.key === 'Enter') submitQuickSearch() }}
+                  style={{ flex: 1, minWidth: 0, padding: '5px 8px', border: '1px solid #D5D4CD', borderRadius: 6, fontSize: 12.5, fontFamily: 'inherit', boxSizing: 'border-box' }}
+                />
+                <button
+                  type="button"
+                  data-testid="print-db-search-submit"
+                  onClick={submitQuickSearch}
+                  style={{ flexShrink: 0, padding: '5px 10px', borderRadius: 6, border: '1px solid #D5D4CD', background: '#fff', color: '#1A1B1C', cursor: 'pointer', fontSize: 12.5, fontFamily: 'inherit', whiteSpace: 'nowrap' }}
+                >
+                  <LText text="查找记录"/>
+                </button>
+              </div>
+              {searchError && <div data-testid="print-db-search-error" style={{ fontSize: 12, color: '#C0392B', marginBottom: 6 }}>{searchError}</div>}
               <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
                 <span style={{ color: '#4B5563', fontSize: 12.5 }}><LText text="标签序号："/></span>
                 <span data-testid="print-record-position" style={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', fontSize: 12.5 }}>
@@ -299,37 +354,17 @@ export default function PrintDock(props: Props) {
               </div>
             </div>
           )}
-          <div data-testid="print-input-data" style={{ border: '1px solid #E4E3DD', minHeight: 132, padding: '10px 10px 12px', boxSizing: 'border-box' }}>
-            <div style={{ fontSize: 12, color: '#6B7280', marginBottom: 8 }}>{t('print.inputData')}</div>
-            <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
-              {props.datasetNames.length > 1 ? (
-                <select
-                  value={props.datasetName}
-                  onChange={(e) => props.onDatasetChange(e.target.value)}
-                  aria-label={t('print.inputData')}
-                  style={{ flex: 1, minWidth: 0, padding: '6px 8px', border: '1px solid #D5D4CD', borderRadius: 6, fontSize: 13, background: '#fff', color: '#1A1B1C' }}
-                >
-                  {props.datasetNames.map((n) => (
-                    <option key={n} value={n}>
-                      {n}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <div
-                  data-testid="print-dataset-name"
-                  style={{ flex: 1, minWidth: 0, padding: '6px 8px', border: '1px solid #E4E3DD', borderRadius: 6, fontSize: 13, background: '#FAFAF8', color: '#1A1B1C', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                >
-                  {props.datasetNames[0] ?? t('print.noDataset')}
-                </div>
-              )}
+          <div data-testid="print-input-data" style={{ border: '1px solid #E4E3DD', padding: '10px 10px 12px', boxSizing: 'border-box' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: props.keyboardInputs && props.keyboardInputs.length > 0 ? 8 : 0 }}>
+              <span style={{ fontSize: 12, color: '#6B7280' }}>{t('print.inputData')}</span>
               <button
                 type="button"
-                onClick={props.onData}
-                style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid #D5D4CD', background: '#fff', color: '#1A1B1C', cursor: 'pointer', fontSize: 12.5, fontFamily: 'inherit', whiteSpace: 'nowrap' }}
-                title={t('print.manageTitle')}
+                data-testid="print-input-settings"
+                title={t('print.inputDataSettings')}
+                disabled
+                style={{ ...blockIconButtonStyle, color: '#C4C4BF', cursor: 'not-allowed', opacity: 0.6 }}
               >
-                {t('print.manage')}
+                <GearIcon/>
               </button>
             </div>
             {props.keyboardInputs && props.keyboardInputs.length > 0 && (
@@ -337,20 +372,31 @@ export default function PrintDock(props: Props) {
                 {props.keyboardInputs.map((item, index) => (
                   <label key={item.label} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5, color: '#1A1B1C' }}>
                     <span style={{ color: '#6B7280', minWidth: 64, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.label}</span>
-                    <input
-                      data-testid={`print-keyboard-input-${index}`}
-                      value={item.value}
-                      onChange={(e) => props.onKeyboardValueChange?.(item.label, e.target.value)}
-                      style={{ flex: 1, minWidth: 0, padding: '5px 8px', border: '1px solid #D5D4CD', borderRadius: 6, fontSize: 13, fontFamily: 'inherit', boxSizing: 'border-box' }}
-                    />
+                    <div data-testid={`print-keyboard-input-box-${index}`} style={{ flex: 1, minWidth: 0, border: item.error ? '1px solid #C0392B' : '1px solid #D5D4CD', borderRadius: 6, background: '#fff', padding: '0 8px', boxSizing: 'border-box' }}>
+                      <input
+                        data-testid={`print-keyboard-input-${index}`}
+                        value={item.value}
+                        placeholder={item.placeholder}
+                        aria-invalid={item.error ? 'true' : undefined}
+                        title={item.error}
+                        onChange={(e) => props.onKeyboardValueChange?.(item.label, e.target.value)}
+                        style={{ width: '100%', minWidth: 0, padding: '5px 0', border: 'none', outline: 'none', background: 'transparent', fontSize: 13, fontFamily: 'inherit', boxSizing: 'border-box' }}
+                      />
+                      {item.error && <div data-testid={`print-keyboard-input-error-${index}`} style={{ color: '#C0392B', fontSize: 11, lineHeight: 1.4, padding: '0 0 4px' }}>{item.error}</div>}
+                    </div>
                   </label>
                 ))}
               </div>
             )}
           </div>
 
-          <div>
-            <div style={{ fontSize: 12, color: '#6B7280', marginBottom: 6 }}>{t('print.printer')}</div>
+          <div data-testid="print-action-section" style={{ border: '1px solid #E4E3DD', padding: '10px 10px 12px', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span data-testid="print-action-title" style={{ fontSize: 12, color: '#6B7280' }}>{t('print.printer')}</span>
+              <button type="button" data-testid="print-action-settings" title={t('print.openPrintDialog')} onClick={() => props.onOpenPrintDialog?.()} style={blockIconButtonStyle}>
+                <GearIcon/>
+              </button>
+            </div>
             <div style={{ display: 'flex', gap: 6 }}>
               <select
                 value={printerValue}
@@ -406,7 +452,6 @@ export default function PrintDock(props: Props) {
               </button>
             </div>
             {settingsMessage && <div style={{ fontSize: 12, color: '#B91C1C', marginTop: 4 }}>{settingsMessage}</div>}
-          </div>
 
           <div style={{ display: 'flex', gap: 8 }}>
             <label style={{ fontSize: 12.5, color: '#1A1B1C', flex: 1, display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -444,7 +489,7 @@ export default function PrintDock(props: Props) {
             {busy ? t('print.cancelOperation') : t('print.print')}
           </button>
           {modeHint && (
-            <div data-testid="print-mode-hint" style={{ marginTop: 6, fontSize: 11, lineHeight: 1.5, color: modeHint.mode === 'native' ? '#2E7D32' : '#B26A00' }}>
+            <div data-testid="print-mode-hint" style={{ fontSize: 11, lineHeight: 1.5, color: modeHint.mode === 'native' ? '#2E7D32' : '#B26A00' }}>
               <div>{modeLabel}</div>
               {modeHint.reason && <div data-testid="print-mode-reason" style={{ color: '#6B7280' }}>{t('print.modeReason')}{modeHint.reason}</div>}
             </div>
@@ -461,66 +506,8 @@ export default function PrintDock(props: Props) {
               {props.autoPrinting ? t('scale.autoStop') : t('scale.autoStart')}
             </button>
           )}
+          </div>
         </div>
-      </TabPanel>
-
-      <TabPanel active={tab === 'server'}>
-        <div style={{ padding: 14, fontSize: 12.5, color: '#4B5563', lineHeight: 1.7 }}>
-          <div style={{ fontWeight: 600, color: '#1A1B1C', marginBottom: 8 }}>{t('print.service.title')}</div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-            <span style={{ width: 8, height: 8, borderRadius: 4, background: '#52C41A', display: 'inline-block' }} />
-            <span style={{ color: '#1A1B1C' }}>{t('print.service.local')}</span>
-            <span style={{ color: '#9CA3AF' }}>{t('print.service.running')}</span>
-          </div>
-          <div style={{ fontSize: 12, color: '#6B7280', marginBottom: 12 }}>
-            {t('print.service.output', { mode: doc.printer ? doc.printer.driver.toUpperCase() : t('print.service.unconfigured'), port: portLabel, dpi: doc.printer?.dpi ?? 203 })}
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-            <span style={{ width: 8, height: 8, borderRadius: 4, background: '#F5222D', display: 'inline-block' }} />
-            <span style={{ color: '#1A1B1C' }}><LText text="打印服务连接"/></span>
-            <span style={{ color: '#9CA3AF' }}><LText text="未连接（需云服务）"/></span>
-          </div>
-          <div style={{ fontSize: 12, color: '#6B7280' }}>
-            <LText text="云端模板、打印日志与集中分发使用同一版本功能；连接服务器后即可使用。"/>
-          </div>
-          <button
-            type="button"
-            onClick={() => features.databaseSources && entitlement.editable ? props.onData() : undefined}
-            disabled={!features.databaseSources || !entitlement.editable}
-            title={features.databaseSources ? (entitlement.editable ? undefined : t('entitlement.readOnly')) : t('entitlement.featureLocked')}
-            style={{ marginTop: 10, padding: '7px 14px', borderRadius: 6, border: '1px solid #2E6E93', background: '#fff', color: '#2E6E93', cursor: features.databaseSources && entitlement.editable ? 'pointer' : 'not-allowed', opacity: features.databaseSources && entitlement.editable ? 1 : 0.5, fontSize: 12.5, fontFamily: 'inherit' }}
-          >
-            <LText text="打开数据设置"/>
-          </button>
-          {props.onHistory && (
-            <button
-              type="button"
-              onClick={() => features.printHistory ? props.onHistory?.() : undefined}
-              disabled={!features.printHistory}
-              title={features.printHistory ? undefined : t('entitlement.featureLocked')}
-              style={{ marginTop: 8, marginLeft: 8, padding: '7px 14px', borderRadius: 6, border: '1px solid #D5D4CD', background: '#fff', color: '#1A1B1C', cursor: features.printHistory ? 'pointer' : 'not-allowed', opacity: features.printHistory ? 1 : 0.5, fontSize: 12.5, fontFamily: 'inherit' }}
-            >
-              <LText text="打印历史记录"/>
-            </button>
-          )}
-        </div>
-      </TabPanel>
-
-      <TabPanel active={tab === 'help'}>
-        <div style={{ padding: 14, fontSize: 12.5, color: '#4B5563', lineHeight: 1.75 }}>
-          <div style={{ fontWeight: 600, color: '#1A1B1C', marginBottom: 6 }}><LText text="打印帮助"/></div>
-          <div style={{ marginBottom: 6 }}>· <b><LText text="打印数量"/></b><LText text="：打印变化标签的数量。当变量为序列号/数据库时，按此数量逐张推进变量。"/></div>
-          <div style={{ marginBottom: 6 }}>· <b><LText text="单签拷贝"/></b><LText text="：同一张标签重复输出的份数。实际输出 = 打印数量 × 单签拷贝。"/></div>
-          <div style={{ marginBottom: 6 }}>· <b><LText text="测试打印"/></b><LText text="：打印 1 张，不写日志、不更新序列号变量。"/></div>
-          <div style={{ marginBottom: 6 }}>· <b><LText text="指令直连"/></b><LText text="：TSPL/ZPL/CPCL 等指令集直发打印机，支持文件/TCP/COM/LPT/蓝牙（SPP 虚拟串口）/USB（经已安装的驱动队列 RAW 发送）。"/></div>
-          <div style={{ marginBottom: 6 }}>· <b><LText text="驱动打印"/></b><LText text="：走 Windows 打印机驱动（图形打印），兼容激光/喷墨等页式打印机；默认静默提交，失败时才弹系统对话框。"/></div>
-          <div style={{ marginBottom: 6 }}>· <b><LText text="序列号回写"/></b><LText text="：可选择打印后自动递增并保存，便于批量连续标签；关闭后保留当前序列号。"/></div>
-          <div style={{ marginBottom: 6 }}>· <b><LText text="数据库打印"/></b><LText text="：结合数据集逐记录打印；可选择打印数量、起始记录、仅当前记录、查重，以及打印后是否更新序列号。"/></div>
-        </div>
-      </TabPanel>
-      </TabPanels>
       {dockMenu && (
         <ContextMenu
           x={dockMenu.x}

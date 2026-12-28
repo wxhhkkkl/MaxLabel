@@ -3,6 +3,9 @@ import type { LabelDoc } from '@shared/domain/document'
 import { normalizeDocument } from '@shared/domain'
 import type { DocTab } from '@/features/workspace/useDocumentWorkspace'
 import { printerConfig, sampleDoc } from '../../helpers/factories'
+import { loadPrinterList } from '@/features/shell/printerCache'
+
+vi.mock('@/features/shell/printerCache', () => ({ loadPrinterList: vi.fn() }))
 
 vi.mock('@/print/renderLabel', () => ({
   pageSizeMm: () => ({ widthMm: 60, heightMm: 40 }),
@@ -18,7 +21,9 @@ vi.mock('@/print/bitmapSource', () => ({
 }))
 
 vi.mock('@/print/gdiJob', () => ({
-  buildGdiPrintJob: vi.fn(async () => ({ printerName: 'Microsoft Print to PDF', widthMm: 210, heightMm: 297, pages: [] }))
+  buildGdiPrintJob: vi.fn(async (_sheets: unknown, printer: PrintExecutionDeps['printer']) => ({
+    printerName: printer.printerName, widthMm: 210, heightMm: 297, pages: []
+  }))
 }))
 
 vi.mock('@/features/printing/printJobJournal', () => ({
@@ -91,6 +96,7 @@ function installWindow(
   options: { nativeGdi?: boolean } = {}
 ) {
   const printGdiNative = vi.fn(async () => ({ ok: true }))
+  const prompt = vi.fn()
   ;(globalThis as { window?: unknown }).window = {
     maxlabel: {
       printLabel,
@@ -99,11 +105,11 @@ function installWindow(
       printCommandFile: vi.fn(async () => ({ ok: true, status: 'submitted' })),
       ...(options.nativeGdi ? { printGdiNative } : {})
     },
-    prompt: vi.fn(),
+    prompt,
     // 原生 GDI 开关读取 localStorage：新安装默认开启（没有选项记录）。
     ...(options.nativeGdi ? { localStorage: { getItem: () => null } } : {})
   }
-  return { printLabel, printCommand, printGdiNative }
+  return { printLabel, printCommand, printGdiNative, prompt }
 }
 
 beforeEach(() => {
@@ -119,6 +125,16 @@ describe('print pipeline safety', () => {
     const doc = sampleDoc({ layout: { rows: 3, cols: 3, rowGapMm: 0, colGapMm: 0, shape: 'rect', mediaType: 1 } })
     const d = deps(doc, printerConfig(), { onPrinted, printTab: tab(doc, { count: 5, startLabel: 1 }) })
     await expect(executePrint(false, d, {})).resolves.toBe(true)
+    expect(onPrinted).toHaveBeenCalledWith(5)
+  })
+
+  it('reports the physical label count after command output for start-label tracking', async () => {
+    const { printCommand } = installWindow()
+    const onPrinted = vi.fn()
+    const doc = sampleDoc({ layout: { rows: 3, cols: 3, rowGapMm: 0, colGapMm: 0, shape: 'rect', mediaType: 1 } })
+    const d = deps(doc, tcpPrinter, { onPrinted, printTab: tab(doc, { count: 5, startLabel: 3 }) })
+    await expect(executePrint(false, d, {})).resolves.toBe(true)
+    expect(printCommand).toHaveBeenCalled()
     expect(onPrinted).toHaveBeenCalledWith(5)
   })
 
@@ -208,6 +224,31 @@ describe('print pipeline safety', () => {
     expect(d.logPrint).toHaveBeenCalledWith('command', false, Array.from({ length: 25 }, (_, index) => String(index + 1)), expect.anything(), expect.objectContaining({ sentCount: 25 }))
   })
 
+  it('resolves multiple records on one label and advances the record cursor past the whole group', async () => {
+    const { printCommand } = installWindow()
+    const first = sampleDoc().objects[1]
+    if (first.type !== 'text') throw new Error('expected test fixture text')
+    const doc = sampleDoc({
+      objects: [
+        { ...first, id: 'a', source: { kind: 'database', dataset: '多条', field: '名称', recordOffset: 0 } },
+        { ...first, id: 'b', source: { kind: 'database', dataset: '多条', field: '名称', recordOffset: 1 } }
+      ],
+      datasets: {
+        多条: { name: '多条', columns: ['名称'], rows: [['甲'], ['乙'], ['丙'], ['丁']], recordsPerLabel: 2 }
+      }
+    })
+    const advanceRecord = vi.fn(async () => undefined)
+    const d = deps(doc, tcpPrinter, {
+      advanceRecord,
+      printTab: tab(doc, { count: 2, recordIdx: 0 })
+    })
+    await expect(executePrint(false, d, {})).resolves.toBe(true)
+    expect(printCommand).toHaveBeenCalled()
+    expect(d.logPrint).toHaveBeenCalledWith('command', false, ['甲 | 乙', '丙 | 丁'], expect.anything(), expect.objectContaining({ status: 'submitted' }))
+    // 打印两枚标签（共 4 条记录）后，当前记录停在最后一条记录。
+    expect(advanceRecord).toHaveBeenCalledWith('tab-1', 3, 1)
+  })
+
   it('asks the operator to check the printer after an uncertain send', async () => {
     const { printCommand } = installWindow()
     printCommand.mockResolvedValueOnce({ ok: false, status: 'unknown' })
@@ -255,6 +296,39 @@ describe('print pipeline safety', () => {
 
 describe('driver printing', () => {
   const driver = printerConfig({ printerName: 'Test', port: { type: 'driver', encoding: 'utf8' } })
+  it('resolves the default GDI queue by name for this job only', async () => {
+    const { printGdiNative } = installWindow(undefined, undefined, { nativeGdi: true })
+    vi.mocked(loadPrinterList).mockResolvedValueOnce({ loadedAt: 1, printers: [
+      { name: 'Other', displayName: 'Other' },
+      { name: 'Queue', displayName: 'Friendly name', isDefault: true }
+    ] })
+    const d = deps(sampleDoc(), { ...driver, printerName: ' ' })
+    await expect(executePrint(false, d, {})).resolves.toBe(true)
+    expect(printGdiNative.mock.calls[0]).toMatchObject({ 0: { printerName: 'Queue' } })
+    expect(d.printer.printerName).toBe(' ')
+  })
+
+  it('never sends to the first queue when Windows has no default', async () => {
+    const { printGdiNative, printLabel } = installWindow(undefined, undefined, { nativeGdi: true })
+    vi.mocked(loadPrinterList).mockResolvedValueOnce({ loadedAt: 1, printers: [{ name: 'Other', displayName: 'Other' }] })
+    const d = deps(sampleDoc(), { ...driver, printerName: '' })
+    await expect(executePrint(false, d, {})).resolves.toBe(false)
+    expect(printGdiNative).not.toHaveBeenCalled()
+    expect(printLabel).not.toHaveBeenCalled()
+    expect(d.bumpSerial).not.toHaveBeenCalled()
+  })
+
+  it('resolves the hidden internal default queue by its cached default name', async () => {
+    const { printGdiNative } = installWindow(undefined, undefined, { nativeGdi: true })
+    vi.mocked(loadPrinterList).mockResolvedValueOnce({
+      loadedAt: 1,
+      printers: [{ name: 'OneNote (Desktop)', displayName: 'OneNote (Desktop)' }],
+      defaultPrinterName: 'MaxLabel XPrinter (203 dpi) (USB006)'
+    })
+    const d = deps(sampleDoc(), { ...driver, printerName: '' })
+    await expect(executePrint(false, d, {})).resolves.toBe(true)
+    expect(printGdiNative.mock.calls[0]).toMatchObject({ 0: { printerName: 'MaxLabel XPrinter (203 dpi) (USB006)' } })
+  })
   it.each(['missing', 'field', 'offset', 'blank'])('blocks %s barcode data before the first batch, even with a sample', async reason => {
     const { printLabel, printGdiNative } = installWindow(undefined, undefined, { nativeGdi: true })
     const doc = sampleDoc()
@@ -637,5 +711,83 @@ describe('native command printing', () => {
     expect(d.logPrint).not.toHaveBeenCalled()
     expect(d.bumpSerial).not.toHaveBeenCalled()
     expect((d.setStatus as ReturnType<typeof vi.fn>).mock.calls.flat().join(' ')).toMatch(/没有可打印的数据库记录/)
+  })
+
+  it('prints only the selected database records in input order', async () => {
+    installWindow()
+    const onPrinted = vi.fn()
+    const advanceRecord = vi.fn(async () => undefined)
+    const doc = sampleDoc({
+      datasets: { 数据: { name: '数据', columns: ['名称'], rows: [['A'], ['B'], ['C'], ['D'], ['E']] } }
+    })
+    const d = deps(doc, tcpPrinter, {
+      onPrinted,
+      advanceRecord,
+      printTab: tab(doc, { count: 1, datasetName: '数据' }),
+      options: {
+        allowScript: false,
+        printNonPrintable: false,
+        autoRotateOutput: false,
+        advanced: {
+          autoCount: true,
+          copyField: false,
+          copyFieldName: '',
+          firstCopyAsk: false,
+          dupcheck: false,
+          currentOnly: true,
+          updateSerial: true
+        },
+        keyboardValues: {},
+        recordIndices: [1, 3, 4]
+      }
+    })
+    await expect(executePrint(false, d, {})).resolves.toBe(true)
+    expect(onPrinted).toHaveBeenCalledWith(3)
+    expect(advanceRecord).toHaveBeenCalledWith('tab-1', 4, 1)
+  })
+
+  it('asks for the first label copies through the injected in-app prompt instead of window.prompt', async () => {
+    const { printLabel, prompt } = installWindow()
+    const onPrinted = vi.fn()
+    const askFirstCopies = vi.fn(async () => 3)
+    const doc = sampleDoc()
+    const d = deps(doc, printerConfig(), { onPrinted, askFirstCopies, printTab: tab(doc, { count: 1, copies: 2 }) })
+    d.options.advanced.firstCopyAsk = true
+
+    await expect(executePrint(false, d, {})).resolves.toBe(true)
+
+    expect(askFirstCopies).toHaveBeenCalledWith(2, undefined)
+    expect(prompt).not.toHaveBeenCalled()
+    expect(printLabel).toHaveBeenCalled()
+    expect(onPrinted).toHaveBeenCalledWith(3)
+  })
+
+  it('keeps the preview quantity for the first label only, without asking again', async () => {
+    installWindow()
+    const doc = sampleDoc()
+    const onPrinted = vi.fn()
+    const askFirstCopies = vi.fn(async () => 1)
+    const d = deps(doc, printerConfig(), { onPrinted, askFirstCopies, printTab: tab(doc, { count: 2, copies: 2 }) })
+    d.options.advanced.firstCopyAsk = true
+    d.options.firstCopies = 3
+
+    await expect(executePrint(false, d, {})).resolves.toBe(true)
+    expect(askFirstCopies).not.toHaveBeenCalled()
+    expect(onPrinted).toHaveBeenCalledWith(5)
+  })
+
+  it('cancels printing when the first-copies prompt is dismissed', async () => {
+    const { printLabel } = installWindow()
+    const askFirstCopies = vi.fn(async () => null)
+    const doc = sampleDoc()
+    const d = deps(doc, printerConfig(), { askFirstCopies, printTab: tab(doc, { count: 1, copies: 2 }) })
+    d.options.advanced.firstCopyAsk = true
+
+    await expect(executePrint(false, d, {})).resolves.toBe(false)
+
+    expect(printLabel).not.toHaveBeenCalled()
+    expect(d.logPrint).not.toHaveBeenCalled()
+    expect(d.bumpSerial).not.toHaveBeenCalled()
+    expect(d.setStatus).toHaveBeenLastCalledWith(expect.stringContaining('取消'))
   })
 })

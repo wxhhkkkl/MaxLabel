@@ -4,6 +4,7 @@ import type { IpcErrorFields } from './i18n/types'
 import type { ScaleReadRequest, ScaleReadResult, ScaleTestRequest, ScaleTestResult } from './scale/types'
 import type { NativeTextLayout, NativeTextRequest } from './print/nativeText'
 import type { GdiPrintJob, GdiPrintResult } from './print/gdiPrint'
+import type { PrintSnapshotPackage, PrintSnapshotReport } from './print/printSnapshot'
 
 export type { DongleState, Edition, EntitlementState, FeatureKey, FeatureSet } from './domain/entitlement'
 
@@ -22,19 +23,22 @@ export const IPC_CHANNELS = Object.freeze({
   scaleRead: 'scale:read', scaleTest: 'scale:test', scaleCancel: 'scale:cancel', scaleListPorts: 'scale:list-ports',
   sharedTemplatesList: 'sharedTemplates:list', sharedTemplatesPublish: 'sharedTemplates:publish', sharedTemplatesLoad: 'sharedTemplates:load', sharedTemplatesDelete: 'sharedTemplates:delete',
   logPrint: 'log:print', logList: 'log:list', imageRead: 'image:read', pdfRead: 'pdf:read', imageFetchCloud: 'image:fetchCloud', imageExportToDirectory: 'image:exportToDirectory', pickFile: 'dialog:pickFile', pickFiles: 'dialog:pickFiles', pickDir: 'dialog:pickDir', confirmClose: 'dialog:confirmClose',
+  printSnapshotEnqueue: 'print:snapshotEnqueue',
   datasetOpenSource: 'dataset:openSource', datasetReadSource: 'dataset:readSource',
   closeRequested: 'app:close-requested', closeWindow: 'app:close-window', appConfigLoad: 'app:config-load', appConfigSave: 'app:config-save', logExport: 'log:export', logClear: 'log:clear', logOpen: 'log:open', logDelete: 'log:delete',
   appVersion: 'app:version', appWindowTitle: 'app:window-title',
   templateSave: 'template:save', templateOpen: 'template:open', templateOpenPath: 'template:openPath', templateTakeStartupPath: 'template:takeStartupPath', templateSaveTo: 'template:saveTo', templateList: 'template:list', templateSaveToLib: 'template:saveToLib', templateDelete: 'template:delete',
   mallLogin: 'mall:login', mallLogout: 'mall:logout', mallSession: 'mall:session', mallOpen: 'mall:open', mallPlans: 'mall:plans',
+  mallKicked: 'mall:kicked',
   mallEnterpriseRole: 'mall:enterprise-role',
   mallSmsSend: 'mall:sms-send', mallCaptchaEnabled: 'mall:captcha-enabled', mallCaptchaGet: 'mall:captcha-get', mallCaptchaCheck: 'mall:captcha-check',
   mallWechatCreate: 'mall:wechat-create', mallWechatQuery: 'mall:wechat-query', mallWechatComplete: 'mall:wechat-complete', mallWechatAbandon: 'mall:wechat-abandon',
-  mallTemplateList: 'mall:template-list', mallTemplateLoad: 'mall:template-load', mallTemplateSave: 'mall:template-save', mallTemplateDelete: 'mall:template-delete',
+  mallTemplateList: 'mall:template-list', mallTemplateLoad: 'mall:template-load', mallTemplateSave: 'mall:template-save', mallTemplateDelete: 'mall:template-delete', mallTemplateShare: 'mall:template-share',
   mallPurchasedLabels: 'mall:purchased-labels', mallOpenProduct: 'mall:open-product',
   mallSaveTextFile: 'mall:save-text-file',
   mallSharedList: 'mall:shared-list', mallSharedLoad: 'mall:shared-load',
   shareOverview: 'share:overview',
+  shareFileDownload: 'share:file-download',
   shareContentPage: 'share:content-page', shareContentGet: 'share:content-get',
   shareContentCreate: 'share:content-create', shareContentUpload: 'share:content-upload',
   shareContentUpdate: 'share:content-update', shareContentDelete: 'share:content-delete', shareContentMine: 'share:content-mine',
@@ -95,7 +99,8 @@ export interface MallMember {
   subscriptionActive: boolean
   /** 权益来源：个人订阅 / 企业席位 */
   subscriptionSource?: 'personal' | 'enterprise'
-  /** 企业来源时的企业名称 */
+  /** 企业来源时的企业 ID / 企业名称 */
+  orgId?: number
   orgName?: string
   subscriptionEndDate?: string | null
   subscriptionEndTime?: string | null
@@ -114,6 +119,13 @@ export interface PurchasedLabelSpec {
   orderId?: number
   orderNo?: string
   createTime?: number | string
+}
+
+/** 打印快照入队：主进程落本地待传队列并异步上传。 */
+export interface PrintSnapshotEnqueuePayload {
+  record: Omit<PrintSnapshotReport, 'snapshot'>
+  snapshot: PrintSnapshotPackage
+  mall?: { baseUrl: string; tenantId: number; enabled: boolean }
 }
 
 /** 私有云端模板元数据。 */
@@ -193,6 +205,8 @@ export interface ShareContentItem {
   uploaderNickname?: string
   createTime?: string
   canDelete?: boolean
+  /** 当前会员是否有该内容的编辑权限（企业模板：上传者/管理员/文件夹逐人可编辑）。 */
+  canEdit?: boolean
   /** 后端生成的预览图（data URL）；没有时前端按内容类型显示图标。 */
   thumb?: string | null
 }
@@ -441,6 +455,16 @@ export interface NativeTextRasterResult extends IpcErrorFields {
 }
 
 /** Renderer 与 preload 共享的唯一 IPC 门面契约。 */
+export interface TemplateShareCreatePayload {
+  title: string
+  /** 有效期天数：1 天 / 7 天(1 周) / 30 天(1 个月)。 */
+  expiresInDays?: number
+  content: string
+  previewImage?: string
+  widthMm?: number
+  heightMm?: number
+}
+
 export interface MaxLabelAPI {
   printLabel(payload: DriverPrintPayload, jobId?: string, receipt?: PrintBatchReceipt): Promise<PrintTransportResult>
   /** 打印用 GDI 文本光栅化（Windows）；失败时渲染层回退浏览器渲染。 */
@@ -525,6 +549,7 @@ export interface MaxLabelAPI {
     delete(id: string): Promise<{ ok: boolean; error?: string }>
   }
   logPrint(payload: { time: string; title: string; mode: string; count: number; copies: number; physicalCount?: number; status?: 'completed' | 'submitted' | 'partial' | 'failed' | 'canceled' | 'unknown'; sentCount?: number; test: boolean; printer: string; labelHeightMm?: number; dataSnapshot?: string[]; dataSnapshotTruncated?: boolean; mall?: { baseUrl: string; tenantId: number; enabled: boolean } }): Promise<{ ok: boolean; path?: string; message?: string } & IpcErrorFields>
+  enqueuePrintSnapshot(payload: PrintSnapshotEnqueuePayload): Promise<{ ok: boolean; queued?: boolean; error?: string } & IpcErrorFields>
   listPrintLogs(): Promise<{ ok: boolean; logs?: Array<Record<string, unknown>>; message?: string }>
   readImage(filePath: string): Promise<{ ok: boolean; dataUrl?: string; path?: string; message?: string } & IpcErrorFields>
   /** 「更新数据库」重新读取 CSV/TXT/Excel 数据集的源文件。 */
@@ -565,6 +590,8 @@ export interface MaxLabelAPI {
     login(context: MallContext, payload: MallLoginPayload): Promise<{ ok: boolean; member?: MallMember; error?: string } & IpcErrorFields>
     logout(context: MallContext): Promise<{ ok: boolean; error?: string } & IpcErrorFields>
     session(context: MallContext): Promise<{ ok: boolean; member?: MallMember; error?: string } & IpcErrorFields>
+    /** 账号已在另一台电脑登录，本机会话已被服务端注销。 */
+    onKicked(callback: () => void): () => void
     open(context: MallContext, path?: string): Promise<{ ok: boolean; url?: string; error?: string } & IpcErrorFields>
     plans(context: MallContext): Promise<{ ok: boolean; plans?: MallPlan[]; error?: string } & IpcErrorFields>
     /** 当前账号的企业角色：1=所有者、2=管理员；用于决定续费入口。 */
@@ -588,6 +615,7 @@ export interface MaxLabelAPI {
       load(context: MallContext, id: number): Promise<{ ok: boolean; item?: MallTemplateContent; error?: string } & IpcErrorFields>
       save(context: MallContext, payload: { id?: number; name: string; content: string; widthMm?: number; heightMm?: number; category?: string; keywords?: string }): Promise<{ ok: boolean; id?: number; error?: string } & IpcErrorFields>
       delete(context: MallContext, id: number): Promise<{ ok: boolean; error?: string } & IpcErrorFields>
+      createShare(context: MallContext, payload: TemplateShareCreatePayload): Promise<{ ok: boolean; url?: string; token?: string; error?: string } & IpcErrorFields>
     }
     shared: {
       list(context: MallContext, keyword?: string, category?: string): Promise<{ ok: boolean; items?: MallSharedTemplate[]; error?: string } & IpcErrorFields>
@@ -598,6 +626,8 @@ export interface MaxLabelAPI {
     /** 「去购买」：按关键字搜索商品并打开详情页（无匹配则打开商城搜索页）。 */
     openProduct(context: MallContext, keyword: string): Promise<{ ok: boolean; url?: string; productId?: number; error?: string } & IpcErrorFields>
   }
+  /** 下载商城共享内容里的数据文件（Excel/CSV 等对象存储直链）。 */
+  downloadShareFile(url: string): Promise<{ ok: boolean; base64?: string; contentType?: string; error?: string } & IpcErrorFields>
   share: {
     overview(context: MallContext): Promise<{ ok: boolean; overview?: ShareSpaceOverview; error?: string } & IpcErrorFields>
     content: {

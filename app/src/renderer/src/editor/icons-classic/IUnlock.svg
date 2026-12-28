@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img">
+  <title>解锁</title>
+  <defs>
+    <linearGradient id="01-classic-IUnlock-paint-0" x1="0" y1="0" x2=".25" y2="1">
+      <stop stop-color="#FFE7B8" />
+      <stop offset=".48" stop-color="#F59E0B" />
+      <stop offset="1" stop-color="#B45309" />
+    </linearGradient>
+  </defs>
+  <g stroke="#9A4A12" stroke-width="1.25">
+    <path d="M8.2 10.5V7.2a4 4 0 0 1 7.7-1.6" fill="none" stroke-width="1.5" />
+    <rect fill="url(#01-classic-IUnlock-paint-0)" x="5.2" y="10.5" width="13.6" height="9.8" rx="2" />
+    <circle cx="12" cy="14.9" r="1.5" fill="#7C2D12" stroke="none" />
+    <path d="M12 15.8v2.1" stroke="#7C2D12" stroke-width="1.5" />
+  </g>
+</svg>

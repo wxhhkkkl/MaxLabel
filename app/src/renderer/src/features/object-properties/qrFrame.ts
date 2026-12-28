@@ -1,6 +1,6 @@
-import type { BarcodeOptions } from '../../types'
-import { loadBwip, loadedBwipModule, resolveBarcode, toBwipOptions } from '../../editor/barcode'
-import { isSquareMatrixCode } from '../../editor/barcodeTypes'
+import type { BarcodeObj, BarcodeOptions } from '../../types'
+import { cachedQrModules, qrModuleGrid, renderBarcodeCanvasAtDpi, loadBwip, loadedBwipModule, resolveBarcode, toBwipOptions } from '../../editor/barcode'
+import { dmVersionToSize, isSquareMatrixCode } from '../../editor/barcodeTypes'
 
 type BwipModule = Awaited<ReturnType<typeof loadBwip>>
 
@@ -18,6 +18,21 @@ function qrModules(bwip: BwipModule, symbology: string, text: string, bo?: Barco
   } catch {
     return null
   }
+}
+
+// Fixed square symbols depend on the record. Rectangular symbols are sized
+// by BWIPP from their height, independently of the X-size dropdown.
+export async function dmFrameModuleDots(bar: BarcodeObj, text: string, dpi: number): Promise<number | null> {
+  const bo = bar.barcodeOptions
+  if (!isSquareMatrixCode('datamatrix', bo)) {
+    const size = dmVersionToSize(bo?.dmVersion)
+    if (!size) return null
+    const [rows, cols] = size.split('x').map(Number)
+    const result = await renderBarcodeCanvasAtDpi({ ...bar, reductionMm: 0 }, text, dpi)
+    return Math.max(1, Math.round(Math.min(result.symbolWidthPx / cols, result.symbolHeightPx / rows)))
+  }
+  const modules = cachedQrModules('datamatrix', text, bo) ?? qrModules(await loadBwip(), 'datamatrix', text, bo)
+  return modules ? qrModuleGrid(modules, bar.w, bar.h, dpi / 25.4).moduleDots : null
 }
 
 function computeSide(bwip: BwipModule, symbology: string, text: string, bo: BarcodeOptions | undefined, dpi: number): number | null {

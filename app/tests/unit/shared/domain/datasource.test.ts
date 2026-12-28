@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Dataset, SerialSource } from '@shared/domain/datasource'
-import { advanceSerial, applyObjectFormat, resolveSourceText } from '@shared/domain/datasource'
+import { advanceSerial, applyObjectFormat, parseSerialKeyboardInitial, resolveSourceText } from '@shared/domain/datasource'
 import { dataCtx } from '../../../helpers/factories'
 
 const inventory: Dataset = {
@@ -52,13 +52,45 @@ describe('serial source', () => {
     expect((advanceSerial(source, { labels: 4, records: 2 }) as SerialSource).current).toBe(1)
   })
 
-  it('advances by physical labels for label basis and by records for record basis', () => {
+  it('advances by logical print quantity for both repeat bases', () => {
     const labelBasis = { kind: 'serial' as const, prefix: '', start: 1, step: 1, digits: 3, current: 1, repeat: 2, repeatBasis: 'label' as const }
-    // 4 张标签、2 条记录、每 2 张标签进 1 → 进 2。
-    expect((advanceSerial(labelBasis, { labels: 4, records: 2 }) as SerialSource).current).toBe(3)
+    // 逻辑打印数量 2、每 2 张进 1 → 进 1（单签拷贝不推进）。
+    expect((advanceSerial(labelBasis, { labels: 4, records: 2 }) as SerialSource).current).toBe(2)
     const recordBasis = { ...labelBasis, repeatBasis: 'record' as const }
-    // 记录基准：按 2 条记录进 2。
-    expect((advanceSerial(recordBasis, { labels: 4, records: 2 }) as SerialSource).current).toBe(3)
+    expect((advanceSerial(recordBasis, { labels: 4, records: 2 }) as SerialSource).current).toBe(2)
+  })
+
+  it('单签拷贝共享同一个序列号，打印后只按打印数量推进', () => {
+    const source = { kind: 'serial' as const, prefix: '', start: 1, step: 1, digits: 3, current: 1, repeat: 1, repeatBasis: 'record' as const }
+    expect(resolveSourceText(source, dataCtx({ labelIndex: 1, logicalLabelIndex: 0 }))).toBe('001')
+    expect(resolveSourceText(source, dataCtx({ labelIndex: 2, logicalLabelIndex: 0 }))).toBe('001')
+    expect((advanceSerial(source, { labels: 2, records: 1 }) as SerialSource).current).toBe(2)
+    expect(resolveSourceText(source, dataCtx({ labelIndex: 1, logicalLabelIndex: 0 }))).toBe('001')
+    expect(resolveSourceText(source, dataCtx({ labelIndex: 2, logicalLabelIndex: 1 }))).toBe('002')
+    const afterTwo = advanceSerial(source, { labels: 2, records: 2 }) as SerialSource
+    expect(afterTwo.current).toBe(3)
+    expect(resolveSourceText(afterTwo, dataCtx({ labelIndex: 1, logicalLabelIndex: 0 }))).toBe('003')
+  })
+
+  it('序列号增量自然进位，减量下溢按位数回绕且不出负数（数字/字母同理）', () => {
+    const inc = { kind: 'serial' as const, prefix: '', start: 999, step: 1, digits: 3, current: 999, padZero: true }
+    expect(resolveSourceText(inc, dataCtx({ labelIndex: 1 }))).toBe('999')
+    expect(resolveSourceText(inc, dataCtx({ labelIndex: 2 }))).toBe('1000')
+    const dec = { kind: 'serial' as const, prefix: '', start: 1, step: -1, digits: 3, current: 1, padZero: true }
+    expect(resolveSourceText(dec, dataCtx({ labelIndex: 1 }))).toBe('001')
+    expect(resolveSourceText(dec, dataCtx({ labelIndex: 2 }))).toBe('000')
+    expect(resolveSourceText(dec, dataCtx({ labelIndex: 3 }))).toBe('999')
+    expect(resolveSourceText(dec, dataCtx({ labelIndex: 4 }))).toBe('998')
+    const letters = { kind: 'serial' as const, prefix: '', start: 1, step: -1, digits: 1, current: 1, charset: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' }
+    expect(resolveSourceText(letters, dataCtx({ labelIndex: 1 }))).toBe('A')
+    expect(resolveSourceText(letters, dataCtx({ labelIndex: 2 }))).toBe('Z')
+    expect(resolveSourceText(letters, dataCtx({ labelIndex: 3 }))).toBe('Y')
+    const hex = { kind: 'serial' as const, prefix: '', start: 15, step: 1, digits: 1, current: 15, charset: '0123456789ABCDEF' }
+    expect(resolveSourceText(hex, dataCtx({ labelIndex: 1 }))).toBe('F')
+    expect(resolveSourceText(hex, dataCtx({ labelIndex: 2 }))).toBe('10')
+    const hexDec = { ...hex, start: 0, current: 0, step: -1, digits: 2 }
+    expect(resolveSourceText(hexDec, dataCtx({ labelIndex: 1 }))).toBe('00')
+    expect(resolveSourceText(hexDec, dataCtx({ labelIndex: 2 }))).toBe('FF')
   })
 
   it('accepts initial values from keyboard or a database field', () => {
@@ -72,7 +104,17 @@ describe('serial source', () => {
       initialValueSource: 'keyboard' as const,
       initialValueField: '批号'
     }
-    expect(resolveSourceText(keyboard, dataCtx({ keyboardValues: { 批号: '12' } }))).toBe('012')
+    // 键盘输入的长度决定显示位数：输入 12（不是 012）→ 12、13、14。
+    expect(resolveSourceText(keyboard, dataCtx({ labelIndex: 1, keyboardValues: { 批号: '12' } }))).toBe('12')
+    expect(resolveSourceText(keyboard, dataCtx({ labelIndex: 2, keyboardValues: { 批号: '12' } }))).toBe('13')
+    expect(resolveSourceText(keyboard, dataCtx({ labelIndex: 3, keyboardValues: { 批号: '12' } }))).toBe('14')
+    expect(resolveSourceText({ ...keyboard, charset: '0123456789' }, dataCtx({ keyboardValues: { 批号: '0012' } }))).toBe('0012')
+    expect(parseSerialKeyboardInitial({ charset: '0123456789' }, '1A').ok).toBe(false)
+    // 打印后从键盘输入 12 继续推进并保留输入位数：下次初始值 13（不是 000 + 1 = 001）。
+    const afterPrint = advanceSerial(keyboard, { labels: 1, records: 1 }, dataCtx({ keyboardValues: { 批号: '12' } })) as typeof keyboard
+    expect(afterPrint.current).toBe(13)
+    expect(afterPrint.digits).toBe(2)
+    expect(resolveSourceText(afterPrint, dataCtx())).toBe('13')
 
     const database = {
       kind: 'serial' as const,

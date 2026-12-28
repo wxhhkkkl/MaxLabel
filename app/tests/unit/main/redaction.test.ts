@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { redactTemplateJson } from '@main/ipc/validation'
+import { MAX_TEMPLATE_BYTES, redactTemplateJson } from '@main/ipc/validation'
 import { redactDocumentSecrets } from '@shared/domain/document'
 
 const doc = {
@@ -11,6 +11,23 @@ const doc = {
 }
 
 describe('template redaction', () => {
+  it('removes credentials in nested groups without modifying the open document', () => {
+    const nested = { objects: [{ type: 'group', children: [{ type: 'group', children: doc.objects }] }] }
+    for (const safe of [redactDocumentSecrets(nested as never), JSON.parse(redactTemplateJson(JSON.stringify(nested)))]) {
+      expect(safe.objects[0].children[0].children).toEqual([{ id: 'r1', type: 'rfid', name: 'RFID' }, doc.objects[1]])
+    }
+    expect(doc.objects[0].killPwd).toBe('5678')
+  })
+
+  it('checks UTF-8 bytes and avoids growing a readable compact file past the read limit', () => {
+    const data = '标'.repeat(Math.floor(MAX_TEMPLATE_BYTES / 3))
+    expect(() => redactTemplateJson(JSON.stringify({ data }))).toThrow(/16 MiB/)
+    const compact = JSON.stringify({ data: data.slice(5) })
+    const saved = redactTemplateJson(compact)
+    expect(Buffer.byteLength(saved)).toBeLessThanOrEqual(MAX_TEMPLATE_BYTES)
+    expect(JSON.parse(saved).data.length).toBe(data.length - 5)
+  })
+
   it('strips database and RFID secrets before persistence', () => {
     const safe = redactDocumentSecrets(doc as never) as unknown as typeof doc
     expect(safe.connections.db).toEqual({ host: 'db.local' })

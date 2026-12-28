@@ -27,4 +27,8 @@ describe('mall IPC contract', () => {
     expect(IPC_CHANNELS.mallSharedList).toBe('mall:shared-list')
     expect(IPC_CHANNELS.mallOpen).toBe('mall:open')
   })
+
+  it('pushes a kicked-session notice from main to the renderer', () => {
+    expect(IPC_CHANNELS.mallKicked).toBe('mall:kicked')
+  })
 })
