@@ -1,6 +1,6 @@
 # MaxLabel Win7 32 位分支（legacy/win7-32）
 
-该分支从 `main` 的 `d25d31c`（1.2.5）拉出，当前版本 1.4.6，目标是 Windows 7 SP1 32 位。
+该分支从 `main` 的 `d25d31c`（1.2.5）拉出，当前版本 1.5.1，目标是 Windows 7 SP1 32 位。
 它**不包含**主线工作区里尚未提交的条码/对比修复；这些改动合并进 `main` 后再同步本分支。
 
 ## 产品身份（与主线共存）
@@ -31,6 +31,7 @@
 - 打印枚举/队列/加密狗：`Get-Printer`/`Get-CimInstance`/`Get-PnpDevice`/`ConvertTo-Json` 改为 Win7 可用的 `Get-WmiObject` + 制表符文本；USB 队列创建在 Win7 用 `printui.dll,PrintUIEntry`，Win8+ 仍优先 WMI/PrintUI 兼容路径。
 - 驱动打印默认使用 ia32 原生 GDI 核心，直接打开指定的队列。准备阶段限时 8 秒，确认尚未授权提交时可回退 Chromium。授权后结果未知时须核对队列，禁止自动补打。
 - userData 显式隔离到 `%APPDATA%\MaxLabelWin7`，测试时尊重 `APPDATA` 临时目录。
+- Virbox 精锐5 加密狗原生运行时按打包架构选择：ia32 使用 SDK `x86` DLL 与 32 位 `MaxLabelDongle.dll`。
 
 ## 构建
 
@@ -48,7 +49,7 @@ npx electron-builder --win nsis --ia32 --publish never --config.forceCodeSigning
 
 产物：
 
-- `app/release-win7/MaxLabel-Win7-Setup-1.4.6.exe`（ia32）
+- `app/release-win7/MaxLabel-Win7-Setup-1.5.1.exe`（ia32）
 - `app/release-win7/latest.yml`（对应 `/updates/win7/`）
 - `app/release-win7/win-ia32-unpacked/`（可独立启动）
 
