@@ -22,6 +22,9 @@ export interface DocTab {
   key: string
   title: string
   doc: LabelDoc
+  /** Local queue alias or fallback, never serialized into the template. */
+  localPrinter?: { original: LabelDoc['printer']; resolved: LabelDoc['printer']; unavailable?: string }
+  diskVersion?: string
   selectedId: string | null
   /** 当前活动图层（019）；缺省/null 时按默认图层处理 */
   activeLayerId?: string | null

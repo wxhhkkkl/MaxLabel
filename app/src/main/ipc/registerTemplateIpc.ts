@@ -1,7 +1,7 @@
 import { app, dialog, ipcMain as electronIpcMain, type BrowserWindow } from 'electron'
 import { existsSync } from 'fs'
 import { mkdir, readdir, rename, rm, stat, writeFile } from 'fs/promises'
-import { randomUUID } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
 import { basename, dirname, isAbsolute, join, resolve } from 'path'
 import { MAX_TEMPLATE_BYTES, readBoundedFile, redactTemplateJson, validateTemplatePath } from './validation'
 import { decodeTemplateContent } from './lsdxEncoding'
@@ -23,10 +23,20 @@ function templatesDir(): string {
   return join(app.getPath('userData'), 'templates')
 }
 
-async function atomicWriteText(path: string, content: string): Promise<void> {
+function diskVersion(content: string | Buffer): string {
+  return createHash('sha256').update(content).digest('hex')
+}
+
+async function atomicWriteText(path: string, content: string, expectedVersion?: string): Promise<void> {
   const temporary = `${path}.${randomUUID()}.tmp`
   try {
     await writeFile(temporary, content, 'utf-8')
+    if (expectedVersion !== undefined) {
+      const current = await readBoundedFile(path, MAX_TEMPLATE_BYTES)
+      if (diskVersion(current) !== expectedVersion) {
+        throw Object.assign(new Error('模板文件已在外部修改'), { messageKey: 'error.templateConflict' })
+      }
+    }
     await rename(temporary, path)
   } finally {
     await rm(temporary, { force: true }).catch(() => {})
@@ -101,7 +111,7 @@ export function registerTemplateIpc(getWindow: () => BrowserWindow | null, args 
       await grantTemplateDirectory(result.filePaths[0])
       const filePath = await assertPathAccess(result.filePaths[0], 'read')
       const content = decodeTemplateContent(await readBoundedFile(filePath, MAX_TEMPLATE_BYTES), filePath)
-      return { canceled: false, filePath, content }
+      return { canceled: false, filePath, content, diskVersion: diskVersion(content) }
     } catch (error) {
       return { canceled: false, message: String((error as { message?: string }).message ?? error), messageKey: 'error.template' }
     }
@@ -110,19 +120,21 @@ export function registerTemplateIpc(getWindow: () => BrowserWindow | null, args 
   ipcMain.handle('template:openPath', async (_event, filePath: string) => {
     try {
       const path = await assertPathAccess(resolve(validateTemplatePath(filePath)), 'read')
-      return { ok: true, filePath: path, content: decodeTemplateContent(await readBoundedFile(path, MAX_TEMPLATE_BYTES), path) }
+      const content = decodeTemplateContent(await readBoundedFile(path, MAX_TEMPLATE_BYTES), path)
+      return { ok: true, filePath: path, content, diskVersion: diskVersion(content) }
     } catch (error) {
       return { ok: false, message: String((error as { message?: string }).message ?? error), messageKey: 'error.template' }
     }
   })
 
-  ipcMain.handle('template:saveTo', async (_event, filePath: string, json: string) => {
+  ipcMain.handle('template:saveTo', async (_event, filePath: string, json: string, expectedVersion?: string) => {
     try {
       assertEditable()
       const path = await assertPathAccess(resolve(validateTemplatePath(filePath)), 'write')
       await ensureDirectory(dirname(path))
-      await atomicWriteText(path, redactTemplateJson(json))
-      return { ok: true, filePath: path }
+      const content = redactTemplateJson(json)
+      await atomicWriteText(path, content, expectedVersion)
+      return { ok: true, filePath: path, diskVersion: diskVersion(content) }
     } catch (error) {
       return { ok: false, message: String((error as { message?: string }).message ?? error), messageKey: errorMessageKey(error, 'error.template') }
     }

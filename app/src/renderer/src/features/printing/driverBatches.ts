@@ -17,7 +17,7 @@ const BATCH_SHEETS = 100
  * A single large sheet can exceed the target, subject to the transport's hard limits.
  */
 export async function streamDriverBatches(input: {
-  sheets: Iterable<DriverSheet>
+  sheets: Iterable<DriverSheet> | AsyncIterable<DriverSheet>
   native: boolean
   buildNative: (sheet: DriverSheet) => Promise<GdiPrintJob>
   render: (sheet: DriverSheet) => Promise<DriverPrintPage>
@@ -58,7 +58,7 @@ export async function streamDriverBatches(input: {
     return true
   }
 
-  for (const sheet of input.sheets) {
+  for await (const sheet of input.sheets) {
     input.checkActive()
     if (native) {
       const job = await input.buildNative(sheet)

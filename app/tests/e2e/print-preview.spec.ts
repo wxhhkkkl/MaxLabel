@@ -119,7 +119,11 @@ test('submits through the normal print workflow when printing from preview', asy
   try {
     await openFixture(launched.window)
     await launched.app.evaluate(({ ipcMain }) => {
-      for (const channel of ['print-label', 'print:command']) {
+      ipcMain.removeHandler('printers:list')
+      ipcMain.handle('printers:list', () => ({
+        ok: true, printers: [{ name: 'Preview test', displayName: 'Preview test', status: 0, isDefault: true }]
+      }))
+      for (const channel of ['print-label', 'print:command', 'print:gdi']) {
         ipcMain.removeHandler(channel)
         ipcMain.handle(channel, () => ({ ok: true, status: 'accepted' }))
       }

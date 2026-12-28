@@ -11,7 +11,23 @@ import { buildPrintPlan } from '@shared/print/plan'
 import { persistPrintedKeyboardHints } from '@/features/printing/printJob'
 import { filterNativeOutputScene, resolvePrintJob, resolvePrintPageScene, resolvePrintPlanPageScene, resolvePrintScene, type PrintScriptState } from '@shared/print/scene'
 import { dataCtx, printerConfig, sampleDoc } from '../../../helpers/factories'
-import { textObject } from '../../../helpers/color'
+import { imageObject, textObject } from '../../../helpers/color'
+import { materializeScenePrimitive } from '@shared/print/scene'
+
+it('cycles directory images across copies, columns and batch boundaries', () => {
+  const doc = sampleDoc({ objects: [imageObject({ y: 2, src: '', imgType: 'directory', linkPath: 'pics' })] })
+  const plan = buildPrintPlan({ test: false, requestedCount: 3, recordStart: 0, cellsPerPage: 2, defaultCopies: 2 })
+  const layout = { cols: 2, rows: 1, colGapMm: 0, rowGapMm: 0 }
+  const imageDirectories = new Map([['pics', ['1.png', '2.png', '10.png']]])
+  const files = plan.pages.flatMap(page => {
+    const job = resolvePrintJob(doc, dataCtx(), layout, { ...plan, pages: [page] }, { imageDirectories })
+    return job.pages[0].scene.primitives.map(primitive => {
+      const image = materializeScenePrimitive(primitive)
+      return image.type === 'image' && image.imgType === 'link' && image.linkPath
+    })
+  })
+  expect(files).toEqual(['1.png', '2.png', '10.png', '1.png', '2.png', '10.png'])
+})
 
 const records: Dataset = { name: 'sku', columns: ['code'], rows: [['A'], ['B'], ['C']] }
 const recordPlanInput = { test: false, requestedCount: 3, recordStart: 0, cellsPerPage: 1, defaultCopies: 1, dataset: records }

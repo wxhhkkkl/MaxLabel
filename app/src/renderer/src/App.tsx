@@ -68,6 +68,7 @@ import { advanceDocumentSerials, createPrintContext, persistPrintedKeyboardHints
 import { nextStartLabelAfterPrint } from './features/printing/startSlot'
 import { serialBumpFor } from './features/printing/entitlementPrint'
 import { useAppShortcuts } from './features/commands/useAppShortcuts'
+import { HanxinKeys } from './dialogs/HanxinKeys'
 import { buildAppMenus, type EditorTool } from './features/commands/appMenus'
 import { normalizeDocument, redactDocumentSecrets } from '../../shared/domain'
 import { elementEditModeOnOpen, setOpenElement, withElementEditMarker, type ElementEditMode } from '../../shared/domain/elementEditPolicy'
@@ -101,7 +102,8 @@ import { hasDefaultPrinterPreference, readDefaultPrinter, writeDefaultPrinter } 
 import { builtInPrinterValue, installedBuiltInPrinters, printerBrandOf } from './features/shell/installedPrinters'
 import { pruneUnavailablePrinter } from './features/shell/templatePrinter'
 import { loadPorts } from './features/shell/portsCache'
-import { loadPrinterList } from './features/shell/printerCache'
+import { serialWriteback } from './features/printing/serialWriteback'
+import { loadPrinterList, onPrinterListChanged, peekPrinterList } from './features/shell/printerCache'
 import { defaultNewLabelPort } from '../../shared/domain/printer'
 import { printJobJournal } from './features/printing/printJobJournal'
 import type { RecoverablePrintJob } from '../../shared/ipcContract'
@@ -147,26 +149,10 @@ function openCloud(language: Language, onError?: (message: string) => void): voi
   }).catch((error) => onError?.(translate(language, 'status.cloudWindowOpenFailedDetail', { message: localizeErrorText(language, error instanceof Error ? error.message : String(error)) })))
 }
 
-/** 打开 MaxLabelMall 门面站窗口（设置里未配置商城地址时给出可见提示）。 */
-/**
- * 打开模板时：原模板绑定的打印机在本机不存在 → 丢掉整份打印机配置，改用当前默认打印机。
- * 直连端口没有打印机名，不属于这条规则。
- */
-async function withAvailablePrinter(doc: LabelDoc): Promise<LabelDoc> {
+async function prepareOpenedTemplate(doc: LabelDoc): Promise<LabelDoc> {
   await optimizeDocumentImages(doc)
-  const name = doc.printer?.printerName?.trim()
-  if (!doc.printer || !name) return doc
-  let systemPrinters: Array<{ name?: string; displayName?: string }> = []
-  try {
-    systemPrinters = (await loadPrinterList()).printers
-  } catch {
-    // 枚举失败时按“本机没有”处理：宁可回退默认打印机，也不要绑定一个可能打不开的队列。
-  }
-  return pruneUnavailablePrinter(doc, {
-    builtInNames: installedBuiltInPrinters().map((entry) => entry.name),
-    systemPrinters,
-    defaultPrinter: readDefaultPrinter()
-  })
+  if (doc.printer?.port.type === 'driver' && doc.printer.printerName?.trim()) await loadPrinterList()
+  return doc
 }
 
 function openMallStore(options: AppOptions, onError?: (message: string) => void, path = '/mall'): void {
@@ -185,6 +171,7 @@ interface PrintSelection {
 }
 
 export default function App() {
+  const [hanxinKeysOpen, setHanxinKeysOpen] = useState(false)
   useNumericInputDraft()
   const { tabs, setTabs, tabsRef, active, setActive, activeTab: activeDocumentTab, isStart, patchTab, patchDocument: patchDocumentBase, setActiveDoc } = useDocumentWorkspace()
   const [options, setOptions] = useState<AppOptions>(() => loadOptions())
@@ -406,7 +393,7 @@ export default function App() {
   const [contextMenu, setContextMenu] = useState<{ visible: boolean; x: number; y: number; hasSelection: boolean; selectionCount: number } | null>(null)
   const beginAsyncOperation = useAsyncOperation()
   const activeOperationRef = useRef<{ id: number; isCurrent: () => boolean; cancel: () => void } | null>(null)
-  const printFromPreviewRef = useRef<(tab: DocTab, firstCopies?: number) => void>(() => {})
+  const printFromPreviewRef = useRef<(tab: DocTab, selection: PrintSelection) => void>(() => {})
   // The tab whose print/preview/export is running, so closing it can release the scale port.
   const activeOperationTabRef = useRef<string | null>(null)
   const { run: runPrint, cancel: cancelPrintWorkflow } = usePrintWorkflow(beginAsyncOperation)
@@ -540,18 +527,24 @@ export default function App() {
   // 程序标题栏：产品名 + 激活状态 + 版本 + 登录状态 + 当前文档（帮助 interface_interface.html 元素 1）。
   useWindowTitle({
     activated: Boolean(licenseState?.active),
+    signedIn: Boolean(mallMember) || cloudSignedIn || entitlement.source === 'member' || entitlement.source === 'member+dongle',
+    donglePresent: entitlement.dongle.present,
     loginEmail: titleAccount(mallMember, cloudEmail),
     documentTitle: isStart || !activeDocumentTab ? null : activeDocumentTab.title,
     language: options.language
   })
   const defaultPrinter = useMemo(() => readDefaultPrinter(), [])
-  const printer = doc?.printer ?? defaultPrinter
+  const binding = activeDocumentTab?.localPrinter
+  const local = binding && binding.original === doc?.printer ? binding : undefined
+  const printer = local?.resolved ?? doc?.printer ?? defaultPrinter
+  const queueNotice = local?.unavailable ? tr('print.temporaryPrinter', { name: local.unavailable }) : ''
   const printSelectionRef = useRef({ activeDocumentTab, printer })
   printSelectionRef.current = { activeDocumentTab, printer }
   // 「文件 → 打印」对话框里的「打印机 名称 / 位置」：真机显示的是**系统打印机名 + 它的端口**
   // （`parity/reference/labelshop/probe-63-30-print-dialog.png`：`Microsoft Print to PDF` / `PORTPROMPT:`）。
   // 端口来自主进程的 `Win32_Printer.PortName`（见 `printers:list`），不在这里编造。
   const [systemPrinters, setSystemPrinters] = useState<Array<{ name: string; displayName: string; port?: string; isDefault?: boolean }>>([])
+  useEffect(() => onPrinterListChanged(setSystemPrinters), [])
   const refreshSystemPrinters = useCallback(() => {
     loadPrinterList(true)
       .then((result) => { setSystemPrinters(result.printers) })
@@ -1136,7 +1129,7 @@ export default function App() {
     await settled
   }, [options.language, tr])
 
-  const openDoc = useCallback((d: LabelDoc, title?: string, path?: string, cloudOrigin?: CloudOrigin) => {
+  const openDoc = useCallback((d: LabelDoc, title?: string, path?: string, cloudOrigin?: CloudOrigin, diskVersion?: string) => {
     const pendingOwner = path && pendingSavePathsRef.current.get(canonicalDocumentPath(path))
     if (pendingOwner && tabsRef.current.some((tab) => tab.key === pendingOwner)) {
       setActive(pendingOwner)
@@ -1154,13 +1147,23 @@ export default function App() {
       ? withElementEditMarker(d, { cloudScope: cloudOrigin.scope, cloudCanEdit: cloudOrigin.canEdit })
       : d
     const safeDocument = redactDocumentSecrets(normalizeDocument(marked))
+    const fallback = readDefaultPrinter()
+    const resolved = pruneUnavailablePrinter(safeDocument, {
+      builtInNames: installedBuiltInPrinters().map(entry => entry.name),
+      systemPrinters: peekPrinterList()?.printers ?? [],
+      defaultPrinter: fallback
+    })
+    const localPrinter = resolved === safeDocument ? undefined : {
+      original: safeDocument.printer, resolved: resolved.printer,
+      unavailable: resolved.printer === fallback ? safeDocument.printer?.printerName : undefined
+    }
     const elementEditMode: ElementEditMode = elementEditModeOnOpen(safeDocument, {
       cloudScope: cloudOrigin?.scope,
       cloudCanEdit: cloudOrigin?.canEdit
     })
     const key = uid()
     const name = title ?? safeDocument.name ?? tr('common.untitledLabel')
-    setTabs((ts) => [...ts, { key, title: name, doc: safeDocument, selectedId: null, count: 1, copies: 1, datasetName: '', zoom: 1, tool: 'select', recordIdx: 0, startLabel: 1, path, ...(cloudOrigin ? { cloudOrigin } : {}), elementEditMode, dirty: false, revision: 0 }])
+    setTabs((ts) => [...ts, { key, title: name, doc: safeDocument, localPrinter, diskVersion, selectedId: null, count: 1, copies: 1, datasetName: '', zoom: 1, tool: 'select', recordIdx: 0, startLabel: 1, path, ...(cloudOrigin ? { cloudOrigin } : {}), elementEditMode, dirty: false, revision: 0 }])
     setActive(key)
     setSelectedIn(key, null)
     // 原版 的“最近的文件”只记录已打开/保存的文件；新建的未命名文档不进入该列表。
@@ -1177,7 +1180,7 @@ export default function App() {
       const kind = cloudContentKind(content, name)
       if (kind === 'lsdx') {
         const imported = await importLsdx(content, name ?? '导入模板.lsdx', {})
-        const loaded = await withAvailablePrinter(imported.doc)
+        const loaded = await prepareOpenedTemplate(imported.doc)
         openDoc(loaded, loaded.name, undefined, cloudOrigin)
         setModal(null)
         setStatus(tr('status.cloudTemplateLoaded', { name: loaded.name }))
@@ -1188,7 +1191,7 @@ export default function App() {
         setStatus(tr('status.archiveNotEditable'))
         return
       }
-      const loaded = await withAvailablePrinter(fromDocJson(content))
+      const loaded = await prepareOpenedTemplate(fromDocJson(content))
       openDoc(loaded, loaded.name, undefined, cloudOrigin)
       setModal(null)
       setStatus(tr('status.cloudTemplateLoaded', { name: loaded.name }))
@@ -1280,7 +1283,7 @@ export default function App() {
     setOpenError(message)
   }
 
-  const openLocalContent = async (filePath: string, content: string, recent = false) => {
+  const openLocalContent = async (filePath: string, content: string, recent = false, diskVersion?: string) => {
     const isLsdx = filePath.toLowerCase().endsWith('.lsdx') || looksLikeLsdx(content)
     let d: LabelDoc
     let warnings: string[] = []
@@ -1292,13 +1295,13 @@ export default function App() {
       d = resolveDocumentImagePaths(fromDocJson(content), filePath)
     }
     if (!d || typeof d.widthMm !== 'number' || !Array.isArray(d.objects)) throw new Error(tr('error.invalidTemplate'))
-    const ready = await withAvailablePrinter(d)
+    const ready = await prepareOpenedTemplate(d)
     // 文档里仍是默认「未命名标签」时，页签用本地文件的模板名。
     const title = storedTemplateName(ready.name, filePath, tr('common.untitledLabel'))
     openDoc(
       ready,
       title,
-      isLsdx ? undefined : filePath
+      isLsdx ? undefined : filePath, undefined, isLsdx ? undefined : diskVersion
     )
     if (isLsdx && filePath) addRecent(title, filePath)
     setStatus(tr(recent ? 'status.recentOpened' : 'status.opened', { path: filePath }) + (warnings.length ? tr(recent ? 'status.recentWarningsInline' : 'status.openWarningsInline', { count: warnings.length }) : ''))
@@ -1314,7 +1317,7 @@ export default function App() {
       if (r.canceled) return
       if (!r.content) throw new Error(localizeIpcMessage(options.language, { message: r.message ?? '', messageKey: r.messageKey }) || tr('error.templateRead'))
       setOpeningFile(r.filePath ?? '')
-      await openLocalContent(r.filePath ?? '', r.content)
+      await openLocalContent(r.filePath ?? '', r.content, false, r.diskVersion)
     } catch (err) {
       showOpenError(err)
     } finally {
@@ -1491,7 +1494,10 @@ export default function App() {
           const saveDoc = restrictedSave && !Array.isArray(current.doc.openObjectIds)
             ? { ...current.doc, openObjectIds: [] as string[] }
             : current.doc
-          const result = await window.maxlabel.saveTemplateTo(path, toMsdxForLocalSave({ ...saveDoc, name: savedName }, { targetPath: path, cloudImageLinks }))
+          const result = await window.maxlabel.saveTemplateTo(path,
+            toMsdxForLocalSave({ ...saveDoc, name: savedName }, { targetPath: path, cloudImageLinks }),
+            sameLocation ? current.diskVersion : undefined)
+          if (result.messageKey === 'error.templateConflict') throw new Error(tr('error.templateConflict'))
           if (result.messageKey === 'error.fileAccess' && sameLocation) return 'reauthorize'
           const fp = savedTemplatePath(result)
           if (!fp) return false
@@ -1500,7 +1506,7 @@ export default function App() {
             ...latest,
             title: savedName,
             doc: { ...latest.doc, name: savedName },
-            path: fp, cloudOrigin: undefined, cloudImageLinks,
+            path: fp, diskVersion: result.diskVersion, cloudOrigin: undefined, cloudImageLinks,
             dirty: latest.revision === current.revision ? false : latest.dirty
           }))
           setStatus(tr('status.saved', { path: fp }))
@@ -1577,7 +1583,7 @@ export default function App() {
       if (!r.ok || !r.content) {
         throw new Error(localizeIpcMessage(options.language, { message: r.message ?? '', messageKey: r.messageKey }) || tr('common.fileNotFound'))
       }
-      await openLocalContent(r.filePath ?? path, r.content, recent)
+      await openLocalContent(r.filePath ?? path, r.content, recent, r.diskVersion)
     } catch (err) {
       showOpenError(err, recent)
     } finally {
@@ -1607,12 +1613,12 @@ export default function App() {
         }
         const d = resolveDocumentImagePaths(fromDocJson(r.content), item.path)
         if (!d || typeof d.widthMm !== 'number' || !Array.isArray(d.objects)) throw new Error(tr('error.invalidTemplate'))
-        const ready = await withAvailablePrinter(d)
+        const ready = await prepareOpenedTemplate(d)
         const title = storedTemplateName(ready.name, item.path || item.name, tr('common.untitledLabel'))
         openDoc(
           ready,
           title,
-          item.path
+          item.path, undefined, r.diskVersion
         )
         setModal(null)
         setStatus(tr('status.libraryOpened', { name: title }))
@@ -1722,7 +1728,7 @@ export default function App() {
 
   // ---------- 打印 ----------
   /** @param countOverride 打印对话框「预览」传自己的打印数量；停靠面板「预览」不传，沿用面板的打印数量。 */
-  const handlePreview = async (countOverride?: number) => {
+  const handlePreview = async (countOverride?: number, recordIndices?: number[]) => {
     if (!doc || !activeTab) return
     // 所有者拍板：内置驱动打印机也允许预览（原版是禁用的）；预览用同一套渲染链路，
     // 只是最终纸上效果仍以打印机固件为准。
@@ -1747,6 +1753,7 @@ export default function App() {
       autoCount: dbAdv.autoCount,
       advanced: dbAdv,
       firstCopies,
+      recordIndices,
       keyboardValues,
       allowScript,
       includeSuppressed: options.printNonPrintable,
@@ -1755,7 +1762,7 @@ export default function App() {
       setPreviewUrl,
       setBusy,
       setStatus,
-      onPrintRequested: () => printFromPreviewRef.current(previewTab, firstCopies),
+      onPrintRequested: () => printFromPreviewRef.current(previewTab, { firstCopies, recordIndices }),
       language: options.language
     })
     activeOperationRef.current = operation
@@ -1776,15 +1783,25 @@ export default function App() {
         return { ok: false, message: tr('status.templateModified') }
       }
       const next = advanceDocumentSerials(target.doc, cnt, target.datasetName, printKeyboardValuesRef.current)
+      const merge = serialWriteback(target.doc, next)
+      if (!merge) return { ok: true }
       patchDocument(tabKey, () => next, { bypassElementRestriction: true })
       rebaseHistory(tabKey, serialProgressRebaser(next))
       // 序列号回写：模板已有保存路径时，打印后自动静默保存（不弹对话框）
       const path = target.path ?? savePath
       if (!path) return { ok: true }
       try {
-        const result = await window.maxlabel.saveTemplateTo(path, toMsdxForLocalSave(next, { targetPath: path, cloudImageLinks: target.cloudImageLinks }))
+        const conflict = { ok: false, message: tr('error.templateConflict') }
+        if (!target.diskVersion || target.path !== path) return conflict
+        const disk = await window.maxlabel.openTemplatePath(path)
+        if (!disk.ok || !disk.content || disk.diskVersion !== target.diskVersion) return conflict
+        const merged = merge(disk.content)
+        if (!merged) return conflict
+        const result = await window.maxlabel.saveTemplateTo(path, merged, target.diskVersion)
         if (!result.ok) return { ok: false, message: localizeIpcMessage(options.language, { message: result.message ?? '', messageKey: result.messageKey }) || tr('error.diskSave') }
-        patchTab(tabKey, (tab) => tab.doc === next ? { ...tab, dirty: false } : tab)
+        patchTab(tabKey, (tab) => tab.path !== path ? tab : {
+          ...tab, diskVersion: result.diskVersion, dirty: tab.doc === next ? target.dirty : tab.dirty
+        })
         return { ok: true }
       } catch (error) {
         return { ok: false, message: localizedError(error) }
@@ -1804,7 +1821,7 @@ export default function App() {
         time: new Date().toISOString(), title: targetDoc.name, mode,
         count: summary.logicalCount, copies: summary.copies,
         physicalCount: summary.physicalCount, status: summary.status,
-        sentCount: summary.sentCount, test, printer: printerNameOf(printer), labelHeightMm: targetDoc.heightMm, dataSnapshot,
+        sentCount: summary.sentCount, test, printer: summary.resolvedPrinterName ?? printerNameOf(printer), labelHeightMm: targetDoc.heightMm, dataSnapshot,
         ...(summary.dataSnapshotTruncated ? { dataSnapshotTruncated: true } : {}),
         ...(options.mallBaseUrl
           ? { mall: { baseUrl: options.mallBaseUrl, tenantId: options.mallTenantId, enabled: true } }
@@ -2003,14 +2020,14 @@ export default function App() {
     requestPrint(test, countOverride, keyboardValues, selection)
   }
 
-  printFromPreviewRef.current = (previewTab, firstCopies) => {
+  printFromPreviewRef.current = (previewTab, selection) => {
     if (!doc || activeTab.key !== previewTab.key || activeTab.revision !== previewTab.revision ||
       activeTab.datasetName !== previewTab.datasetName || activeTab.recordIdx !== previewTab.recordIdx ||
       activeTab.copies !== previewTab.copies || activeTab.startLabel !== previewTab.startLabel) {
       setStatus(tr('print.preview.stale'))
       return
     }
-    handlePrintNow(false, previewTab.count, { firstCopies })
+    handlePrintNow(false, previewTab.count, selection)
   }
 
   const openPrintDialog = () => {
@@ -2178,6 +2195,7 @@ export default function App() {
 
   // ---------- 菜单与右键命令模型 ----------
   const menuModel = useMemo(() => buildAppMenus({
+    openHanxinKeys: () => setHanxinKeysOpen(true),
     language: options.language,
     isStart,
     active,
@@ -2669,6 +2687,7 @@ export default function App() {
                             applyDocument((d) => ({ ...d, printer: next }), { coalesceKey: 'printer' })
                           }}
                           effectivePrinter={printer}
+                          queueNotice={queueNotice}
                           onData={elementRestricted ? () => setStatus(tr('status.elementEditRestricted')) : () => setModal('data')}
                           onOpenLocate={() => setModal('locate')}
                           onOpenPrintDialog={openPrintDialog}
@@ -2696,7 +2715,7 @@ export default function App() {
       {showStatusBar && (
         <StatusBar
           status={status}
-          printerLabel={isStart ? tr('status.printer') : printer?.printerName?.trim() || tr('status.printer')}
+          printerLabel={isStart ? tr('status.printer') : printPrinterInfo.label}
           labelSpec={isStart || !activeDoc ? tr('status.paper') : labelSpecOf(activeDoc, options.language)}
           dbStatus={isStart ? tr('status.database') : dbStatus}
           cursor={cursor}
@@ -2724,6 +2743,7 @@ export default function App() {
         />
       )}
       {previewUrl && <PreviewModal url={previewUrl} label={`${activeDoc?.widthMm ?? 0} × ${activeDoc?.heightMm ?? 0} mm`} onClose={() => setPreviewUrl(null)} />}
+      {hanxinKeysOpen && <HanxinKeys onClose={() => setHanxinKeysOpen(false)} />}
       {modal === 'share' && activeDoc && <ShareTemplateDialog doc={activeDoc} context={shareContext(options)} onClose={() => setModal(null)} />}
       {keyboardDraft && <KeyboardInputModal labels={keyboardDraft.labels} placeholders={keyboardPlaceholders} serialCharsets={keyboardSerialCharsets} initial={keyboardValues} isTest={keyboardDraft.isTest} onClose={() => setKeyboardDraft(null)} onSubmit={handleKeyboardSubmit} onHelp={() => setContextHelp('source')} />}
       {renewNotice && <EnterpriseRenewNotice onClose={() => setRenewNotice(false)} />}
@@ -2812,7 +2832,7 @@ export default function App() {
         onOpenLib={openLibItem}
         onOpenJson={async (json, name) => {
           try {
-            const d = await withAvailablePrinter(fromDocJson(json))
+            const d = await prepareOpenedTemplate(fromDocJson(json))
             const title = storedTemplateName(d.name, name, tr('common.untitledLabel'))
             openDoc(d, title)
             setModal(null)
@@ -2844,10 +2864,10 @@ export default function App() {
         }}
         onKeyOrderSave={(order) => applyDocument((doc) => ({ ...doc, keyboardOrder: order }), { coalesceKey: 'keyboard-order' })}
         onLocate={setRecord}
-        onPreview={() => { if (!isStart && activeTab) void handlePreview(activeTab.count) }}
+        onPreview={(indices) => { if (!isStart && activeTab) void handlePreview(indices?.length ?? activeTab.count, indices) }}
         onTestPrint={() => { if (!isStart && activeTab) handlePrintNow(true) }}
         printTitle={activeTab?.title ?? activeDoc?.name ?? tr('common.untitledLabel')}
-        printPrinterLabel={isStart ? tr('status.printer') : printPrinterInfo.label}
+        printPrinterLabel={isStart ? tr('status.printer') : [printPrinterInfo.label, queueNotice].filter(Boolean).join(' · ')}
         printPrinterPosition={isStart ? '—' : printPrinterInfo.position}
         printCount={isStart ? 1 : Math.max(1, activeTab?.count ?? 1)}
         setPrintCount={(value) => { if (activeTab) patchTab(active, (tab) => ({ ...tab, count: value })) }}

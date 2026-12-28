@@ -3,7 +3,9 @@ import { buildResolvedCommands, type BuildResult } from '../../../../shared/prin
 import { nativeTextPrintEnabled } from '../../print/nativeText'
 import { printLayoutOf, singleLabelLayout } from '../../../../shared/print/layout'
 import { buildCompactPrintPlan, buildExecutablePrintPlan } from '../../../../shared/print/plan'
-import { resolvePrintJob } from '../../../../shared/print/scene'
+import { encryptedJob, encryptedScene, previewCiphertexts } from './hanxin'
+import { snapshotImageDirectories } from './imageDirectories'
+import { compilePrintTemplate, resolvePrintJob } from '../../../../shared/print/scene'
 import { layoutCount } from '../../rendering/pageLayout'
 import { pageSizeMm, renderLabelDataUrl } from '../../print/renderLabel'
 import { prepareBitmapsForPrintJob } from '../../print/bitmapSource'
@@ -27,6 +29,7 @@ export interface PrintPreviewInput {
   printer: PrinterConfig
   autoCount: boolean
   advanced: { copyField: boolean; copyFieldName: string; firstCopyAsk: boolean; dupcheck: boolean; currentOnly: boolean; updateSerial: boolean; rotate180?: boolean; printBorder?: boolean }
+  recordIndices?: number[]
   firstCopies?: number
   keyboardValues: Record<string, string>
   scaleValues?: Record<string, string[]>
@@ -78,11 +81,13 @@ export async function createPrintPreviewSession(input: PrintPreviewInput): Promi
   const sampledScaleValues = !input.scaleValues && hasWeighSources(doc, input.includeSuppressed)
     ? await resolveWeights(doc, { count: 1, language: input.language, signal: input.signal, includeSuppressed: input.includeSuppressed })
     : undefined
-  let requestedCount = input.advanced.currentOnly
-    ? 1
-    : input.autoCount && hasDb
-      ? Math.max(1, Math.ceil((datasetView.rows.length - tab.recordIdx) / datasetView.recordsPerLabel))
-      : Math.max(1, tab.count)
+  let requestedCount = input.recordIndices?.length
+    ? input.recordIndices.length
+    : input.advanced.currentOnly
+      ? 1
+      : input.autoCount && hasDb
+        ? Math.max(1, Math.ceil((datasetView.rows.length - tab.recordIdx) / datasetView.recordsPerLabel))
+        : Math.max(1, tab.count)
   const initialContext = createPrintContext({ doc, printer, copies: tab.copies, count: requestedCount, keyboardValues: input.keyboardValues, scaleValues: sampledScaleValues ?? input.scaleValues, recordIndex: tab.recordIdx, labelIndex: 1, datasetName: tab.datasetName, allowScript: input.allowScript })
   const beginContext = runGlobalScript(doc.globalScript, initialContext, 1)
   if (input.allowScript && doc.globalScript && beginContext.totalLabels <= 0) return emptySession(false)
@@ -92,6 +97,7 @@ export async function createPrintPreviewSession(input: PrintPreviewInput): Promi
     test: false,
     requestedCount,
     recordStart: tab.recordIdx,
+    recordIndices: input.recordIndices,
     dataset: datasetView.name ? {
       name: datasetView.name, columns: datasetView.columns, rows: datasetView.rows, recordsPerLabel: datasetView.recordsPerLabel
     } : undefined,
@@ -114,7 +120,10 @@ export async function createPrintPreviewSession(input: PrintPreviewInput): Promi
     : input.scaleValues
   const baseContext = createPrintContext({ doc, printer, copies: previewPages[0]?.copies ?? tab.copies, count: fullPlan.logicalLabelCount, keyboardValues: input.keyboardValues, scaleValues, recordIndex: firstCell.recordIndex, labelIndex: firstCell.labelIndex, datasetName: tab.datasetName, allowScript: input.allowScript, sharedVars: beginContext.sharedVars, scriptVars: beginContext.scriptVars })
   baseContext.totalLabels = fullPlan.physicalLabelCount
-  const resolvedJob = resolvePrintJob(doc, baseContext, layout, plan, { includeSuppressed: input.includeSuppressed, finishScript: !truncated })
+  const compiled = compilePrintTemplate(doc, { includeSuppressed: input.includeSuppressed })
+  const imageDirectories = await snapshotImageDirectories(compiled)
+  const resolvedJob = resolvePrintJob(doc, baseContext, layout, plan, { compiled, imageDirectories, includeSuppressed: input.includeSuppressed, finishScript: !truncated })
+  const previewCache = previewCiphertexts(tab.key)
   const renderDpi = printerCapabilities(printer).coordinateDpi
   const size = pageSizeMm(doc, layout)
   const cache = new Map<number, string>()
@@ -129,7 +138,7 @@ export async function createPrintPreviewSession(input: PrintPreviewInput): Promi
       if (existing) return existing
       if (input.signal?.aborted) throw new Error('预览已取消')
       // 预览不额外描标签轮廓，保持和实际内容一致的干净画面。
-      const dataUrl = await renderLabelDataUrl(doc, { dpi: renderDpi, printer, layout, scene: resolvedJob.pages[index].scene, includeSuppressed: input.includeSuppressed, outline: false, nativeText: nativeTextPrintEnabled() })
+      const dataUrl = await renderLabelDataUrl(doc, { dpi: renderDpi, printer, layout, scene: await encryptedScene(resolvedJob.pages[index].scene, previewCache), includeSuppressed: input.includeSuppressed, outline: false, nativeText: nativeTextPrintEnabled() })
       const bytes = encodedBytes(dataUrl)
       if (totalBytes + bytes > MAX_PREVIEW_DATA_BYTES) throw new Error(`预览数据超过 ${Math.round(MAX_PREVIEW_DATA_BYTES / 1024 / 1024)} MB，请缩小预览范围或降低打印分辨率`)
       totalBytes += bytes
@@ -190,7 +199,7 @@ export async function buildExportCommand(input: {
   const context = createPrintContext({ doc, printer, copies: 1, count: plan.logicalLabelCount, keyboardValues: input.keyboardValues, scaleValues, recordIndex: firstCell.recordIndex, labelIndex: firstCell.labelIndex, datasetName: tab.datasetName, allowScript: input.allowScript, sharedVars: beginContext.sharedVars, scriptVars: beginContext.scriptVars })
   context.totalLabels = plan.physicalLabelCount
   const resolvedJob = await prepareBitmapsForPrintJob(
-    resolvePrintJob(doc, context, layout, plan, { includeSuppressed: input.includeSuppressed }),
+    await encryptedJob(resolvePrintJob(doc, context, layout, plan, { includeSuppressed: input.includeSuppressed })),
     printer
   )
   const result = buildResolvedCommands(printer, {

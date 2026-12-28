@@ -329,7 +329,7 @@ export default function PrinterSettings({ printer, onClose, onSave, onHelp }: Pr
     <Modal
       // 真机标题 = **设备名 + `属性`**（`parity/reference/labelshop/probe-15-cloudbox-port.png`：
       // `Gprinter GPL-N (203 dpi) 属性`）。没有显式选打印机时回退到系统默认打印机名，不写死自造标题。
-      title={t('printer.title', { name: printer.printerName?.trim() || installedPrinters.find((item) => item.isDefault)?.displayName || installedPrinters[0]?.displayName || t('printer.default') })}
+      title={t('printer.title', { name: printer.printerName?.trim() || installedPrinters.find((item) => item.isDefault)?.displayName || t('printer.default') })}
       testId="printer-settings-dialog"
       onClose={onClose}
       width={660}

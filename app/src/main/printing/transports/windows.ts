@@ -252,23 +252,20 @@ export async function listWindowsPrinterFacts(): Promise<WindowsPrinterFacts> {
   if (process.platform !== 'win32') return { ports: {}, defaultName: '' }
   const script = [
     "$ErrorActionPreference='Stop'",
-    "$items = @(Get-CimInstance Win32_Printer | ForEach-Object { [pscustomobject]@{ name=$_.Name; port=$_.PortName; def=[bool]$_.Default } })",
-    "$items | ConvertTo-Json -Compress"
+    "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)",
+    // Older Windows 7 PowerShell has WMI but no CIM or ConvertTo-Json.
+    "if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) { $items = Get-CimInstance Win32_Printer } else { $items = Get-WmiObject Win32_Printer }",
+    "$items | ForEach-Object { [string]$_.Name + [char]9 + [string]$_.PortName + [char]9 + [string]$_.Default }"
   ].join('; ')
   try {
     const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { timeout: 15000, windowsHide: true, maxBuffer: 1024 * 1024 })
-    const parsed = JSON.parse(stdout.trim() || '[]') as unknown
-    const items = Array.isArray(parsed) ? parsed : [parsed]
     const ports: Record<string, string> = {}
     let defaultName = ''
-    for (const item of items) {
-      if (!item || typeof item !== 'object') continue
-      const value = item as Record<string, unknown>
-      const name = typeof value.name === 'string' ? value.name.trim() : ''
-      if (!name) continue
-      const port = typeof value.port === 'string' ? value.port.trim() : ''
+    for (const line of stdout.split(/\r?\n/)) {
+      const [name, port, isDefault] = line.split('\t').map(part => part.trim())
+      if (!name || isDefault === undefined) continue
       if (port) ports[name.toLowerCase()] = port
-      if (value.def === true && !defaultName) defaultName = name
+      if (isDefault.toLowerCase() === 'true' && !defaultName) defaultName = name
     }
     return { ports, defaultName }
   } catch { return { ports: {}, defaultName: '' } }

@@ -14,7 +14,7 @@ export function windowsDriverPrinterName(
   if (printer.port.type !== 'driver') return undefined
   const explicit = printer.printerName?.trim()
   if (explicit) return explicit
-  return (installed.find((item) => item.isDefault) ?? installed[0])?.name
+  return installed.find((item) => item.isDefault)?.name
 }
 
 export type PrinterSettingsEntry =

@@ -22,7 +22,7 @@ export const IPC_CHANNELS = Object.freeze({
   dbTest: 'db:test', dbQuery: 'db:query', dbCancel: 'db:cancel', dbSaveSecret: 'db:save-secret',
   scaleRead: 'scale:read', scaleTest: 'scale:test', scaleCancel: 'scale:cancel', scaleListPorts: 'scale:list-ports',
   sharedTemplatesList: 'sharedTemplates:list', sharedTemplatesPublish: 'sharedTemplates:publish', sharedTemplatesLoad: 'sharedTemplates:load', sharedTemplatesDelete: 'sharedTemplates:delete',
-  logPrint: 'log:print', logList: 'log:list', imageRead: 'image:read', pdfRead: 'pdf:read', imageFetchCloud: 'image:fetchCloud', imageExportToDirectory: 'image:exportToDirectory', pickFile: 'dialog:pickFile', pickFiles: 'dialog:pickFiles', pickDir: 'dialog:pickDir', confirmClose: 'dialog:confirmClose',
+  logPrint: 'log:print', logList: 'log:list', hanxin: 'hanxin:request', imageRead: 'image:read', imageListDirectory: 'image:listDirectory', pdfRead: 'pdf:read', imageFetchCloud: 'image:fetchCloud', imageExportToDirectory: 'image:exportToDirectory', pickFile: 'dialog:pickFile', pickFiles: 'dialog:pickFiles', pickDir: 'dialog:pickDir', confirmClose: 'dialog:confirmClose',
   printSnapshotEnqueue: 'print:snapshotEnqueue',
   datasetOpenSource: 'dataset:openSource', datasetReadSource: 'dataset:readSource',
   closeRequested: 'app:close-requested', closeWindow: 'app:close-window', appConfigLoad: 'app:config-load', appConfigSave: 'app:config-save', logExport: 'log:export', logClear: 'log:clear', logOpen: 'log:open', logDelete: 'log:delete',
@@ -466,6 +466,7 @@ export interface TemplateShareCreatePayload {
 }
 
 export interface MaxLabelAPI {
+  hanxin(request: import('./hanxin').HanxinRequest): Promise<import('./hanxin').HanxinResult>
   printLabel(payload: DriverPrintPayload, jobId?: string, receipt?: PrintBatchReceipt): Promise<PrintTransportResult>
   /** 打印用 GDI 文本光栅化（Windows）；失败时渲染层回退浏览器渲染。 */
   nativeTextRasterize(payload: NativeTextRequest): Promise<NativeTextRasterResult>
@@ -487,7 +488,7 @@ export interface MaxLabelAPI {
   copyBarcodeImage(dataUrl: string): Promise<{ ok: boolean; message?: string }>
   listPorts(): Promise<{ comPorts: string[]; usbPrinterPorts?: string[]; ok: boolean; message?: string }>
   /** `port` = Windows 打印队列的端口名（真机「打印」对话框的「位置」列）；`isDefault` = Windows 默认打印机。 */
-  listPrinters(): Promise<{ ok: boolean; printers?: Array<{ name: string; displayName: string; status: number; port?: string; isDefault?: boolean; hasQueue?: boolean; internal?: boolean }>; message?: string }>
+  listPrinters(mode?: 'default'): Promise<{ ok: boolean; printers?: Array<{ name: string; displayName: string; status: number; port?: string; isDefault?: boolean; hasQueue?: boolean; internal?: boolean }>; message?: string }>
   /** 确保 USB 端口存在 Windows 打印队列；已有则复用，没有则用 Generic / Text Only 创建。 */
   ensurePrinterQueue(portName: string, queueHint: string): Promise<{ ok: boolean; queueName?: string; created?: boolean; message?: string } & IpcErrorFields>
   /** 本机安装的字体族名（GDI 枚举；字体下拉用）。 */
@@ -551,6 +552,7 @@ export interface MaxLabelAPI {
   logPrint(payload: { time: string; title: string; mode: string; count: number; copies: number; physicalCount?: number; status?: 'completed' | 'submitted' | 'partial' | 'failed' | 'canceled' | 'unknown'; sentCount?: number; test: boolean; printer: string; labelHeightMm?: number; dataSnapshot?: string[]; dataSnapshotTruncated?: boolean; mall?: { baseUrl: string; tenantId: number; enabled: boolean } }): Promise<{ ok: boolean; path?: string; message?: string } & IpcErrorFields>
   enqueuePrintSnapshot(payload: PrintSnapshotEnqueuePayload): Promise<{ ok: boolean; queued?: boolean; error?: string } & IpcErrorFields>
   listPrintLogs(): Promise<{ ok: boolean; logs?: Array<Record<string, unknown>>; message?: string }>
+  listDirectoryImages(directory: string): Promise<{ ok: boolean; paths: string[]; message?: string }>
   readImage(filePath: string): Promise<{ ok: boolean; dataUrl?: string; path?: string; message?: string } & IpcErrorFields>
   /** 「更新数据库」重新读取 CSV/TXT/Excel 数据集的源文件。 */
   readDatasetSource(filePath: string): Promise<{ ok: boolean; base64?: string; fileName?: string; path?: string; message?: string } & IpcErrorFields>
@@ -665,10 +667,10 @@ export interface MaxLabelAPI {
   deletePrintLog(time: string): Promise<{ ok: boolean; message?: string }>
   saveTemplate(json: string, suggestedName: string): Promise<{ canceled: boolean; filePath?: string; message?: string } & IpcErrorFields>
   selectTemplateSavePath(suggestedName: string, language?: 'zh-CN' | 'en-US'): Promise<{ canceled: boolean; filePath?: string; message?: string }>
-  openTemplate(language?: 'zh-CN' | 'en-US'): Promise<{ canceled: boolean; filePath?: string; content?: string; message?: string } & IpcErrorFields>
+  openTemplate(language?: 'zh-CN' | 'en-US'): Promise<{ canceled: boolean; filePath?: string; diskVersion?: string; content?: string; message?: string } & IpcErrorFields>
   takeStartupTemplatePath(): Promise<string | null>
-  openTemplatePath(filePath: string): Promise<{ ok: boolean; filePath?: string; content?: string; message?: string } & IpcErrorFields>
-  saveTemplateTo(filePath: string, json: string): Promise<{ ok: boolean; filePath?: string; message?: string } & IpcErrorFields>
+  openTemplatePath(filePath: string): Promise<{ ok: boolean; filePath?: string; diskVersion?: string; content?: string; message?: string } & IpcErrorFields>
+  saveTemplateTo(filePath: string, json: string, expectedVersion?: string): Promise<{ ok: boolean; filePath?: string; diskVersion?: string; message?: string } & IpcErrorFields>
   listTemplates(): Promise<{ ok: boolean; dir?: string; items?: Array<{ name: string; path: string; mtime: number; size: number; widthMm?: number; heightMm?: number; remark?: string; thumb?: string; customFormat?: boolean; formatKind?: string; objectCount?: number }>; message?: string }>
   saveTemplateToLib(name: string, json: string): Promise<{ ok: boolean; path?: string; message?: string } & IpcErrorFields>
   deleteTemplate(filePath: string): Promise<{ ok: boolean; message?: string } & IpcErrorFields>

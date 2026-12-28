@@ -14,6 +14,7 @@ interface PreviewWorkflowInput {
   printer: PrinterConfig
   autoCount: boolean
   advanced: { copyField: boolean; copyFieldName: string; firstCopyAsk: boolean; dupcheck: boolean; currentOnly: boolean; updateSerial: boolean; rotate180?: boolean }
+  recordIndices?: number[]
   firstCopies?: number
   keyboardValues: Record<string, string>
   allowScript: boolean
@@ -50,7 +51,7 @@ export function usePreviewWorkflow(beginAsyncOperation: () => AsyncOperation) {
     input.setBusy(true)
     const done = (async () => {
       try {
-        const session = await createPrintPreviewSession({ doc, tab, printer: input.printer, autoCount: input.autoCount, advanced: input.advanced, firstCopies: input.firstCopies, keyboardValues: input.keyboardValues, allowScript: input.allowScript, includeSuppressed: input.includeSuppressed, autoRotateOutput: input.autoRotateOutput, language: input.language, signal: controller.signal })
+        const session = await createPrintPreviewSession({ doc, tab, printer: input.printer, autoCount: input.autoCount, advanced: input.advanced, firstCopies: input.firstCopies, recordIndices: input.recordIndices, keyboardValues: input.keyboardValues, allowScript: input.allowScript, includeSuppressed: input.includeSuppressed, autoRotateOutput: input.autoRotateOutput, language: input.language, signal: controller.signal })
         if (!isFresh()) return
         if (!session.pageCount) {
           input.setStatus(tr('print.preview.noImage'))

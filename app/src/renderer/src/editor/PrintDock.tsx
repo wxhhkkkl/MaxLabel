@@ -9,7 +9,7 @@ import {
 } from '../features/printing/printerSelectMode'
 import { systemDefaultOptionLabel } from '../features/printing/printerOptionLabel'
 import { printerSettingsEntry } from '../features/printers/windowsDriverSettings'
-import { loadPrinterList, peekPrinterList } from '../features/shell/printerCache'
+import { loadPrinterList, onPrinterListChanged, peekPrinterList } from '../features/shell/printerCache'
 import {
   builtInPrinterValue,
   installedBuiltInPrinters
@@ -48,6 +48,7 @@ interface Props {
   onKeyboardValueChange?: (label: string, value: string) => void
   /** 实际生效的打印机（doc.printer 为空时是「保存为默认值」那份）——下拉可用性按它判断 */
   effectivePrinter?: PrinterConfig
+  queueNotice?: string
   onData: () => void
   /** 打开定位记录对话框。 */
   onOpenLocate?: () => void
@@ -189,7 +190,9 @@ export default function PrintDock(props: Props) {
       .map((printer) => `${printer.port} (${printer.name})`)
     const next = applyPrinterSelection(activePrinter ?? defaultPrinterConfig(), value, builtInPrinters, usbPorts)
     props.onPrinterChange?.(next)
+    if (!value) void loadPrinterList('default').catch(() => setPrintersMessage(t('print.status.selectDefaultPrinter')))
   }
+  useEffect(() => onPrinterListChanged(setInstalledPrinters), [])
   useEffect(() => { void loadPrinters() /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [])
   /**
    * 「设置」按生效中的打印机分流：Windows 打印队列直接打开驱动的打印首选项；
@@ -217,12 +220,12 @@ export default function PrintDock(props: Props) {
       setSettingsMessage(error instanceof Error ? error.message : String(error))
     }
   }
-  const portLabel = doc.printer?.port.type === 'lpt'
-    ? t('print.dock.lpt', { port: doc.printer.port.lptPort ?? 'LPT1' })
-    : doc.printer?.port.type === 'driver'
-      ? t('print.dock.driver', { detail: doc.printer.printerName ? t('print.dock.driverDetail', { name: doc.printer.printerName }) : '' })
-      : doc.printer?.port.type ?? ''
-  const driverLabel = doc.printer ? `${doc.printer.driver.toUpperCase()} · ${doc.printer.dpi}dpi · ${portLabel}` : t('print.dock.notConfigured')
+  const portLabel = activePrinter?.port.type === 'lpt'
+    ? t('print.dock.lpt', { port: activePrinter.port.lptPort ?? 'LPT1' })
+    : activePrinter?.port.type === 'driver'
+      ? t('print.dock.driver', { detail: activePrinter.printerName ? t('print.dock.driverDetail', { name: activePrinter.printerName }) : '' })
+      : activePrinter?.port.type ?? ''
+  const driverLabel = activePrinter ? `${activePrinter.driver.toUpperCase()} · ${activePrinter.dpi}dpi · ${portLabel}` : t('print.dock.notConfigured')
 
   const dockMenuItems: MenuItem[] = [
     { label: t('print.dock.float'), disabled: true },
@@ -397,6 +400,7 @@ export default function PrintDock(props: Props) {
                 <GearIcon/>
               </button>
             </div>
+            {props.queueNotice && <div role="status" style={{ color: '#9A5100', fontSize: 12 }}>{props.queueNotice}</div>}
             <div style={{ display: 'flex', gap: 6 }}>
               <select
                 value={printerValue}

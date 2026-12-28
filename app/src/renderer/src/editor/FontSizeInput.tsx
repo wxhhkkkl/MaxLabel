@@ -16,6 +16,8 @@ interface Props {
   presets: ReadonlyArray<FontSizePreset>
   /** 提交结果（磅）。与「常规」页的几何输入一致：离开输入框或回车才提交，避免逐键产生撤销记录。 */
   onCommit: (pt: number) => void
+  /** 仅用于示例，不在逐键输入时写入文档。 */
+  onPreview?: (pt: number | null) => void
   min?: number
   max?: number
   testId?: string
@@ -38,7 +40,7 @@ interface Props {
  * 输入框本身仍接受任意磅值。
  */
 export default function FontSizeInput({
-  pt, presets, onCommit, min = FONT_SIZE_MIN_PT, max = FONT_SIZE_MAX_PT,
+  pt, presets, onCommit, onPreview, min = FONT_SIZE_MIN_PT, max = FONT_SIZE_MAX_PT,
   testId, title, accessKey, accessSuffix, disabled, empty, style
 }: Props) {
   const [draft, setDraft] = useState<string | null>(null)
@@ -50,14 +52,19 @@ export default function FontSizeInput({
     if (Math.abs(clamped - pt) > 0.0001) onCommit(clamped)
   }
 
+  const resetDraft = () => {
+    setDraft(null)
+    onPreview?.(null)
+  }
+
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
     if (event.key === 'Enter') {
       commit(event.currentTarget.value)
-      setDraft(null)
+      resetDraft()
     } else if (event.key === 'Escape') {
       // 只撤销输入框里的草稿，不关闭外层属性对话框。
       event.stopPropagation()
-      setDraft(null)
+      resetDraft()
     }
   }
 
@@ -76,10 +83,15 @@ export default function FontSizeInput({
         data-access-suffix={accessSuffix}
         disabled={disabled}
         value={empty ? '' : (draft ?? formatFontSizePt(pt))}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => {
+          const raw = event.target.value
+          setDraft(raw)
+          const value = clampFontSizePt(raw)
+          onPreview?.(value === null ? null : Math.min(max, Math.max(min, value)))
+        }}
         onBlur={(event) => {
           commit(event.target.value)
-          setDraft(null)
+          resetDraft()
         }}
         onKeyDown={onKeyDown}
         style={{ boxSizing: 'border-box', ...style, width, paddingRight: 24 }}

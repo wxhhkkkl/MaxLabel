@@ -2,6 +2,7 @@ import { compilePrintTemplate, resolvePrintJob } from '../../../../shared/print/
 import { printPageBatches, type CompactPrintPlan, type PrintPlan } from '../../../../shared/print/plan'
 import type { PageLayout } from '../../../../shared/print/layout'
 import type { BarcodeObj, LabelObject } from '../../../../shared/domain/objects'
+import { hanxinValue } from './hanxin'
 import { splitEanAddon, validateBarcodeContent } from '../../../../shared/domain/barcodeCharset'
 import { loadBwip, resolveBarcode, toBwipOptions } from '../../editor/barcode'
 import type { DataCtx, LabelDoc } from '../../types'
@@ -25,6 +26,7 @@ export interface BarcodePreflightInput {
   ctx: DataCtx
   includeSuppressed?: boolean
   compiled?: ReturnType<typeof compilePrintTemplate>
+  ciphertexts?: Map<string, string>
   signal?: AbortSignal
 }
 
@@ -64,7 +66,7 @@ function checkBarcodeText(
       problem = raw.replace(BWIP_ERROR_PREFIX, '')
     }
   }
-  cache.set(key, problem)
+  if (!object.barcodeOptions?.hanxinKeyId) cache.set(key, problem)
   return problem
 }
 
@@ -104,7 +106,7 @@ export async function findInvalidBarcodeRecords(input: BarcodePreflightInput): P
         const recordIndex = primitive.context.recordIndex
         const key = `${recordIndex}:${primitive.object.id}`
         if (seen.has(key)) continue
-        const message = checkBarcodeText(bwip, primitive.object, primitive.value, cache)
+        const message = checkBarcodeText(bwip, primitive.object, await hanxinValue(primitive.object, primitive.value, input.ciphertexts, primitive.labelIndex), cache)
         if (!message) continue
         seen.add(key)
         issues.push({ recordIndex, labelIndex: primitive.labelIndex, symbology: primitive.object.symbology, message })

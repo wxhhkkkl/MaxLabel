@@ -283,6 +283,45 @@ test('数字输入可以清空，允许负数的字段可以逐键输入负号�
   }
 })
 
+test('标签格式设置切回无孔洞后清除画布挖空并正确回读', async () => {
+  const launched = await launchApp()
+  const w = launched.window
+  try {
+    const dialog = w.getByTestId('new-label-dialog')
+    const hole = w.getByTestId('new-label-hole')
+    const confirm = async () => {
+      await w.getByTestId('new-label-select').click()
+      await expect(dialog).toHaveCount(0)
+    }
+    const openFormat = async () => {
+      await w.getByTestId('toolbar').locator('button[title="标签格式设置"]').click()
+      await w.getByTestId('new-label-advanced-toggle').click()
+    }
+    await w.getByTestId('toolbar').locator('button[title="新建标签模版"]').click()
+    await w.getByTestId('new-label-media-roll').check()
+    await confirm()
+    const outline = w.getByTestId('paper-clip-shape')
+    for (const shape of ['circle', 'rectangle']) {
+      await openFormat()
+      await expect(hole).toHaveValue('none')
+      await hole.selectOption(shape)
+      await w.getByTestId('new-label-hole-size').fill('6')
+      await confirm()
+      await expect(outline).toHaveAttribute('d', /Z M /)
+      await openFormat()
+      await expect(hole).toHaveValue(shape)
+      await hole.selectOption('none')
+      await confirm()
+      await expect(outline).toHaveAttribute('d', /^M [^M]+$/)
+    }
+    await openFormat()
+    await expect(hole).toHaveValue('none')
+    await expect(w.getByTestId('new-label-hole-size')).toBeDisabled()
+  } finally {
+    await launched.close()
+  }
+})
+
 test('打印位置微调写入文档并回读', async () => {
   const launched = await launchApp()
   const w = launched.window

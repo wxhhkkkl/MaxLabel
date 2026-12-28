@@ -130,6 +130,7 @@ export async function collectSnapshotAssets(
   }
   snapshot.template.renderObjects.forEach(visit)
   for (const image of images) {
+    if (image.imgType === 'directory') continue // Per-label paths are recorded below.
     if (image.src && image.src.startsWith('data:image/')) {
       assets[`obj:${image.id}`] = image.src
       continue

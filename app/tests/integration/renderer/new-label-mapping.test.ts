@@ -107,6 +107,16 @@ describe('new label selection → document mapping', () => {
     })
   })
 
+  it('clears both hole fields without losing offsets or mutating the undo snapshot', () => {
+    const original = applyLabelFormatToDoc(customLayoutDoc(), selection({ offsetXMm: 2 }),
+      { shape: 'ellipse', innerShape: 'rectangle', innerDiameterMm: 6 }, defaults)
+    const cleared = applyLabelFormatToDoc(original, selection(), { shape: 'ellipse' }, defaults)
+    expect(cleared.layout).not.toHaveProperty('innerDiameterMm')
+    expect(cleared.layout).not.toHaveProperty('innerShape')
+    expect(cleared.layout?.offsetXMm).toBe(2)
+    expect(original.layout).toMatchObject({ innerShape: 'rectangle', innerDiameterMm: 6 })
+  })
+
   it('keeps paper geometry fields supplied by the dialog', () => {
     const doc = customLayoutDoc({ layout: undefined, formatKind: undefined })
     const next = applyLabelFormatToDoc(

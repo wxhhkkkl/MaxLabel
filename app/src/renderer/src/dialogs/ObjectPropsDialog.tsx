@@ -10,6 +10,7 @@ import { prepareQrIcon, qrIconSizePct } from '../editor/qrIcon'
 import { dmReductionDots, dmReductionLadder } from '../../../shared/print/barcodeXSize'
 import { measureBarcodeFrameMm, measureLinearBarcodeFrameWidthMmSync } from '../editor/barcode'
 import { normalizeBarcodeValue, validateBarcodeContent } from '../../../shared/domain/barcodeCharset'
+import { HanxinOptions } from './HanxinKeys'
 import { DEFAULT_ARC_EXTENT_DEG, LINE_DASH_PRESETS, TWO_DIMENSIONAL_SYMBOLOGIES, isSingleLineText, lineDashPatternMm, isEanUpcStandardHumanText, itf14BearerModeOf, resolveImageDataSourcePath, scaleBarcodeHri } from '../../../shared/domain/objects'
 import { resolveSourceText } from '../../../shared/domain/datasource'
 import { sourcePreview } from './DataSourceEditor'
@@ -241,6 +242,7 @@ import type { Language } from '../../../shared/i18n/types'
 import { localizePropertyLabel } from '../../../shared/i18n/property.en-US'
 import { useObjectGeometryDraft } from '../features/object-properties/useObjectGeometryDraft'
 import { dmFrameModuleDots, qrCodeSideMm, qrCodeSideMmSync, qrXSizeForFrame, qrXSizeForFrameSync } from '../features/object-properties/qrFrame'
+import TextFontSample from '../features/object-properties/TextFontSample'
 import BarcodeSourcePage from '../features/object-properties/BarcodeSourcePage'
 import { inspectImage, prepareEmbeddedImage } from '../print/imageValidation'
 import { IMAGE_FILE_FILTERS } from '../types'
@@ -742,7 +744,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
     const img = obj as ImageObj
     const kind = img.imgType ?? 'embed'
     // 数据源图片的内容在打印时才确定，按 原版 的单色位图语义放行（见 imageColorAllowed）。
-    if (kind === 'datasource') { setImageMono(null); setImageNaturalMm(null); return }
+    if (kind === 'directory' || kind === 'datasource') { setImageMono(null); setImageNaturalMm(null); return }
     let cancelled = false
     const run = async () => {
       let src = img.src ?? ''
@@ -801,14 +803,8 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
     // 切回系统 / TrueType 必须解绑，否则指令打印仍会继续用内建字库
     if (next !== 'printer' && textObj?.printerFont) onPatch({ printerFont: undefined } as never)
   }
-  /** 「字体」页底部「示例」组显示的文本：取当前对象的常量内容（没有则留空由调用处给占位） */
-  const textObjPreviewContent = textObj?.source?.kind === 'constant' ? String(textObj.source.value ?? '').slice(0, 40) : ''
-  /** 示例区字号（pt → 屏幕 px）与打印机内建字体的近似预览 */
-  const textPreviewFontPx = textObj ? Math.max(10, Math.min(34, (textObj.fontSize / PT_TO_MM) * 1.333)) : 12
-  // 示例区始终按所选打印机字库的近似样式显示（含中文时也换字号/字宽）。
-  const textPrinterPreview = textObj && fontCategory === 'printer' && textObj.printerFont
-    ? printerFontPreviewStyle(textObj.printerFont, printerDriver, textPreviewFontPx, printerBrand)
-    : null
+  const [previewPt, setPreviewPt] = useState<number | null>(null)
+  const [widthScaleDraft, setWidthScaleDraft] = useState<string | null>(null)
   /** 真机「文本」页 `类型` 组当前选中的单选（默认单行 —— 与真机 dump 的现场态一致） */
   const textKind = (textObj as { textType?: 'single' | 'multi' | 'circle' } | null)?.textType ?? 'single'
   const textAlignValue = (((textObj as { align?: string } | null)?.align ?? 'left') as TextAlignValue)
@@ -943,7 +939,17 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
    *  从链接图片切过来时把原路径迁到常量数据源里，避免刚切过去就找不到图。 */
   const changeImageType = (next: NonNullable<ImageObj['imgType']>) => {
     if (!imageObj) return
+    setImageMsg('')
     const patch: Partial<ImageObj> = { imgType: next }
+    if (next === 'directory') {
+      patch.linkPath = imageObj.imgType === 'datasource' ? imageObj.linkPath : undefined
+      patch.source = undefined
+      patch.subSources = undefined
+      patch.cloudImage = undefined
+      patch.src = ''
+    } else if (imageObj.imgType === 'directory' && next !== 'datasource') {
+      patch.linkPath = undefined
+    }
     if (next === 'datasource') {
       if (!imageObj.source) {
         const linkPath = (imageObj.linkPath ?? '').trim()
@@ -975,8 +981,17 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
   const browseImage = async () => {
     const kind = imageObj?.imgType ?? 'embed'
     try {
-      if (kind === 'datasource') {
+      if (kind === 'directory' || kind === 'datasource') {
         const r = await window.maxlabel.pickDir()
+        if (!r.ok) { if (r.message) setImageMsg(r.message); return }
+        if (kind === 'directory' && r.path) {
+          const result = await window.maxlabel.listDirectoryImages(r.path)
+          if (!result.ok || !result.paths.length) {
+            setImageMsg(result.message || '目录中没有支持的图片，请重新选择')
+            return
+          }
+          setImageMsg('')
+        }
         if (r.ok && r.path) onPatch({ linkPath: r.path } as never)
         return
       }
@@ -1182,6 +1197,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                   <label style={{ fontSize: 12, color: '#4B5563' }}><MCaption text="大小(&P):"/></label>
                   <FontSizeInput
                     pt={textObj.fontSize / PT_TO_MM}
+                    onPreview={setPreviewPt}
                     presets={fontSizePresets(language)}
                     onCommit={(pt) => onPatch({ fontSize: pt * PT_TO_MM })}
                     testId="object-props-font-size"
@@ -1224,22 +1240,35 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 118px', gap: '8px 12px', alignItems: 'start' }}>
                     <FormField label="字体宽度方向缩放倍数(&H):">
-                      <input data-testid="text-font-width-scale" accessKey="h" data-access-suffix="(H)" type="number" min={0.1} max={10} step={0.01} value={textObj.fontWidthScale ?? 1} onChange={(e) => onPatch({ fontWidthScale: Math.max(0.1, Math.min(10, parseFloat(e.target.value) || 1)) })} style={{ ...numStyle, width: '100%' }} />
+                      <input
+                        data-testid="text-font-width-scale" accessKey="h" data-access-suffix="(H)"
+                        type="number" min={0.1} max={10} step={0.01}
+                        value={widthScaleDraft ?? textObj.fontWidthScale ?? 1}
+                        onChange={(e) => {
+                          // Keep partial input such as 0. while the user types 0.85.
+                          setWidthScaleDraft(e.target.value)
+                          const n = e.target.valueAsNumber
+                          if (Number.isFinite(n)) onPatch({ fontWidthScale: Math.max(0.1, Math.min(10, n)) })
+                        }}
+                        onBlur={() => setWidthScaleDraft(null)}
+                        style={{ ...numStyle, width: '100%' }}
+                      />
                     </FormField>
                     <FormField label="字体颜色(&C):">
                       <button
                         type="button"
                         data-testid="text-font-color"
+                        disabled={!!textObj.reverse}
                         accessKey="c"
                         data-access-suffix="(C)"
                         title="字体颜色(&C)"
                         onClick={() => fontColorRef.current?.click()}
-                        style={{ width: '100%', height: 31, padding: '0 6px', borderRadius: 6, border: '1px solid #D5D4CD', background: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontFamily: 'inherit' }}
+                        style={{ width: '100%', height: 31, padding: '0 6px', borderRadius: 6, border: '1px solid #D5D4CD', background: '#fff', opacity: textObj.reverse ? 0.5 : 1, cursor: textObj.reverse ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontFamily: 'inherit' }}
                       >
                         <span data-testid="text-font-color-swatch" style={{ width: 20, height: 20, border: '1px solid #8A8880', background: textObj.color }} />
                         <span aria-hidden="true" style={{ fontSize: 9, color: '#4B5563' }}>▼</span>
                       </button>
-                      <input ref={fontColorRef} data-testid="text-font-color-input" type="color" value={textObj.color} onChange={(e) => onPatch({ color: e.target.value })} style={{ width: 0, height: 0, padding: 0, border: 'none', opacity: 0, position: 'absolute' }} />
+                      <input ref={fontColorRef} data-testid="text-font-color-input" disabled={!!textObj.reverse} type="color" value={textObj.color} onChange={(e) => onPatch({ color: e.target.value })} style={{ width: 0, height: 0, padding: 0, border: 'none', opacity: 0, position: 'absolute' }} />
                     </FormField>
                     <FormField label="字间距(&J):">
                       <div style={UNIT_ROW_STYLE}>
@@ -1248,37 +1277,21 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                       </div>
                     </FormField>
                     <FormField label="背景颜色">
-                      <input data-testid="text-font-background" type="color" value={(textObj as { backgroundColor?: string }).backgroundColor ?? '#ffffff'} onChange={(e) => onPatch({ backgroundColor: e.target.value, backgroundTransparent: false } as never)} style={{ width: '100%', height: 31, border: '1px solid #D5D4CD', borderRadius: 6, padding: 0, background: 'none', boxSizing: 'border-box' }} />
+                      <input data-testid="text-font-background" disabled={!!textObj.reverse} type="color" value={(textObj as { backgroundColor?: string }).backgroundColor ?? '#ffffff'} onChange={(e) => onPatch({ backgroundColor: e.target.value, backgroundTransparent: false } as never)} style={{ width: '100%', height: 31, border: '1px solid #D5D4CD', borderRadius: 6, padding: 0, background: 'none', boxSizing: 'border-box' }} />
                     </FormField>
                   </div>
                 </div>
               </fieldset>
-              <fieldset data-testid="font-group-sample" style={BARCODE_GROUP_STYLE}>
+              <fieldset data-testid="font-group-sample" style={{ ...BARCODE_GROUP_STYLE, minWidth: 0, boxSizing: 'border-box' }}>
                 <legend style={BARCODE_LEGEND_STYLE}><MCaption text="示例"/></legend>
-                <div data-testid="text-font-preview" style={{ border: '1px solid #D8D6CF', borderRadius: 6, padding: '10px 12px', background: '#FCFCFA', maxWidth: '100%', boxSizing: 'border-box', overflow: 'hidden' }}>
+                <div data-testid="text-font-preview" style={{ position: 'relative', width: '100%', minWidth: 0, border: '1px solid #D8D6CF', borderRadius: 6, padding: '10px 12px', background: '#FCFCFA', maxWidth: '100%', boxSizing: 'border-box', overflow: 'hidden' }}>
                   <div data-testid="text-font-sample-label" style={{ fontSize: 12, color: '#6B7280', marginBottom: 6 }}><MCaption text="显示示例"/></div>
-                  <div
-                    data-testid="text-font-sample"
-                    data-printer-font-preview={textPrinterPreview ? 'true' : undefined}
-                    style={{
-                      fontFamily: textPrinterPreview?.fontFamily ?? textObj.fontFamily,
-                      fontSize: textPrinterPreview?.fontSizePx ?? textPreviewFontPx,
-                      fontWeight: textObj.bold ? 700 : 400,
-                      fontStyle: textObj.italic ? 'italic' : 'normal',
-                      textDecoration: [textObj.underline ? 'underline' : '', textObj.strikeout ? 'line-through' : ''].filter(Boolean).join(' ') || 'none',
-                      color: textObj.reverse ? '#ffffff' : textObj.color,
-                      background: textObj.reverse ? '#000000' : ((textObj as { backgroundColor?: string }).backgroundColor ?? 'transparent'),
-                      maxWidth: '100%', boxSizing: 'border-box',
-                      overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis'
-                    }}
-                  >
-                    {/* 缩放放在内层，外层负责裁剪：示例不会被 scaleX 拉到示例框外。
-                        示例要跟着「字体宽度方向缩放倍数」一起压扁，否则导入的 0.85 在示例里看不出来；
-                        打印机内建字体再乘上字库格宽/格高比的近似拉伸。 */}
-                    <span style={{ display: 'inline-block', transform: `scaleX(${(textObj.fontWidthScale ?? 1) * (textPrinterPreview?.scaleX ?? 1)})`, transformOrigin: 'left center' }}>
-                      {textObjPreviewContent || '1234567890 Abc 标签'}
-                    </span>
-                  </div>
+                  <TextFontSample
+                    text={textObj} previewPt={previewPt}
+                    frameMm={Number(w) > 0 ? Number(w) : textObj.w} heightMm={Number(h) > 0 ? Number(h) : textObj.h} datasets={datasets} recordIndex={recordIndex}
+                    printerFont={fontCategory === 'printer' ? textObj.printerFont : undefined}
+                    driver={printerDriver} brand={printerBrand}
+                  />
                 </div>
               </fieldset>
               {fontCategory === 'printer' && (
@@ -1418,7 +1431,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
 
                   {textKind === 'multi' && (
                     <FormField label="垂直对齐">
-                      <select value={(textObj as { verticalAlign?: string }).verticalAlign ?? 'top'} onChange={(e) => onPatch({ verticalAlign: e.target.value } as never)} style={selStyle}>
+                      <select data-testid="text-vertical-align" value={(textObj as { verticalAlign?: string }).verticalAlign ?? 'top'} onChange={(e) => onPatch({ verticalAlign: e.target.value } as never)} style={selStyle}>
                         <option value="top"><LText text="顶部"/></option>
                         <option value="middle"><LText text="中间"/></option>
                         <option value="bottom"><LText text="底部"/></option>
@@ -2129,6 +2142,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                           ))}
                         </select>
                       </FormField>
+                      <HanxinOptions options={bo} change={patchMatrixOption} sample={barcodeConstantText} width={barcodeObj.w} dpi={printerDpi} />
                     </div>
                   )
                 }
@@ -2429,6 +2443,7 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                     <option value="embed"><LText text="嵌入图片"/></option>
                     <option value="link"><LText text="链接式图片"/></option>
                     <option value="datasource"><LText text="数据源图片"/></option>
+                    <option value="directory"><LText text="目录中的图片"/></option>
                   </select>
                   {imageObj.imgType !== 'datasource' && (
                     <button type="button" data-testid="image-browse" onClick={() => void browseImage()} style={{ padding: '6px 12px', borderRadius: 6, border: '1px solid #D5D4CD', background: '#fff', cursor: 'pointer', fontSize: 13, whiteSpace: 'nowrap', fontFamily: 'inherit' }}>
@@ -2448,13 +2463,13 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                     </>
                   ) : (
                     <>
-                      <span style={{ fontSize: 12, color: '#4B5563' }}><MCaption text="文件名:"/></span>
+                      <span style={{ fontSize: 12, color: '#4B5563' }}><MCaption text={imageObj.imgType === 'directory' ? '图片目录:' : '文件名:'}/></span>
                       <input
                         data-testid="image-path"
                         value={imageObj.imgType === 'embed' ? (imageObj.cloudImage || '（内嵌图片）') : (imageObj.linkPath ?? '')}
-                        readOnly={imageObj.imgType === 'embed'}
+                        readOnly={imageObj.imgType === 'embed' || imageObj.imgType === 'directory'}
                         onChange={(e) => { if (imageObj.imgType !== 'embed') onPatch({ linkPath: e.target.value } as never) }}
-                        placeholder="C:\images\logo.png"
+                        placeholder={imageObj.imgType === 'directory' ? '' : 'C:\\images\\logo.png'}
                         style={{ ...fullStyle, gridColumn: '2 / 4', ...(imageObj.imgType === 'embed' ? { background: '#F7F7F5', color: '#4B5563' } : {}) }}
                       />
                     </>
@@ -2472,6 +2487,11 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                       </div>
                     )}
                   </>
+                )}
+                {imageObj.imgType === 'directory' && (
+                  <div style={{ fontSize: 12, color: '#64748B', marginTop: 6 }}>
+                    <LText text="按文件名自然排序，每张标签换一张图，末尾循环。不含子目录。"/>
+                  </div>
                 )}
                 {imageMsg && <div style={{ fontSize: 11, color: '#C0392B' }}>{imageMsg}</div>}
               </fieldset>

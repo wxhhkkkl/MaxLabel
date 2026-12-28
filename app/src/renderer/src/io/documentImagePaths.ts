@@ -81,7 +81,7 @@ export function resolveDocumentImagePaths(doc: LabelDoc, templatePath: string): 
   const dir = dirnameDocumentPath(templatePath)
   if (!dir) return doc
   const { objects, changed } = mapImageObjects(doc.objects, (image) => {
-    if (image.imgType !== 'link' && image.imgType !== 'datasource') return image
+    if (image.imgType !== 'directory' && image.imgType !== 'link' && image.imgType !== 'datasource') return image
     if (!image.linkPath || isAbsoluteDocumentPath(image.linkPath)) return image
     return { ...image, linkPath: joinDocumentPath(dir, image.linkPath) }
   })

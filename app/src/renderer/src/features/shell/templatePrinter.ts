@@ -10,19 +10,18 @@ export interface AvailablePrinters {
   defaultPrinter: PrinterConfig
 }
 
-/**
- * 打开模板时：模板绑定的打印机在本机不存在 → 丢掉整份打印机配置，改用当前默认打印机。
- *
- * 只处理绑定了打印机名的配置；TCP/COM/USB 等直连端口没有“本机打印机”概念，
- * 连接信息（主机、端口、波特率）仍保留。枚举失败时按“本机没有”处理。
- */
+/** Resolve an execution copy only. A direct port is a destination even when it has a model name. */
 export function pruneUnavailablePrinter(doc: LabelDoc, available: AvailablePrinters): LabelDoc {
-  const name = doc.printer?.printerName?.trim()
-  if (!doc.printer || !name) return doc
-  const wanted = name.toLowerCase()
-  if (available.builtInNames.some((entry) => entry.trim().toLowerCase() === wanted)) return doc
-  const found = available.systemPrinters.some((entry) =>
-    [entry.name, entry.displayName].some((value) => (value ?? '').trim().toLowerCase() === wanted)
-  )
-  return found ? doc : { ...doc, printer: available.defaultPrinter }
+  const configured = doc.printer
+  const name = configured?.printerName?.trim()
+  if (!configured || configured.port.type !== 'driver' || !name) return doc
+  const key = (value?: string) => value?.trim().toLowerCase()
+  const wanted = key(name)
+  if (available.builtInNames.some(entry => key(entry) === wanted)) return doc
+  const queue = available.systemPrinters.find(item => key(item.name) === wanted)
+    ?? available.systemPrinters.find(item => key(item.displayName) === wanted)
+  if (!queue?.name) return { ...doc, printer: available.defaultPrinter }
+  return key(queue.name) === wanted ? doc : {
+    ...doc, printer: { ...configured, printerName: queue.name }
+  }
 }

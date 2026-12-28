@@ -7,6 +7,7 @@ import { BARCODE_TYPES } from '../editor/barcodeTypes'
 import Modal, { FormField, selStyle } from './Modal'
 import { flattenObjects } from '../../../shared/domain/objects'
 import type { ResolvedPrintScene } from '../../../shared/print/scene'
+import { hanxinValue } from '../features/printing/hanxin'
 import { barcodeExportFilename, resolveBarcodeExportScenes } from '../features/exporting/barcodeExport'
 
 interface Props {
@@ -109,7 +110,7 @@ export default function ExportModal({ doc, selectedObj, onClose, onHelp, allowSc
   const makeBarcodeImage = async (obj: BarcodeObj, index: number, targetFormat = format): Promise<{ dataUrl: string; text: string }> => {
     const scene = resolveBarcodeExportScenes(doc, count, allowScript, true)[index]
     if (!scene) throw new Error(t('export.noImages'))
-    const text = resolvedBarcodeText(scene, obj)
+    const text = await hanxinValue(obj, resolvedBarcodeText(scene, obj))
     if (!text) throw new Error(t('export.noImages'))
     const effDpi = useFor === 'screen' ? 96 : dpi
     const marginMm = margin * 25.4 / effDpi
@@ -167,7 +168,7 @@ export default function ExportModal({ doc, selectedObj, onClose, onHelp, allowSc
       let skipped = 0
       for (const [objectIndex, obj] of barcodeObjs.entries()) {
         for (let i = 0; i < scenes.length; i++) {
-          const text = resolvedBarcodeText(scenes[i], obj)
+          const text = await hanxinValue(obj, resolvedBarcodeText(scenes[i], obj))
           if (!text) { skipped++; continue }
           const png = await barcodeToDataURLEx(obj.symbology, text, obj.h, { humanTextStyle: obj, dpi: useFor === 'screen' ? 96 : dpi, zoom, marginMm: margin * 25.4 / (useFor === 'screen' ? 96 : dpi), marginTopBottomMm: marginTb * 25.4 / (useFor === 'screen' ? 96 : dpi), showText: obj.showText, barcodeOptions: (obj as { barcodeOptions?: import('../types').BarcodeOptions }).barcodeOptions, reductionMm: exportReduction(obj), moduleWidthMm: (obj as { moduleWidthMm?: number }).moduleWidthMm, wideRatio: (obj as { wideRatio?: number }).wideRatio, widthMm: obj.w })
           const dataUrl = format === 'bmp' ? await toBmpDataUrl(png, t('export.invalidImageSize'), t('export.previewDecode')) : png

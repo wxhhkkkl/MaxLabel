@@ -19,6 +19,7 @@ ipcRenderer.on(IPC_CHANNELS.mallKicked, () => {
 })
 
 const api: MaxLabelAPI = {
+  hanxin: request => ipcRenderer.invoke(IPC_CHANNELS.hanxin, request),
   printLabel: (payload, jobId, receipt) =>
     ipcRenderer.invoke(IPC_CHANNELS.printLabel, payload, jobId, receipt),
   nativeTextRasterize: (payload) => ipcRenderer.invoke(IPC_CHANNELS.nativeTextRasterize, payload),
@@ -45,7 +46,7 @@ const api: MaxLabelAPI = {
     ipcRenderer.invoke(IPC_CHANNELS.exportBarcodes, payload),
   copyBarcodeImage: (dataUrl: string) => ipcRenderer.invoke(IPC_CHANNELS.barcodeCopy, dataUrl),
   listPorts: () => ipcRenderer.invoke(IPC_CHANNELS.portsList),
-  listPrinters: () => ipcRenderer.invoke(IPC_CHANNELS.printersList),
+  listPrinters: (mode) => ipcRenderer.invoke(IPC_CHANNELS.printersList, mode),
   ensurePrinterQueue: (portName: string, queueHint: string) => ipcRenderer.invoke(IPC_CHANNELS.printersEnsureQueue, portName, queueHint),
   listFonts: () => ipcRenderer.invoke(IPC_CHANNELS.fontsList),
   cloud: {
@@ -116,6 +117,7 @@ const api: MaxLabelAPI = {
   enqueuePrintSnapshot: (payload: Parameters<MaxLabelAPI['enqueuePrintSnapshot']>[0]) =>
     ipcRenderer.invoke(IPC_CHANNELS.printSnapshotEnqueue, payload),
   listPrintLogs: () => ipcRenderer.invoke(IPC_CHANNELS.logList),
+  listDirectoryImages: (directory: string) => ipcRenderer.invoke(IPC_CHANNELS.imageListDirectory, directory),
   readImage: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.imageRead, filePath),
   readPdfFile: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.pdfRead, filePath),
   readDatasetSource: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.datasetReadSource, filePath),
@@ -238,7 +240,7 @@ const api: MaxLabelAPI = {
   takeStartupTemplatePath: () => ipcRenderer.invoke(IPC_CHANNELS.templateTakeStartupPath),
   openTemplatePath: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.templateOpenPath, filePath),
   selectTemplateSavePath: (suggestedName: string, language?: 'zh-CN' | 'en-US') => ipcRenderer.invoke(IPC_CHANNELS.templateSave, '', suggestedName, true, language),
-  saveTemplateTo: (filePath: string, json: string) => ipcRenderer.invoke(IPC_CHANNELS.templateSaveTo, filePath, json),
+  saveTemplateTo: (filePath, json, expectedVersion) => ipcRenderer.invoke(IPC_CHANNELS.templateSaveTo, filePath, json, expectedVersion),
   listTemplates: () => ipcRenderer.invoke(IPC_CHANNELS.templateList),
   saveTemplateToLib: (name: string, json: string) => ipcRenderer.invoke(IPC_CHANNELS.templateSaveToLib, name, json),
   deleteTemplate: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.templateDelete, filePath)

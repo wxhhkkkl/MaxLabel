@@ -65,6 +65,7 @@ export function snapshotPrintData(doc: LabelDoc, base: DataCtx, count: number, r
   return Array.from({ length: count }, (_, index) => {
     const context: DataCtx = { ...base, labelIndex: index + 1, logicalLabelIndex: index, recordIndex: recordIndices?.[index] ?? (base.recordIndex ?? 0) + index * stride, sharedVars: {}, labelSharedVars: undefined }
     return doc.objects.map((object) => {
+      if (object.type === 'barcode' && object.symbology === 'hanxin' && object.barcodeOptions?.hanxinKeyId) return '[加密汉信码]'
       if (object.type === 'text' || object.type === 'barcode' || object.type === 'rfid') return resolveObjectText(object, context)
       return ''
     }).join(' | ')

@@ -3,7 +3,7 @@ import type { LabelDoc } from '../domain/document'
 import type { PaperGeometry, PaperShape } from '../domain/paper'
 import type { BarcodeObj, EllipseObj, ImageObj, LineObj, RectObj, RfidObj, TableObj, TextObj } from '../domain/objects'
 import type { MonoBitmap } from '../domain/units'
-import { flattenObjects, isSingleLineText, singleLineTextValue, verticalText } from '../domain/objects'
+import { directoryImageAt, flattenObjects, isSingleLineText, singleLineTextValue, verticalText } from '../domain/objects'
 import { orderedVisibleObjects } from '../domain/layers'
 import { resolveObjectText, runGlobalScriptHook } from '../domain/datasource'
 import { eanCheckDigit, normalizeBarcodeValue, splitEanAddon, upceCheckDigit } from '../domain/barcodeCharset'
@@ -33,6 +33,7 @@ export interface PrintScriptState {
 
 interface SceneResolveOptions {
   includeSuppressed?: boolean
+  imageDirectories?: ReadonlyMap<string, readonly string[]>
   compiled?: readonly PrintableObject[]
   scriptState?: PrintScriptState
   finishScript?: boolean
@@ -163,6 +164,11 @@ function cellClip(object: ScenePrimitiveObject, cell: LabelCell): Readonly<Label
   return undefined
 }
 
+function warningValue(primitive: ResolvedPrintPrimitive) {
+  if (primitive.kind === 'barcode' && primitive.object.symbology === 'hanxin' && primitive.object.barcodeOptions?.hanxinKeyId) return ''
+  return 'value' in primitive ? primitive.value : ''
+}
+
 function skippedOutOfCellWarnings(skipped: Map<string, { kind: string; value: string }>): ReadonlyArray<string> | undefined {
   if (skipped.size === 0) return undefined
   const labels = [...skipped.values()].slice(0, 3).map(({ kind, value }) => {
@@ -257,7 +263,7 @@ export function compilePrintTemplate(doc: LabelDoc, options: { includeSuppressed
     .filter((object) => object.visible !== false && !(object.suppressPrint && !options.includeSuppressed))
 }
 
-function resolveCompiledPrimitives(objects: readonly PrintableObject[], ctx: DataCtx): ResolvedPrintPrimitive[] {
+function resolveCompiledPrimitives(objects: readonly PrintableObject[], ctx: DataCtx, directories?: SceneResolveOptions['imageDirectories']): ResolvedPrintPrimitive[] {
   const primitives: ResolvedPrintPrimitive[] = []
   for (const object of objects) {
     if (object.type === 'text') {
@@ -292,7 +298,9 @@ function resolveCompiledPrimitives(objects: readonly PrintableObject[], ctx: Dat
     } else if (object.type === 'rfid') {
       primitives.push({ kind: 'rfid', object, value: resolveObjectText(object, ctx), labelIndex: ctx.labelIndex, context: ctx })
     } else if (object.type === 'image') {
-      const sourceValue = object.source ? resolveObjectText({ ...object, source: object.source }, ctx) : undefined
+      const sourceValue = object.imgType === 'directory'
+        ? directories && directoryImageAt(directories.get(object.linkPath ?? '') ?? [], ctx.labelIndex)
+        : object.source ? resolveObjectText({ ...object, source: object.source }, ctx) : undefined
       primitives.push({ kind: 'image', object, sourceValue, bitmap: ctx.images?.[object.id], labelIndex: ctx.labelIndex, context: ctx })
     } else {
       primitives.push({ kind: object.type, object, labelIndex: ctx.labelIndex, context: ctx } as ResolvedPrintPrimitive)
@@ -328,7 +336,7 @@ export function resolvePrintPageScene(
   ctx: DataCtx,
   layout?: PageLayout,
   imagesForLabel?: (labelIndex: number) => Record<string, MonoBitmap> | undefined,
-  options: { includeSuppressed?: boolean } = {}
+  options: SceneResolveOptions = {}
 ): ResolvedPrintScene {
   const size = pageSizeMm(doc, layout)
   const primitives: ResolvedPrintPrimitive[] = []
@@ -343,12 +351,12 @@ export function resolvePrintPageScene(
     current = { ...current, sharedVars: { ...sharedVars }, scriptVars: { ...scriptVars }, labelSharedVars: undefined }
     current = runGlobalScriptHook(doc.globalScript, current, 'OnBeginLabel')
     if (imagesForLabel) current.images = imagesForLabel(current.labelIndex)
-    for (const primitive of resolveCompiledPrimitives(compiled, current)) {
+    for (const primitive of resolveCompiledPrimitives(compiled, current, options.imageDirectories)) {
       const object = { ...primitive.object, x: primitive.object.x + cell.x, y: primitive.object.y + cell.y }
       const clipCell = cells.length > 1 && primitive.kind !== 'rfid'
         ? cellClip(object, { x: cell.x, y: cell.y, widthMm: label.widthMm, heightMm: label.heightMm }) : undefined
       if (clipCell === null) {
-        skipped.set(primitive.object.id, { kind: primitive.kind === 'text' ? '文字' : primitive.kind === 'barcode' ? '条码' : '图形或图片', value: 'value' in primitive ? primitive.value : '' })
+        skipped.set(primitive.object.id, { kind: primitive.kind === 'text' ? '文字' : primitive.kind === 'barcode' ? '条码' : '图形或图片', value: warningValue(primitive) })
         continue
       }
       primitives.push({ ...primitive, object, ...(clipCell ? { clipCell } : {}) } as ResolvedPrintPrimitive)
@@ -405,12 +413,12 @@ export function resolvePrintPlanPageScene(
       images: imagesForLabel?.(cell.labelIndex)
     }
     current = runGlobalScriptHook(doc.globalScript, current, 'OnBeginLabel')
-    for (const primitive of resolveCompiledPrimitives(compiled, current)) {
+    for (const primitive of resolveCompiledPrimitives(compiled, current, options.imageDirectories)) {
       const object = { ...primitive.object, x: primitive.object.x + position.x, y: primitive.object.y + position.y }
       const clipCell = positions.length > 1 && primitive.kind !== 'rfid'
         ? cellClip(object, { x: position.x, y: position.y, widthMm: label.widthMm, heightMm: label.heightMm }) : undefined
       if (clipCell === null) {
-        skipped.set(primitive.object.id, { kind: primitive.kind === 'text' ? '文字' : primitive.kind === 'barcode' ? '条码' : '图形或图片', value: 'value' in primitive ? primitive.value : '' })
+        skipped.set(primitive.object.id, { kind: primitive.kind === 'text' ? '文字' : primitive.kind === 'barcode' ? '条码' : '图形或图片', value: warningValue(primitive) })
         continue
       }
       primitives.push({ ...primitive, object, ...(clipCell ? { clipCell } : {}) } as ResolvedPrintPrimitive)
@@ -536,6 +544,9 @@ export function materializeScenePrimitive(primitive: ResolvedPrintPrimitive): Ex
     }
   }
   if (primitive.kind === 'image' && primitive.sourceValue !== undefined) {
+    if (primitive.object.imgType === 'directory') {
+      return { ...primitive.object, imgType: 'link', linkPath: primitive.sourceValue, src: '', source: undefined }
+    }
     return { ...primitive.object, source: { kind: 'constant', value: primitive.sourceValue } }
   }
   return primitive.object

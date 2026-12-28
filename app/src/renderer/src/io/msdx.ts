@@ -1,9 +1,16 @@
 // MaxLabel 默认文档格式（.msdx）：JSON 信封包裹 LabelDoc，便于版本演进与向后兼容
-import { DOCUMENT_MODEL_VERSION, migrateDocument, normalizeDocument, redactDocumentSecrets, type ImageObj, type LabelDoc, type LabelObject } from '../../../shared/domain'
+import { migrateDocument, normalizeDocument, redactDocumentSecrets, type ImageObj, type LabelDoc, type LabelObject } from '../../../shared/domain'
 import { dirnameDocumentPath, isAbsoluteDocumentPath, relativeImagePath } from './documentImagePaths'
 
 export const MSDX_FORMAT = 'maxlabel-msdx'
 export const MSDX_VERSION = 3
+// Legacy readers silently drop unknown barcode options. Require a newer
+// envelope only for encrypted labels so those readers reject them instead.
+const ENCRYPTED_HANXIN_VERSION = 4
+function hasEncryptedHanxin(objects: LabelObject[]): boolean {
+  return objects.some(o => o.type === 'group' ? hasEncryptedHanxin(o.children)
+    : o.type === 'barcode' && o.symbology === 'hanxin' && !!o.barcodeOptions?.hanxinKeyId)
+}
 
 export interface MsdxEnvelope {
   format: typeof MSDX_FORMAT
@@ -16,7 +23,7 @@ export interface MsdxEnvelope {
 export function toMsdx(doc: LabelDoc): string {
   const envelope: MsdxEnvelope = {
     format: MSDX_FORMAT,
-    version: MSDX_VERSION,
+    version: hasEncryptedHanxin(doc.objects) ? ENCRYPTED_HANXIN_VERSION : MSDX_VERSION,
     app: 'MaxLabel',
     doc: redactDocumentSecrets(doc)
   }
@@ -52,7 +59,7 @@ function localSaveObjects(
       delete localized.cloudImage
       return { ...localized, imgType: 'link', linkPath: cloudLink, src: '' }
     }
-    if ((object.imgType === 'link' || object.imgType === 'datasource') &&
+    if ((object.imgType === 'directory' || object.imgType === 'link' || object.imgType === 'datasource') &&
       object.linkPath && isAbsoluteDocumentPath(object.linkPath) && isInsideDirectory(targetDir, object.linkPath)) {
       const relative = relativeImagePath(targetDir, object.linkPath)
       if (relative) return { ...object, linkPath: relative }
@@ -80,10 +87,14 @@ export function fromDocJson(content: string): LabelDoc {
   if (!p || typeof p !== 'object') throw new Error('模板格式不正确')
   const envelope = p as Partial<MsdxEnvelope>
   if (envelope.format === MSDX_FORMAT) {
-    if (typeof envelope.version !== 'number' || envelope.version > DOCUMENT_MODEL_VERSION) {
-      throw new Error(`模板文件版本不受支持（最高 v${DOCUMENT_MODEL_VERSION}）`)
+    if (typeof envelope.version !== 'number' || envelope.version > ENCRYPTED_HANXIN_VERSION) {
+      throw new Error(`模板文件版本不受支持（最高 v${ENCRYPTED_HANXIN_VERSION}）`)
     }
-    return normalizeDocument(migrateDocument(envelope.doc))
+    const doc = normalizeDocument(migrateDocument(envelope.doc))
+    if (envelope.version === ENCRYPTED_HANXIN_VERSION && !hasEncryptedHanxin(doc.objects)) {
+      throw new Error('加密模板缺少汉信码密钥编号，请检查模板')
+    }
+    return doc
   }
   return normalizeDocument(migrateDocument(p))
 }

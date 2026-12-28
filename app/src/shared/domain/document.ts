@@ -376,6 +376,10 @@ function normalizeBarcodeOptions(value: unknown, path: string): BarcodeOptions |
   if (output.xSizeMm === undefined && typeof output.xSizeMil === 'number') output.xSizeMm = output.xSizeMil * 0.0254
   const strings: Array<[string, number]> = [['eclevel', 32], ['hanxinVersion', 32]]
   for (const [key, max] of strings) if (value[key] !== undefined) output[key] = boundedString(value[key], '', max, `${path}.${key}`)
+  if (value.hanxinKeyId !== undefined) {
+    if (typeof value.hanxinKeyId !== 'string' || !/^[a-f0-9]{16}$/.test(value.hanxinKeyId)) throw new Error('汉信码密钥编号无效')
+    output.hanxinKeyId = value.hanxinKeyId
+  }
   const charset = ['auto', 'a', 'b', 'c', 'manual'] as const
   const encoding = ['ansi', 'utf8'] as const
   const code39Check = ['none', 'mod10', 'mod43', 'library'] as const
@@ -559,7 +563,7 @@ function normalizeObject(value: unknown, path: string, ids: Set<string>, nextId:
     return { ...base, rows, cols, borderWidth: boundedNumber(value.borderWidth, 0.2, 0, 100, `${path}.borderWidth`), borderColor: normalizeColor(value.borderColor, '#000000', `${path}.borderColor`), ...(colWidths ? { colWidths } : {}), ...(rowHeights ? { rowHeights } : {}), ...(value.keepSize === true ? { keepSize: true } : {}), ...(merges ? { merges } : {}) } as LabelObject
   }
   if (value.type === 'image') {
-    const imgType = value.imgType === 'link' || value.imgType === 'datasource' ? value.imgType : 'embed'
+    const imgType = value.imgType === 'directory' || value.imgType === 'link' || value.imgType === 'datasource' ? value.imgType : 'embed'
     const imageFit = value.imageFit === 'original' || value.imageFit === 'scale' || value.imageFit === 'fitBox' ? value.imageFit : 'fit'
     const imageAlign = ['center', 'topLeft', 'topCenter', 'topRight', 'middleRight', 'bottomRight', 'bottomCenter', 'bottomLeft', 'middleLeft'].includes(String(value.imageAlign)) ? value.imageAlign : 'center'
     return { ...base, src: boundedString(value.src, '', 64 * 1024 * 1024, `${path}.src`), imgType, imageFit, ...(value.keepAspect === undefined ? {} : { keepAspect: value.keepAspect === true }), ...(imageAlign ? { imageAlign } : {}), ...(value.widthPercent === undefined ? {} : { widthPercent: boundedNumber(value.widthPercent, 100, 1, 1000, `${path}.widthPercent`) }), ...(value.heightPercent === undefined ? {} : { heightPercent: boundedNumber(value.heightPercent, 100, 1, 1000, `${path}.heightPercent`) }), ...(value.linkPath === undefined ? {} : { linkPath: boundedString(value.linkPath, '', 4096, `${path}.linkPath`) }), ...(typeof value.cloudImage === 'string' && value.cloudImage ? { cloudImage: boundedString(value.cloudImage, '', 255, `${path}.cloudImage`) } : {}), ...(value.source === undefined ? {} : { source }), ...(subSources ? { subSources } : {}), ...(value.monoMode === 'threshold' || value.monoMode === 'dither' ? { monoMode: value.monoMode } : {}) } as LabelObject

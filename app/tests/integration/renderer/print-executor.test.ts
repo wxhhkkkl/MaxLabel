@@ -37,6 +37,14 @@ vi.mock('@/features/printing/printJobJournal', () => ({
 
 import { executePrint, type PrintExecutionDeps } from '@/features/printing/printExecutor'
 import { renderDriverPage } from '@/print/driverPage'
+import { imageObject } from '../../helpers/color'
+import { randomBytes } from 'node:crypto'
+import { encryptHanxin, decryptHanxin } from '../../../src/main/hanxinCrypto'
+import { encryptedScene, previewCiphertexts } from '@/features/printing/hanxin'
+import { resolvePrintScene } from '@shared/print/scene'
+import { dataCtx } from '../../helpers/factories'
+import { createPrintSnapshotPackage, buildPrintSnapshotPage } from '@shared/print/printSnapshot'
+import { fromDocJson, toMsdx } from '@/io/msdx'
 import { prepareBitmapsForPrintJob } from '@/print/bitmapSource'
 import { printJobJournal } from '@/features/printing/printJobJournal'
 
@@ -119,6 +127,76 @@ beforeEach(() => {
 const tcpPrinter = printerConfig({ driver: 'tspl', port: { type: 'tcp', encoding: 'utf8', tcpHost: '127.0.0.1', tcpPort: 9100 } })
 
 describe('print pipeline safety', () => {
+  const hxId = 'abcdef0123456789'
+  const hxDoc = () => normalizeDocument(sampleDoc({ objects: [{
+    id: 'hx', type: 'barcode', x: 2, y: 2, w: 18, h: 18, rotation: 0, symbology: 'hanxin', showText: false,
+    barcodeOptions: { hanxinKeyId: hxId }, source: { kind: 'constant', value: 'PRIVATE-123' }
+  }] }))
+
+  it('prevents legacy v3 readers from silently printing encrypted templates in clear', () => {
+    const json = toMsdx(hxDoc())
+    const envelope = JSON.parse(json)
+    expect(envelope.version).toBe(4)
+    expect(fromDocJson(json).objects[0]).toMatchObject({ barcodeOptions: { hanxinKeyId: hxId } })
+    delete envelope.doc.objects[0].barcodeOptions.hanxinKeyId
+    expect(() => fromDocJson(JSON.stringify(envelope))).toThrow('密钥编号')
+    expect(JSON.parse(toMsdx(sampleDoc())).version).toBe(3)
+  })
+
+  it('reuses actual preview ciphertext for driver output and protects the synced history', async () => {
+    installWindow()
+    const key = randomBytes(32)
+    const hanxin = vi.fn(async ({ text }: { text: string }) => ({ text: encryptHanxin(hxId, key, text) }))
+    Object.assign(window.maxlabel, { hanxin })
+    const doc = hxDoc()
+    const scene = await encryptedScene(resolvePrintScene(doc, dataCtx({ recordRow: ['PRIVATE-123'] })), previewCiphertexts('tab-1'))
+    const p = scene.primitives[0]
+    if (p.kind !== 'barcode') throw new Error()
+    expect(decryptHanxin(p.value, () => key)).toEqual('PRIVATE-123')
+    const page = buildPrintSnapshotPage(scene, 0, new Map())
+    const snapshot = createPrintSnapshotPackage({ doc, renderObjects: doc.objects, pages: [page] })
+    expect(JSON.stringify(snapshot)).not.toContain('PRIVATE-123')
+    expect(JSON.stringify(snapshot)).toContain(p.value)
+    await expect(executePrint(false, deps(doc), {})).resolves.toBe(true)
+    expect(vi.mocked(renderDriverPage).mock.calls[0][1].scene?.primitives[0]).toMatchObject({ value: p.value })
+    expect(hanxin).toHaveBeenCalledTimes(1)
+  })
+
+  it('never submits plaintext when the encryption key is missing', async () => {
+    const { printLabel, printCommand } = installWindow()
+    Object.assign(window.maxlabel, { hanxin: async () => ({ error: '没有密钥' }) })
+    await expect(executePrint(false, deps(hxDoc()), {})).resolves.toBe(false)
+    await expect(executePrint(false, deps(hxDoc(), tcpPrinter), {})).resolves.toBe(false)
+    expect(printLabel).not.toHaveBeenCalled()
+    expect(printCommand).not.toHaveBeenCalled()
+  })
+
+  it('passes ciphertext into command bitmap generation', async () => {
+    installWindow()
+    const key = randomBytes(32)
+    Object.assign(window.maxlabel, { hanxin: async ({ text }: { text: string }) => ({ text: encryptHanxin(hxId, key, text) }) })
+    await executePrint(false, deps(hxDoc(), tcpPrinter), {})
+    const p = vi.mocked(prepareBitmapsForPrintJob).mock.calls[0][0].pages[0].scene.primitives[0]
+    if (p.kind !== 'barcode') throw new Error()
+    expect(decryptHanxin(p.value, () => key)).toBe('PRIVATE-123')
+  })
+
+  it('resolves directory images once and sends each physical label to the driver in order', async () => {
+    installWindow()
+    const paths = ['C:/pics/1.png', 'C:/pics/2.png', 'C:/pics/10.png']
+    const listDirectoryImages = vi.fn(async () => ({ ok: true, paths }))
+    Object.assign(window.maxlabel, { listDirectoryImages })
+    const doc = sampleDoc({ objects: [imageObject({ y: 2, src: '', imgType: 'directory', linkPath: 'C:/pics' })] })
+    const d = deps(doc, printerConfig(), { printTab: tab(doc, { count: 2, copies: 2 }) })
+    await expect(executePrint(false, d, {})).resolves.toBe(true)
+    expect(listDirectoryImages).toHaveBeenCalledTimes(1)
+    const sources = vi.mocked(renderDriverPage).mock.calls.map(([, options]) => {
+      const image = options.scene?.primitives[0]
+      return image?.kind === 'image' && image.sourceValue
+    })
+    expect(sources).toEqual([...paths, paths[0]])
+  })
+
   it('reports the physical label count after a successful print for start-label tracking', async () => {
     installWindow()
     const onPrinted = vi.fn()

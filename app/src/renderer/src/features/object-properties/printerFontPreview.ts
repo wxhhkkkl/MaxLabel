@@ -138,7 +138,8 @@ export function printerFontPreviewStyle(
   font: string | undefined,
   driver: CommandSet | undefined,
   baseFontPx: number,
-  brand?: string
+  brand?: string,
+  limitSize = true
 ): PrinterFontPreview | null {
   const entry = printerFontEntry(font, driver, brand)
   const displayFamily = printerFontDisplayFamily(font, driver, brand) ?? MONO_FONT_STACK
@@ -151,7 +152,8 @@ export function printerFontPreviewStyle(
     return displayFamily ? { fontFamily: displayFamily, fontSizePx: baseFontPx, scaleX: 1, chinese: entry?.chinese === true } : null
   }
   if (metrics.scalable) return null
-  const fontSizePx = Math.max(10, Math.min(48, baseFontPx * metrics.heightDots / BASE_HEIGHT_DOTS))
+  const naturalPx = baseFontPx * metrics.heightDots / BASE_HEIGHT_DOTS
+  const fontSizePx = limitSize ? Math.max(10, Math.min(48, naturalPx)) : naturalPx
   return {
     fontFamily: displayFamily,
     fontSizePx,

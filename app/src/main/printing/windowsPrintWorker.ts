@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { appendFile, rename, stat } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -12,6 +12,16 @@ const pending = new Set<() => void>()
 export function configureWindowsPrint(root: string, userData: string) {
   executable = join(root, 'MaxLabelPrint.exe')
   logFile = join(userData, 'native-print.jsonl')
+}
+
+/** Empty string means no default. Undefined requests the normal enumeration fallback. */
+export function currentWindowsQueue(): Promise<string | undefined> {
+  const file = executable
+  if (!file || process.platform !== 'win32') return Promise.resolve(undefined)
+  return new Promise(resolve => {
+    execFile(file, ['--default-printer'], { encoding: 'buffer', windowsHide: true, timeout: 2500 },
+      (error, stdout) => resolve(error ? undefined : stdout.toString('utf16le').trim()))
+  })
 }
 
 export function closeWindowsPrint() {

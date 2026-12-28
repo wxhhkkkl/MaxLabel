@@ -16,6 +16,8 @@ export interface WindowTitleParts {
   productName: string
   /** 授权是否有效 */
   activated: boolean
+  signedIn?: boolean
+  donglePresent?: boolean
   /** 版本号，如 0.1.0 */
   version: string
   /** 云端登录账号；null/空表示未登录 */
@@ -36,9 +38,14 @@ export function composeWindowTitle(parts: WindowTitleParts): string {
   const product = parts.productName.trim() || 'MaxLabel'
   const version = parts.version.trim()
   const language = parts.language ?? 'zh-CN'
-  const activation = translate(language, parts.activated ? 'title.activated' : 'title.notActivated')
-  const login = parts.loginEmail?.trim() ? parts.loginEmail.trim() : translate(language, 'title.signedOut')
+  const account = parts.loginEmail?.trim()
+  const signedIn = parts.signedIn || Boolean(account)
+  const showActivation = parts.activated || (!signedIn && !parts.donglePresent)
+  const activation = showActivation
+    ? ` [${translate(language, parts.activated ? 'title.activated' : 'title.notActivated')}]`
+    : ''
+  const login = account || translate(language, signedIn ? 'title.signedIn' : 'title.signedOut')
   const document = parts.documentTitle?.trim() ? parts.documentTitle.trim() : translate(language, 'title.startPage')
   const versionSegment = version ? ` V${version}` : ''
-  return `${product} [${activation}]${versionSegment} (${login}) - ${document}`
+  return `${product}${activation}${versionSegment} (${login}) - ${document}`
 }

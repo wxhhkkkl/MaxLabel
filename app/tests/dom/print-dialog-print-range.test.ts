@@ -119,6 +119,7 @@ describe('打印对话框「打印范围」', () => {
     const onPrint = vi.fn()
     const el = render({ recordTotal: 5, initialRange: 'selected', initialSelected: '5-2', onPrint })
     expect(el.querySelector('[data-testid="print-dialog-selection-error"]')).not.toBeNull()
+    expect(el.querySelector<HTMLButtonElement>('[data-testid="print-dialog-preview"]')!.disabled).toBe(true)
     const submit = el.querySelector<HTMLButtonElement>('[data-testid="print-dialog-submit"]')!
     expect(submit.disabled).toBe(true)
     act(() => submit.click())

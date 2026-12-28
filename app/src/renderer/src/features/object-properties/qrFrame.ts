@@ -1,3 +1,4 @@
+import { encryptedLength } from '../../../../shared/hanxin'
 import type { BarcodeObj, BarcodeOptions } from '../../types'
 import { cachedQrModules, qrModuleGrid, renderBarcodeCanvasAtDpi, loadBwip, loadedBwipModule, resolveBarcode, toBwipOptions } from '../../editor/barcode'
 import { dmVersionToSize, isSquareMatrixCode } from '../../editor/barcodeTypes'
@@ -7,6 +8,8 @@ type BwipModule = Awaited<ReturnType<typeof loadBwip>>
 function qrModules(bwip: BwipModule, symbology: string, text: string, bo?: BarcodeOptions): number | null {
   if (!isSquareMatrixCode(symbology, bo) || !text.trim()) return null
   try {
+    // Size the editor frame using a byte-mode payload of the encrypted length.
+    if (symbology === 'hanxin' && bo?.hanxinKeyId) text = 'a'.repeat(Math.min(4351, encryptedLength(text)))
     const rb = resolveBarcode(symbology, text, bo)
     const raw = bwip.raw({
       bcid: rb.bcid,

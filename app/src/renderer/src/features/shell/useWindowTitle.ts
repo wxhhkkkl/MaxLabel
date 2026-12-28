@@ -11,6 +11,8 @@ import type { Language } from '../../../../shared/i18n/types'
  */
 export function useWindowTitle(options: {
   activated: boolean
+  signedIn: boolean
+  donglePresent: boolean
   loginEmail: string | null
   documentTitle: string | null
   language: Language
@@ -29,6 +31,8 @@ export function useWindowTitle(options: {
   const title = composeWindowTitle({
     productName: 'MaxLabel',
     activated,
+    signedIn: options.signedIn,
+    donglePresent: options.donglePresent,
     version: version || '0.0.0',
     loginEmail,
     documentTitle,

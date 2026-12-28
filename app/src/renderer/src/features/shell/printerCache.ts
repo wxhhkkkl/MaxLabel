@@ -21,6 +21,28 @@ export interface PrinterListSnapshot {
 let snapshot: PrinterListSnapshot | null = null
 let inflight: Promise<PrinterListSnapshot> | null = null
 
+const subscribers = new Set<(printers: CachedPrinter[]) => void>()
+
+export function onPrinterListChanged(listener: (printers: CachedPrinter[]) => void): () => void {
+  subscribers.add(listener)
+  return () => { subscribers.delete(listener) }
+}
+
+function publish(next: PrinterListSnapshot) {
+  snapshot = next
+  for (const listener of subscribers) listener(next.printers)
+  return next
+}
+
+let queryId = 0
+let lastDefaultQuery = 0
+function markDefault(printers: CachedPrinter[], current?: CachedPrinter): CachedPrinter[] {
+  const key = current?.name.trim().toLowerCase()
+  const updated = printers.map(p => ({ ...p, isDefault: !!key && p.name.trim().toLowerCase() === key }))
+  if (current && !updated.some(p => p.isDefault)) updated.push({ ...current, isDefault: true })
+  return updated
+}
+
 /** 已缓存的打印机列表（启动时预取）；没有则返回 null。 */
 export function peekPrinterList(): PrinterListSnapshot | null {
   return snapshot
@@ -32,9 +54,23 @@ export function peekPrinterList(): PrinterListSnapshot | null {
  *
  * 并发调用共享同一个请求；刷新失败保留旧列表（用户至少还能看到上次的结果）。
  */
-export function loadPrinterList(force = false): Promise<PrinterListSnapshot> {
+export function loadPrinterList(force: boolean | 'default' = false): Promise<PrinterListSnapshot> {
+  if (force === 'default') {
+    const id = ++queryId
+    return window.maxlabel.listPrinters('default').then(result => {
+      const queue = result.ok ? result.printers?.find(p => p.isDefault && p.name.trim() && p.hasQueue !== false) : undefined
+      const current = queue?.internal ? undefined : queue
+      const defaultPrinterName = queue?.name
+      if (id > lastDefaultQuery && snapshot) {
+        lastDefaultQuery = id
+        publish({ ...snapshot, defaultPrinterName, printers: markDefault(snapshot.printers, current) })
+      }
+      return { defaultPrinterName, printers: current ? [current] : [], loadedAt: Date.now() }
+    })
+  }
   if (!force && snapshot) return Promise.resolve(snapshot)
   if (inflight) return inflight
+  const id = ++queryId
   inflight = window.maxlabel
     .listPrinters()
     .then((result) => {
@@ -54,13 +90,14 @@ export function loadPrinterList(force = false): Promise<PrinterListSnapshot> {
       const defaultPrinterName = listed.find((printer) => printer.isDefault && printer.hasQueue !== false)?.name
       const notes = [result.message, hidden ? '未安装打印队列的 USB 打印设备已隐藏，可在「打印机设置 → 端口」的 USB 端口里选择' : undefined]
         .filter((value): value is string => Boolean(value))
-      snapshot = {
-        printers,
-        ...(defaultPrinterName ? { defaultPrinterName } : {}),
+      const newer = lastDefaultQuery > id
+      if (!newer) lastDefaultQuery = id
+      return publish({
+        printers: newer ? markDefault(printers, snapshot?.printers.find(p => p.isDefault)) : printers,
+        defaultPrinterName: newer ? snapshot?.defaultPrinterName : defaultPrinterName,
         ...(notes.length ? { message: notes.join('；') } : {}),
         loadedAt: Date.now()
-      }
-      return snapshot
+      })
     })
     .catch((error) => {
       const fallback: PrinterListSnapshot = snapshot ?? {

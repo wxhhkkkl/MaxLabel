@@ -40,7 +40,8 @@ describe('打开模板时清理本机不存在的打印机', () => {
       builtInNames: [],
       systemPrinters: [{ name: 'HP7E6C81', displayName: 'HP LaserJet Pro M329' }],
       defaultPrinter: fallback
-    })).toBe(byDisplay)
+    }).printer?.printerName).toBe('HP7E6C81')
+    expect(byDisplay.printer.printerName).toBe('HP LaserJet Pro M329')
   })
 
   it('本机找不到原打印机：整份打印机配置换成当前默认打印机', () => {
@@ -60,6 +61,11 @@ describe('打开模板时清理本机不存在的打印机', () => {
   it('打印机枚举为空或失败：按本机没有处理', () => {
     const doc = template('TSC TX600')
     expect(pruneUnavailablePrinter(doc, { builtInNames: [], systemPrinters: [], defaultPrinter: fallback }).printer).toEqual(fallback)
+  })
+
+  it('命名的 TCP 直连无需安装 Windows 队列', () => {
+    const direct = template('Warehouse', { type: 'tcp', encoding: 'utf8', tcpHost: '192.0.2.1', tcpPort: 9100 })
+    expect(pruneUnavailablePrinter(direct, { builtInNames: [], systemPrinters: [], defaultPrinter: fallback })).toBe(direct)
   })
 
   it('没有绑定打印机名的直连端口配置原样保留', () => {

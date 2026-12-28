@@ -232,6 +232,23 @@ export function buildPrintSnapshotPage(
   }
 }
 
+// A print history entry can be synced to the server. Encrypted symbols are
+// replayed from the frozen payload, never from their original input fields.
+function redactHanxinSources(objects: LabelObject[]): boolean {
+  let encrypted = false
+  for (const object of objects) {
+    if (object.type === 'group') {
+      if (redactHanxinSources(object.children)) encrypted = true
+    } else if (object.type === 'barcode' && object.symbology === 'hanxin' && object.barcodeOptions?.hanxinKeyId) {
+      encrypted = true
+      object.source = { kind: 'constant', value: '' }
+      delete object.subSources
+      delete object.barcodeOptions.hanxinKeyId
+    }
+  }
+  return encrypted
+}
+
 export function createPrintSnapshotPackage(input: {
   doc: LabelDoc
   renderObjects: LabelObject[]
@@ -239,15 +256,24 @@ export function createPrintSnapshotPackage(input: {
   sourcePath?: string
   assets?: Record<string, string>
 }): PrintSnapshotPackage {
+  const doc = snapshotTemplateDoc(input.doc)
+  const renderObjects = JSON.parse(JSON.stringify(input.renderObjects)) as LabelObject[]
+  const encrypted = redactHanxinSources(doc.objects)
+  const encryptedRender = redactHanxinSources(renderObjects)
+  let pages = input.pages
+  if (encrypted || encryptedRender) {
+    delete doc.globalScript
+    pages = pages.map(page => ({ ...page, labels: page.labels.map(label => ({ ...label, context: undefined })) }))
+  }
   return {
     version: PRINT_SNAPSHOT_VERSION,
     template: {
       version: PRINT_SNAPSHOT_VERSION,
-      doc: snapshotTemplateDoc(input.doc),
-      renderObjects: JSON.parse(JSON.stringify(input.renderObjects)) as LabelObject[],
+      doc,
+      renderObjects,
       ...(input.assets && Object.keys(input.assets).length ? { assets: input.assets } : {})
     },
-    data: { version: PRINT_SNAPSHOT_VERSION, pages: input.pages },
+    data: { version: PRINT_SNAPSHOT_VERSION, pages },
     ...(input.sourcePath ? { sourcePath: input.sourcePath } : {})
   }
 }

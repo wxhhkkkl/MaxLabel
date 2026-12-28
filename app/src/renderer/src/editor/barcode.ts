@@ -1376,7 +1376,7 @@ export function toBwipOptions(symbology: string, text: string, opts?: { barcodeO
       // 手动纠错级别必须固定：BWIPP 默认会把选中的级别「机会性提高」到矩阵能容纳的最大值，
       // 与 LabelShop 的手动级别不一致，导致同一数据生成不同码字。
       o.fixedeclevel = true
-    } else if (symbology === 'hanxin' && /^[1-4]$/.test(bo.eclevel)) o.eclevel = bo.eclevel
+    } else if (symbology === 'hanxin' && /^[1-4]$/.test(bo.eclevel)) o.eclevel = 'L' + bo.eclevel
     else if (symbology === 'datamatrix') o.eclevel = 'S' // ECC200
   }
   if (symbology === 'code39') {

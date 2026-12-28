@@ -1,3 +1,4 @@
+import { currentWindowsQueue } from '../printing/windowsPrintWorker'
 import { app, BrowserWindow, dialog, ipcMain as electronIpcMain, type WebContents } from 'electron'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'crypto'
@@ -285,8 +286,16 @@ export function registerPrintIpc(getWindow: () => BrowserWindow | null): void {
     try { return await sendCommand(data, payload.port, controller.signal) }
     finally { if (activePrintJobs.get(jobId) === active) activePrintJobs.delete(jobId) }
   })
-  ipcMain.handle('printers:list', async (event) => {
-    // 只并发跑两条：Electron 的打印队列（快）和 Win32_Printer 的端口/默认打印机。
+  ipcMain.handle('printers:list', async (event, mode?: unknown) => {
+    // Match the default shown in the list to the queue used for submission. Never
+    // substitute an arbitrary queue when Windows cannot identify a default.
+    const nativeDefault = currentWindowsQueue().catch(() => undefined)
+    if (mode === 'default') {
+      const name = (await nativeDefault) || (await listWindowsPrinterFacts()).defaultName
+      const printers = name
+        ? [{ name, displayName: name, status: 0, isDefault: true, hasQueue: true, internal: isManagedQueueName(name) }] : []
+      return { ok: true, printers }
+    }
     // 「没有队列的 USB 设备」最终会被渲染层过滤掉，正常路径不再为它多起一个 PowerShell
     // （Get-PnpDevice 单次约 1s，还会和其它 PowerShell 抢 CPU）；只有系统队列枚举失败时
     // 才回退到设备枚举，保证下拉至少能列出设备。
@@ -309,6 +318,12 @@ export function registerPrintIpc(getWindow: () => BrowserWindow | null): void {
         messages.push('打印设备枚举失败：' + String((error as { message?: string })?.message ?? error))
       }
     }
+    const facts: WindowsPrinterFacts = factsResult.status === 'fulfilled'
+      ? factsResult.value
+      : { ports: {}, defaultName: '' }
+    const defaultName = (await nativeDefault) || facts.defaultName
+    // A newly installed or shared default can be missing from Electron's list.
+    if (defaultName) systemPrinters.push({ name: defaultName, displayName: defaultName, status: 0 })
     const seen = new Set<string>()
     const merged = [...systemPrinters, ...devicePrinters].filter((printer) => {
       const key = printer.name.trim().toLowerCase()
@@ -318,13 +333,10 @@ export function registerPrintIpc(getWindow: () => BrowserWindow | null): void {
     })
     // 「位置」列的数据来源：Windows 打印队列的端口名（真机 `PORTPROMPT:` 那种）。
     // 取不到就留空，让调用方决定回退文案，不要在这里编一个假端口。
-    const facts: WindowsPrinterFacts = factsResult.status === 'fulfilled'
-      ? factsResult.value
-      : { ports: {}, defaultName: '' }
     const withFacts = merged.map((printer) => {
       const key = printer.name.trim().toLowerCase()
       const port = facts.ports[key]
-      const isDefault = facts.defaultName !== '' && key === facts.defaultName.toLowerCase()
+      const isDefault = defaultName !== '' && key === defaultName.toLowerCase()
       return {
         ...printer,
         ...(port ? { port } : {}),

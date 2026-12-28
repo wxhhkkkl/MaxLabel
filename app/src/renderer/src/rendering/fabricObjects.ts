@@ -1,7 +1,8 @@
 import * as fabric from 'fabric'
 import type { BarcodeObj, DataCtx, ImageObj, LabelObject } from '../types'
 import { resolveObjectText, resolveObjectColor, resolveColorChangePlan } from '../types'
-import { isHorizontalMultilineText, isSingleLineText, itf14BearerModeOf, lineDashPatternMm, resolveImageDataSourcePath, singleLineTextValue, verticalText } from '../../../shared/domain/objects'
+import { hanxinValue } from '../features/printing/hanxin'
+import { isHorizontalMultilineText, isSingleLineText, itf14BearerModeOf, lineDashPatternMm, directoryImageAt, resolveImageDataSourcePath, singleLineTextValue, verticalText } from '../../../shared/domain/objects'
 import { shapeIsOpen, shapePath } from '../../../shared/domain/shapes'
 import { tableColXs, tableRowYs, tableSegmentHidden } from '../../../shared/table'
 import { BARCODE_PIXELS_PER_MM, barcodeImageWithMeta, cachedQrModules, humanTextBlockMm, renderBarcodeCanvasAtDpi } from '../editor/barcode'
@@ -462,6 +463,12 @@ async function tintBarcodeBlocks(url: string, colors: string[], rows: number, co
 export async function resolveImageSource(o: ImageObj, ctx?: DataCtx, resolveImage?: (path: string) => Promise<string>): Promise<string> {
   if (!o.imgType || o.imgType === 'embed') return o.src
   let path = o.linkPath ?? ''
+  if (o.imgType === 'directory') {
+    const result = await window.maxlabel.listDirectoryImages(path)
+    if (!result.ok) throw new Error(result.message || '无法读取图片目录')
+    path = directoryImageAt(result.paths, ctx?.labelIndex ?? 1)
+    if (!path) throw new Error('目录中没有支持的图片：' + o.linkPath)
+  }
   if (o.imgType === 'datasource') {
     const name = o.source ? resolveObjectText({ ...o, source: o.source }, ctx) : ''
     if (!name) return ''
@@ -998,7 +1005,7 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
       return Promise.resolve(new fabric.Group([frame, label], { ...common }))
     }
     case 'barcode': {
-      const barcodeContent = resolveObjectText(o, ctx)
+      const barcodeContent = await hanxinValue(o, resolveObjectText(o, ctx))
       // 数据为空时 bwip-js 直接抛「bar code text not specified」，整条重建链会记一条
       // 对象渲染失败、条码从画布上消失。这里当「没内容就不画」处理，别让它炸。
       if (!barcodeContent || !barcodeContent.trim()) return null
@@ -1160,7 +1167,7 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
        *  输出严格按该策略；编辑器里链接图片丢失时始终画 × 占位框，否则对象会从画布上
        *  消失，用户既看不到也无法选中去重新绑定图片。 */
       const onMissingImage = (reason: unknown): fabric.Object | null | Promise<fabric.Object> => {
-        if (!options.output && o.imgType === 'link') return imageMissingPlaceholder(o, sc, common)
+        if (!options.output && (o.imgType === 'link' || o.imgType === 'directory')) return imageMissingPlaceholder(o, sc, common)
         if (missing === 'placeholder') return imagePlaceholder(o, sc, common)
         if (missing === 'skip') return null
         if (options.output) throw reason instanceof Error ? reason : new Error('图片没有可用内容：' + o.id)

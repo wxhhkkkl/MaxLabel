@@ -105,6 +105,18 @@ extern "C" void mainCRTStartup() {
     int argc = 0;
     WCHAR** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (!argv) fail("command-line");
+    // Read the current user's default queue without enumerating devices or opening a job.
+    if (argc == 2 && !lstrcmpW(argv[1], L"--default-printer")) {
+        DWORD chars = 0;
+        GetDefaultPrinterW(nullptr, &chars);
+        if (!chars && GetLastError() == ERROR_FILE_NOT_FOUND) ExitProcess(0);
+        if (!chars || chars > 32768) fail("default-size");
+        auto name = static_cast<WCHAR*>(allocate(chars * sizeof(WCHAR)));
+        if (!name || !GetDefaultPrinterW(name, &chars)) fail("default-printer");
+        DWORD bytes = lstrlenW(name) * sizeof(WCHAR), sent = 0;
+        if (!WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), name, bytes, &sent, nullptr) || sent != bytes) ExitProcess(1);
+        ExitProcess(0);
+    }
     const bool dryRun = argc == 2 && !lstrcmpW(argv[1], L"--preview");
     const bool probe = argc == 2 && !lstrcmpW(argv[1], L"--probe");
     if (argc != 1 && !dryRun && !probe) fail("mode");

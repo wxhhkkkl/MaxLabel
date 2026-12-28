@@ -2,6 +2,7 @@ import type { Language } from './types'
 
 /** Static menu labels sourced from the Chinese UI. Dynamic/runtime labels pass through. */
 export const MENU_EN_US: Record<string, string> = {
+  '汉信码密钥管理…': 'Han Xin Key Manager…',
   正常显示: 'Normal',
   左旋90度: 'Rotate Left 90°',
   右旋90度: 'Rotate Right 90°',

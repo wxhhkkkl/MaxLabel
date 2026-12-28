@@ -1,3 +1,5 @@
+import { encryptedJob, encryptedScene, takeCiphertexts } from './hanxin'
+import { snapshotImageDirectories } from './imageDirectories'
 import { compilePrintTemplate, resolvePrintJob } from '../../../../shared/print/scene'
 import { translate, localizeIpcMessage } from '../../../../shared/i18n/translate'
 import type { Language } from '../../../../shared/i18n/types'
@@ -93,7 +95,7 @@ export interface PrintExecutionDeps {
    * 未提供时按中止处理（不允许静默打印出坏码）。
    */
   confirmBarcodePreflight?: (issues: BarcodePreflightIssue[], signal?: AbortSignal) => Promise<boolean>
-  logPrint: (mode: string, test: boolean, dataSnapshot: string[] | undefined, targetDoc: LabelDoc, summary: { logicalCount: number; physicalCount: number; copies: number; status: PrintLogStatus; sentCount: number; dataSnapshotTruncated?: boolean }) => Promise<void>
+  logPrint: (mode: string, test: boolean, dataSnapshot: string[] | undefined, targetDoc: LabelDoc, summary: { logicalCount: number; physicalCount: number; copies: number; status: PrintLogStatus; sentCount: number; resolvedPrinterName?: string; dataSnapshotTruncated?: boolean }) => Promise<void>
   /** 打印前询问第一个标签的拷贝数量（应用内输入弹窗）；未提供时按取消处理。 */
   askFirstCopies?: (copies: number, signal?: AbortSignal) => Promise<number | null>
   /** 正式打印完成后异步上报最终模板与解析数据快照（不阻塞打印）。 */
@@ -214,6 +216,7 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
         ...printSummary(plannedSummary, printTab.copies),
         status,
         sentCount,
+        ...(!deps.printer.printerName?.trim() && printer.printerName ? { resolvedPrinterName: printer.printerName } : {}),
         ...(resolvedSnapshots.truncated ? { dataSnapshotTruncated: true } : {})
       })
     } catch {
@@ -293,16 +296,16 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
     }
     const port = printer.port
     const nativeGdi = port.type === 'driver' && nativeGdiPrintEnabled()
-    if (nativeGdi && !printer.printerName?.trim()) {
+    if (port.type === 'driver' && !printer.printerName?.trim() && (nativeGdi || typeof window.maxlabel?.listPrinters === 'function')) {
       // GDI 需要真实队列名。只解析本次任务，模板继续跟随系统默认打印机。
-      const snapshot = await loadPrinterList()
+      const snapshot = await loadPrinterList('default')
       assertPrintActive(signal)
       const printerName = (snapshot.defaultPrinterName ?? snapshot.printers.find((item) => item.isDefault)?.name ?? '').trim()
-      if (!printerName) {
+      if (!printerName && nativeGdi) {
         deps.setStatus(tr('print.status.selectDefaultPrinter'))
         return false
       }
-      printer = { ...printer, printerName }
+      if (printerName) printer = { ...printer, printerName }
     }
     const endpoint = port.tcpHost ? [port.tcpHost, port.tcpPort].filter(Boolean).join(':') : port.usbPort ?? port.comPort ?? port.lptPort
     const receiptDestination = {
@@ -334,6 +337,8 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
     let layout = printLayoutOf(printDoc, printDoc.layout)
     const compiled = compilePrintTemplate(printDoc, { includeSuppressed: options.printNonPrintable })
     snapshotDoc = printDoc
+    const previewCache = takeCiphertexts(printTabKey)
+    const imageDirectories = await snapshotImageDirectories(compiled)
     snapshotRenderObjects = compiled as unknown as LabelObject[]
     snapshotCompiledById = new Map(compiled.map((object) => [object.id, object as unknown as LabelObject]))
     const datasetView = activeDatasetView(printDoc, printTab.datasetName)
@@ -473,6 +478,7 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       if (test || recordCount === 0) break
       deps.setStatus(tr('print.status.preflightChecking'))
       const issues = await findInvalidBarcodeRecords({
+        ciphertexts: previewCache,
         compiled,
         doc: printDoc,
         layout,
@@ -537,13 +543,13 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       const pageSize = driverPageSizeMm(printDoc, layout)
       let gdiFallbackNotice = ''
       let batchIndex = 0
-      function* sheets(): Generator<DriverSheet> {
+      async function* sheets(): AsyncGenerator<DriverSheet> {
         for (const [page] of executablePlan.pageBatches(1)) {
           assertPrintActive(signal)
           const context = jobContext(page.cells[0], page.copies)
           const resolved = resolvePrintJob(printDoc, context, layout, { ...executablePlan, pages: [page], physicalPageCount: 1 },
-            { compiled, scriptState, finishScript: page.pageIndex + 1 === pageCount })
-          const scene = resolved.pages[0].scene
+            { compiled, imageDirectories, scriptState, finishScript: page.pageIndex + 1 === pageCount })
+          const scene = await encryptedScene(resolved.pages[0].scene, previewCache)
           for (const warning of scene.warnings ?? []) sceneWarnings.add(warning)
           deps.setStatus(tr('print.status.preparing', { page: page.pageIndex + 1, total: pageCount }))
           deps.setPrintProgress?.({ done: page.pageIndex + 1, total: pageCount })
@@ -627,14 +633,14 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       const batchPhysicalLabelCount = batchPages.reduce((sum, page) => sum + page.cells.reduce((pageSum, cell) => pageSum + cell.copies, 0), 0)
       const batchPlan = { ...executablePlan, pages: batchPages, physicalPageCount: batchPages.length, physicalLabelCount: batchPhysicalLabelCount }
       const finishScript = offset + PRINT_BATCH_PAGES >= executablePlan.physicalPageCount
-      const resolvedJob = resolvePrintJob(printDoc, jobContext(batchPages[0]?.cells[0]), layout, batchPlan, { compiled, scriptState: state, finishScript })
+      const resolvedJob = resolvePrintJob(printDoc, jobContext(batchPages[0]?.cells[0]), layout, batchPlan, { compiled, imageDirectories, scriptState: state, finishScript })
       return { batchPlan, resolvedJob, finishScript }
     }
     for (const pages of executablePlan.pageBatches(PRINT_BATCH_PAGES)) {
       const offset = pages[0].pageIndex
       assertPrintActive(signal)
       const { batchPlan, resolvedJob, finishScript } = resolveBatch(pages, scriptState)
-      const preparedJob = await prepareBitmapsForPrintJob(resolvedJob, printer, reportQualityWarning)
+      const preparedJob = await prepareBitmapsForPrintJob(await encryptedJob(resolvedJob, previewCache), printer, reportQualityWarning)
       const batchSnapshotPages: PrintSnapshotPage[] = test
         ? []
         : preparedJob.pages.map(({ page, scene }) => buildPrintSnapshotPage(scene, page.pageIndex, snapshotCompiledById, page))

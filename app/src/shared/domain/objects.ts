@@ -218,6 +218,7 @@ export interface BarcodeOptions {
   itf14BearerRatio?: number
   itf14QuietRatio?: number
   hanxinVersion?: string
+  hanxinKeyId?: string
   /** 二维码/矩阵码的「符号版本」：真机 QR 41 项、Data Matrix 31 项、Micro QR 5 项（都含「自动」） */
   qrVersion?: string
   dmVersion?: string
@@ -480,7 +481,7 @@ export interface ImageObj extends BaseObj {
   type: 'image'
   colorChange?: ColorChangeConfig
   src: string
-  imgType?: 'embed' | 'link' | 'datasource'
+  imgType?: 'embed' | 'link' | 'datasource' | 'directory'
   linkPath?: string
   /** 导入时识别出的 LabelShop 云图片文件名；另存为本地模板时据此把图片复制到用户目录。 */
   cloudImage?: string
@@ -505,6 +506,11 @@ export interface ImageObj extends BaseObj {
 }
 
 export interface GroupObj extends BaseObj { type: 'group'; children: LabelObject[] }
+
+export function directoryImageAt(paths: readonly string[], labelIndex: number): string {
+  if (!paths.length) return ''
+  return paths[(Math.max(1, labelIndex) - 1) % paths.length] ?? ''
+}
 
 /** 数据源图片的文件地址：数据源给出完整路径时直接使用；给出文件名时拼到图片目录后。 */
 export function resolveImageDataSourcePath(directory: string | undefined, name: string): string {

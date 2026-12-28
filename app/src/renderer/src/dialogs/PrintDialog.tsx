@@ -41,7 +41,7 @@ type Props = {
   advanced: PrintAdvancedOptions
   setAdvanced: (patch: Partial<PrintAdvancedOptions>) => void
   onPrinterProperties: () => void
-  onPreview: () => void
+  onPreview: (recordIndices?: number[]) => void
   onTestPrint: () => void
   onHelp: () => void
   onClose: () => void
@@ -221,7 +221,7 @@ export default function PrintDialog(props: Props) {
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, padding: '8px 14px 10px', borderTop: '1px solid #D8D6CF' }}>
-            <button type="button" data-testid="print-dialog-preview" onClick={props.onPreview} style={{ minWidth: 100, padding: '9px 16px', border: '1px solid #C8C6BF', background: '#fff', fontSize: 13, cursor: 'pointer' }}>{t('print.dialog.preview')}</button>
+            <button type="button" data-testid="print-dialog-preview" disabled={!canPrint} onClick={() => props.onPreview(selectedMode ? parsedSelection.indices : undefined)} style={{ minWidth: 100, padding: '9px 16px', border: '1px solid #C8C6BF', background: '#fff', fontSize: 13, cursor: 'pointer' }}>{t('print.dialog.preview')}</button>
             <button type="button" data-testid="print-dialog-test-print" onClick={props.onTestPrint} style={{ minWidth: 100, padding: '9px 16px', border: '1px solid #C8C6BF', background: '#fff', fontSize: 13, cursor: 'pointer' }}>{t('print.dialog.testPrint')}</button>
             <button type="button" onClick={props.onClose} style={{ minWidth: 100, padding: '9px 16px', border: '1px solid #C8C6BF', background: '#fff', fontSize: 13, cursor: 'pointer' }}>{t('print.dialog.cancel')}</button>
             <button

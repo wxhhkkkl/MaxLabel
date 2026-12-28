@@ -90,6 +90,18 @@ describe('template IPC', () => {
     expect(inside('C:/labels', 'C:/labels/..draft/sample.msdx')).toBe(true)
   })
 
+  it('rejects a serial write if another editor changed the file after the last read', async () => {
+    const path = join(userDataDir, 'conflict.msdx')
+    writeFileSync(path, '{"current":1}')
+    mock.dialog.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [path] })
+    const opened = await handle<{ diskVersion: string }>('template:open')
+    expect(opened.diskVersion).toBeTruthy()
+    writeFileSync(path, '{"current":9}')
+    expect(await handle('template:saveTo', path, '{"current":2}', opened.diskVersion))
+      .toMatchObject({ ok: false, messageKey: 'error.templateConflict' })
+    expect(readFileSync(path, 'utf8')).toBe('{"current":9}')
+  })
+
   it('saves through the dialog and reads the template back', async () => {
     mock.dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: savePath })
     const saved = await handle<{ canceled: boolean; filePath?: string; message?: string }>(

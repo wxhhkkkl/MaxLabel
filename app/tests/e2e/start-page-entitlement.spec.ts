@@ -165,6 +165,30 @@ test('standard edition keeps every level-标准 capability unlocked', async () =
   }
 })
 
+test('标题栏仅在未登录且没有加密狗时显示未激活', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'maxlabel-title-'))
+  const stateFile = join(dir, 'state.json')
+  const change = (mode: string) => writeFile(stateFile, JSON.stringify({ mode }), 'utf8')
+  await change('readonly')
+  const launched = await launchApp({ MAXLABEL_TEST_ENTITLEMENT_FILE: stateFile })
+  try {
+    const title = () => launched.window.title()
+    await expect.poll(title).toContain('[未激活]')
+    await change('enterprise')
+    await expect.poll(title).toContain('(已登录)')
+    expect(await title()).not.toContain('未激活')
+    await change('readonly')
+    await expect.poll(title).toContain('[未激活]')
+    await change('dongle')
+    await expect.poll(title).not.toContain('未激活')
+    await change('readonly')
+    await expect.poll(title).toContain('[未激活]')
+  } finally {
+    await launched.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('auth loss while editing keeps the document tab and switches to read-only', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'maxlabel-authloss-'))
   const stateFile = join(dir, 'state.json')

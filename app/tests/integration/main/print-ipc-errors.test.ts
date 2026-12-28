@@ -7,10 +7,16 @@ import { join } from 'node:path'
 import type { PrintRecoveryResult, PrintTransportResult } from '@shared/ipcContract'
 
 vi.mock('electron', async () => (await import('../../helpers/electronMock')).createElectronMock())
-const { sendCommand } = vi.hoisted(() => ({ sendCommand: vi.fn() }))
+const { sendCommand, defaultQueue, printerFacts } = vi.hoisted(() => ({
+  sendCommand: vi.fn(), defaultQueue: vi.fn(), printerFacts: vi.fn()
+}))
+vi.mock('@main/printing/windowsPrintWorker', async (original) => ({
+  ...await original<typeof import('@main/printing/windowsPrintWorker')>(),
+  currentWindowsQueue: defaultQueue
+}))
 vi.mock('@main/printing/commandTransport', async (original) => ({
   ...await original<typeof import('@main/printing/commandTransport')>(),
-  sendCommand
+  sendCommand, listWindowsPrinterFacts: printerFacts
 }))
 
 const { printGdiJob } = vi.hoisted(() => ({ printGdiJob: vi.fn() }))
@@ -20,7 +26,7 @@ import { registerPrintIpc } from '@main/ipc/registerPrintIpc'
 import { localizeIpcMessage } from '@shared/i18n/translate'
 
 const handlers = new Map<string, (...args: never[]) => unknown>()
-const webContents = new EventEmitter()
+const webContents = Object.assign(new EventEmitter(), { getPrintersAsync: vi.fn() })
 const window = { webContents }
 const event = { sender: webContents }
 
@@ -42,6 +48,36 @@ function handle<T>(channel: string, ...args: unknown[]): Promise<T> {
   if (!fn) throw new Error(`missing handler ${channel}`)
   return fn(event as never, ...(args as never[])) as Promise<T>
 }
+
+describe('default queue discovery', () => {
+  it('uses the same real queue for display and submission if Electron omits it', async () => {
+    defaultQueue.mockResolvedValueOnce('标签机').mockResolvedValueOnce('标签机')
+    printerFacts.mockResolvedValueOnce({ defaultName: 'Old', ports: { 标签机: 'USB001' } })
+    webContents.getPrintersAsync.mockResolvedValueOnce([{ name: 'Old' }])
+    expect(await handle('printers:list')).toMatchObject({ printers: [
+      { name: 'Old' }, { name: '标签机', isDefault: true, port: 'USB001' }
+    ] })
+    expect(await handle('printers:list', 'default')).toMatchObject({ printers: [{ name: '标签机', isDefault: true }] })
+  })
+
+  it('checks Windows printer facts if the native helper returns no name', async () => {
+    defaultQueue.mockResolvedValueOnce('')
+    printerFacts.mockResolvedValueOnce({ defaultName: '共享标签机', ports: {} })
+    expect(await handle('printers:list', 'default')).toMatchObject({ printers: [{ name: '共享标签机', isDefault: true }] })
+  })
+
+  it('marks a managed default queue as internal for the live lookup', async () => {
+    const name = 'MaxLabel XPrinter (203 dpi) (USB006)'
+    defaultQueue.mockResolvedValueOnce(name)
+    expect(await handle('printers:list', 'default')).toMatchObject({ printers: [{ name, isDefault: true, internal: true }] })
+  })
+
+  it('returns an empty selection when neither source has a default', async () => {
+    defaultQueue.mockResolvedValueOnce(undefined)
+    printerFacts.mockResolvedValueOnce({ defaultName: '', ports: {} })
+    expect(await handle('printers:list', 'default')).toMatchObject({ printers: [] })
+  })
+})
 
 describe('print IPC failure messages', () => {
   it('retains uncertain GDI receipts and rejects a duplicate submission', async () => {

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { test, expect } from '@playwright/test'
 import { launchApp, openFixture } from './fixtures/electron-app'
 
-test('打印对话框选择已选记录范围，按逗号和区间只打印选中的数据库行', async () => {
+for (const previewFirst of [false, true]) test((previewFirst ? '预览转打印 ' : '直接打印 ') + '打印对话框选择已选记录范围，按逗号和区间只打印选中的数据库行', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'maxlabel-print-range-'))
   const path = join(dir, 'print-range.msdx')
   const out = join(dir, 'selected.prn')
@@ -45,7 +45,15 @@ test('打印对话框选择已选记录范围，按逗号和区间只打印选�
     await w.locator('[data-testid="print-dialog-range"]').selectOption('selected')
     await expect(w.locator('[data-testid="print-dialog-start-record"]')).toHaveCount(0)
     await w.locator('[data-testid="print-dialog-selected-records"]').fill('2,4-5')
-    await w.locator('[data-testid="print-dialog-submit"]').click()
+    if (previewFirst) {
+      const opening = launched.app.waitForEvent('window')
+      await w.getByTestId('print-dialog-preview').click()
+      const preview = await opening
+      await expect(preview.locator('#ppage')).toHaveText('1/3')
+      await preview.locator('#pprint').click()
+    } else {
+      await w.getByTestId('print-dialog-submit').click()
+    }
 
     await expect.poll(async () => readFile(out, 'latin1').catch(() => ''), { timeout: 15_000 }).toContain('BITMAP')
     const output = await readFile(out, 'latin1')

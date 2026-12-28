@@ -14,6 +14,18 @@ describe('window title composition', () => {
       .toBe('MaxLabel [未激活] V1.0.22 (请登录 MaxLabel) - 起始页')
   })
 
+  it('hides the inactive badge for an account, a dongle, or both', () => {
+    const inactive = { ...base, activated: false, loginEmail: null, documentTitle: null }
+    expect(composeWindowTitle({ ...inactive, loginEmail: '138****0000' }))
+      .toBe('MaxLabel V1.0.22 (138****0000) - 起始页')
+    expect(composeWindowTitle({ ...inactive, donglePresent: true }))
+      .toBe('MaxLabel V1.0.22 (请登录 MaxLabel) - 起始页')
+    expect(composeWindowTitle({ ...inactive, signedIn: true, donglePresent: true }))
+      .toBe('MaxLabel V1.0.22 (已登录) - 起始页')
+    expect(composeWindowTitle({ ...inactive, language: 'en-US', signedIn: true }))
+      .toBe('MaxLabel V1.0.22 (Signed in) - Start Page')
+  })
+
   it('localises the segments for English', () => {
     expect(composeWindowTitle({ ...base, language: 'en-US', activated: true, loginEmail: 'user@example.com', documentTitle: 'Label A' }))
       .toBe('MaxLabel [Activated] V1.0.22 (user@example.com) - Label A')

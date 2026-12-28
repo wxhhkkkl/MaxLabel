@@ -1,7 +1,8 @@
+import { hanxinRequest } from '../hanxinKeys'
 import { dialog, ipcMain as electronIpcMain, nativeImage, shell, type BrowserWindow } from 'electron'
 import { existsSync, readFileSync } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
-import { basename, delimiter, dirname, isAbsolute, join } from 'node:path'
+import { readdir, writeFile } from 'node:fs/promises'
+import { basename, delimiter, dirname, extname, isAbsolute, join } from 'node:path'
 import { readBoundedFile, validateDatasetSourcePath, validateImagePath } from './validation'
 import { assertPathAccess, grantPath } from './pathAccess'
 import { MAX_DATASET_SOURCE_BYTES, MAX_IMAGE_DECOMPRESSED_BYTES, MAX_IMAGE_PIXELS } from '../../shared/print/limits'
@@ -9,7 +10,7 @@ import { sniffImageMime } from '../../shared/print/imageBytes'
 import { assertKnownIpcChannel, secureIpcHandler } from './senderGuard'
 import { IPC_CHANNELS } from '../../shared/ipcContract'
 import { isPdfBuffer, MAX_PDF_BYTES } from '../../shared/domain/pdf'
-import { IMAGE_FILE_FILTERS } from '../../shared/domain/imageFormats'
+import { IMAGE_FILE_FILTERS, SUPPORTED_IMAGE_EXTENSIONS } from '../../shared/domain/imageFormats'
 import { CLOSE_CONFIRM_CANCEL_ID, CLOSE_CONFIRM_DEFAULT_ID, closeConfirmButtons, closeConfirmText, resolveCloseChoice } from '../../shared/domain/closeGuard'
 import { normalizeLanguage } from '../../shared/i18n/translate'
 import { assertEditable } from './editableGuard'
@@ -155,6 +156,23 @@ export function registerFileIpc(getWindow: () => BrowserWindow | null): void {
       return resolveCloseChoice(result.response)
     } catch {
       return 'cancel'
+    }
+  })
+  ipcMain.handle(IPC_CHANNELS.hanxin, (_event, request) => hanxinRequest(request))
+  ipcMain.handle(IPC_CHANNELS.imageListDirectory, async (_event, directory: string) => {
+    try {
+      if (!directory || !isAbsolute(directory)) throw new Error('请通过浏览选择图片目录')
+      const root = await assertPathAccess(directory, 'read')
+      const extensions = new Set<string>(SUPPORTED_IMAGE_EXTENSIONS)
+      const order = new Intl.Collator('zh-CN', { numeric: true })
+      const paths = (await readdir(root, { withFileTypes: true }))
+        .filter(entry => entry.isFile() && extensions.has(extname(entry.name).slice(1).toLowerCase()))
+        .map(entry => entry.name)
+        .sort((a, b) => order.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0))
+        .map(name => join(root, name))
+      return { ok: true, paths }
+    } catch (error) {
+      return { ok: false, paths: [], message: error instanceof Error ? error.message : String(error) }
     }
   })
   ipcMain.handle('image:read', async (_event, filePath: string) => {

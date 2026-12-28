@@ -26,6 +26,7 @@ export interface AppMenuDeps {
   language: Language
   isStart: boolean
   active: string
+  openHanxinKeys?: () => void
   startKey: string
   activeTab?: DocTab
   selectedObj: boolean
@@ -295,6 +296,7 @@ function editorMenus(deps: AppMenuDeps): MenuSection[] {
         ...(!deps.entitlement.editable && tool !== 'select' ? { locked: 'readonly' as const } : {})
       })),
       { divider: true, label: '' },
+      { label: '汉信码密钥管理…', icon: I.IBarcode, action: () => deps.openHanxinKeys?.() },
       { label: '放大(I)', icon: I.IZoomIn, action: deps.zoomIn, disabled: deps.isStart },
       { label: '缩小(O)', icon: I.IZoomOut, shortcut: 'Ctrl+-', action: deps.zoomOut, disabled: deps.isStart },
       { label: '适应宽度', icon: I.IFitWidth, action: () => deps.fit('w'), disabled: deps.isStart },

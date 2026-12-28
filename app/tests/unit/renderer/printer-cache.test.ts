@@ -97,6 +97,34 @@ describe('打印机列表缓存', () => {
     const snapshot = await cache.loadPrinterList()
     expect(snapshot.printers.map((item) => item.name)).toEqual(['OneNote (Desktop)'])
     expect(snapshot.defaultPrinterName).toBe('MaxLabel XPrinter (203 dpi) (USB006)')
+    const live = await cache.loadPrinterList('default')
+    expect(live.defaultPrinterName).toBe(snapshot.defaultPrinterName)
+    expect(live.printers).toEqual([])
+    expect(cache.peekPrinterList()?.printers.map(p => p.name)).toEqual(['OneNote (Desktop)'])
+  })
+
+  it('keeps queue metadata when a live default changes, including during an older refresh', async () => {
+    const cache = await freshCache()
+    const queues = { ok: true, printers: [
+      { name: 'A', displayName: 'A', isDefault: true },
+      { name: 'B', displayName: 'Driver B', port: 'USB001' }
+    ] }
+    const list = mockListPrinters(queues)
+    await cache.loadPrinterList()
+    const notified = vi.fn()
+    const unsubscribe = cache.onPrinterListChanged(notified)
+    let finish!: (value: unknown) => void
+    list.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const refresh = cache.loadPrinterList(true)
+    list.mockResolvedValueOnce({ ok: true, printers: [{ name: 'B', displayName: 'B', isDefault: true }] })
+    await cache.loadPrinterList('default')
+    finish(queues)
+    await refresh
+    expect(cache.peekPrinterList()?.printers.filter(item => item.isDefault)).toEqual([
+      { name: 'B', displayName: 'Driver B', port: 'USB001', isDefault: true }
+    ])
+    expect(notified).toHaveBeenCalled()
+    unsubscribe()
   })
 
   it('刷新失败时保留上一次成功的列表', async () => {

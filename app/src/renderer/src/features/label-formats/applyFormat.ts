@@ -21,13 +21,19 @@ export function applyLabelFormatToDoc(
   paper: PaperGeometry | undefined,
   defaults: FormatApplicationDefaults
 ): LabelDoc {
+  const previous = { ...doc.layout }
+  // “无”在纸面参数中省略孔形和尺寸，两者都不能从旧布局继承。
+  if (paper) {
+    delete previous.innerShape
+    delete previous.innerDiameterMm
+  }
   return {
     ...doc,
     formatKind: format?.formatKind ?? 'custom',
     layout: {
       // 在已有标签上重设格式时保留排版里与尺寸无关的字段（偏移、打印顺序、圆角等）；
       // 新建文档时 doc.layout 为 undefined，不受影响。
-      ...doc.layout,
+      ...previous,
       rows: format?.rows ?? defaults.rows,
       cols: format?.cols ?? defaults.cols,
       rowGapMm: format?.rowGapMm ?? defaults.rowGapMm,
