@@ -237,7 +237,7 @@ test('平张高级设置用打印顺序替代孔洞，并去掉每盒页数', as
 })
 
 test('A5 纸张小于标签网格时预览仍显示完整', async () => {
-  const launched = await launchApp()
+  const launched = await launchApp({}, { seedOptions: { showOutsideLabel: false, defaultLabelW: 100, defaultLabelH: 70 } })
   const w = launched.window
   try {
     await w.locator('[data-testid="toolbar"] button[title="新建标签模版"]').click()

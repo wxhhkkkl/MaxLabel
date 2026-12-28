@@ -85,6 +85,20 @@ describe('打印机列表缓存', () => {
     expect(snapshot.printers.map((item) => item.name)).toEqual(['Zenpert 4T530'])
   })
 
+  it('keeps the default queue name even when that queue is an internal managed USB queue', async () => {
+    const cache = await freshCache()
+    mockListPrinters({
+      ok: true,
+      printers: [
+        { name: 'MaxLabel XPrinter (203 dpi) (USB006)', displayName: 'MaxLabel XPrinter (203 dpi) (USB006)', hasQueue: true, internal: true, isDefault: true },
+        { name: 'OneNote (Desktop)', displayName: 'OneNote (Desktop)', hasQueue: true }
+      ]
+    })
+    const snapshot = await cache.loadPrinterList()
+    expect(snapshot.printers.map((item) => item.name)).toEqual(['OneNote (Desktop)'])
+    expect(snapshot.defaultPrinterName).toBe('MaxLabel XPrinter (203 dpi) (USB006)')
+  })
+
   it('刷新失败时保留上一次成功的列表', async () => {
     const cache = await freshCache()
     const list = mockListPrinters({ ok: true, printers: [{ name: 'A', displayName: 'A' }] })

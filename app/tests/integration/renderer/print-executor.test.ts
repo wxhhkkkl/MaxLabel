@@ -317,6 +317,18 @@ describe('driver printing', () => {
     expect(printLabel).not.toHaveBeenCalled()
     expect(d.bumpSerial).not.toHaveBeenCalled()
   })
+
+  it('resolves the hidden internal default queue by its cached default name', async () => {
+    const { printGdiNative } = installWindow(undefined, undefined, { nativeGdi: true })
+    vi.mocked(loadPrinterList).mockResolvedValueOnce({
+      loadedAt: 1,
+      printers: [{ name: 'OneNote (Desktop)', displayName: 'OneNote (Desktop)' }],
+      defaultPrinterName: 'MaxLabel XPrinter (203 dpi) (USB006)'
+    })
+    const d = deps(sampleDoc(), { ...driver, printerName: '' })
+    await expect(executePrint(false, d, {})).resolves.toBe(true)
+    expect(printGdiNative.mock.calls[0]).toMatchObject({ 0: { printerName: 'MaxLabel XPrinter (203 dpi) (USB006)' } })
+  })
   it.each(['missing', 'field', 'offset', 'blank'])('blocks %s barcode data before the first batch, even with a sample', async reason => {
     const { printLabel, printGdiNative } = installWindow(undefined, undefined, { nativeGdi: true })
     const doc = sampleDoc()

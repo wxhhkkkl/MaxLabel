@@ -295,9 +295,9 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
     const nativeGdi = port.type === 'driver' && nativeGdiPrintEnabled()
     if (nativeGdi && !printer.printerName?.trim()) {
       // GDI 需要真实队列名。只解析本次任务，模板继续跟随系统默认打印机。
-      const { printers } = await loadPrinterList()
+      const snapshot = await loadPrinterList()
       assertPrintActive(signal)
-      const printerName = printers.find((item) => item.isDefault)?.name.trim()
+      const printerName = (snapshot.defaultPrinterName ?? snapshot.printers.find((item) => item.isDefault)?.name ?? '').trim()
       if (!printerName) {
         deps.setStatus(tr('print.status.selectDefaultPrinter'))
         return false

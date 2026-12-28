@@ -12,6 +12,8 @@ export interface CachedPrinter {
 
 export interface PrinterListSnapshot {
   printers: CachedPrinter[]
+  /** Windows 默认队列名（包含被界面隐藏的应用自建内部队列），供 GDI 默认打印解析。 */
+  defaultPrinterName?: string
   message?: string
   loadedAt: number
 }
@@ -49,10 +51,12 @@ export function loadPrinterList(force = false): Promise<PrinterListSnapshot> {
       // 选中它打印必然失败，设备本身应在「打印机设置 → 端口 → USB 端口」里选。
       const hidden = listed.filter((printer) => printer.hasQueue === false).length
       const printers = listed.filter((printer) => printer.hasQueue !== false && printer.internal !== true)
+      const defaultPrinterName = listed.find((printer) => printer.isDefault && printer.hasQueue !== false)?.name
       const notes = [result.message, hidden ? '未安装打印队列的 USB 打印设备已隐藏，可在「打印机设置 → 端口」的 USB 端口里选择' : undefined]
         .filter((value): value is string => Boolean(value))
       snapshot = {
         printers,
+        ...(defaultPrinterName ? { defaultPrinterName } : {}),
         ...(notes.length ? { message: notes.join('；') } : {}),
         loadedAt: Date.now()
       }
