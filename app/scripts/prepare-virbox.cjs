@@ -79,7 +79,8 @@ function writeSecretHeader(password, licenseId) {
 const siblingEnv = parseEnvFile(path.resolve(appRoot, '../../maxLabelMall/.env'))
 const existing = readExistingConfig()
 
-const dllDir = (process.env.MAXLABEL_VIRBOX_DLL_DIR || 'D:/virboxsdk/senseshield/sdk/API/C/dll/x64').replace(/[\\/]+$/, '')
+const targetArch = process.env.MAXLABEL_VIRBOX_ARCH === 'ia32' ? 'ia32' : 'x64'
+const dllDir = (process.env.MAXLABEL_VIRBOX_DLL_DIR || `D:/virboxsdk/senseshield/sdk/API/C/dll/${targetArch === 'ia32' ? 'x86' : 'x64'}`).replace(/[\\/]+$/, '')
 const apiPassword = process.env.MAXLABEL_VIRBOX_API_PASSWORD
   || siblingEnv.Virbox_API_Secret
   || existing.apiPassword
@@ -113,7 +114,7 @@ if (apiPassword) {
 }
 
 try {
-  buildDongleCore()
+  buildDongleCore(targetArch)
   protectVirbox()
 } catch (error) {
   console.error('[prepare-virbox] 构建/加壳 MaxLabelDongle.dll 失败：' + (error && error.message ? error.message : error))

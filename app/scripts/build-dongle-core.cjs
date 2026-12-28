@@ -22,13 +22,15 @@ function resolveZig() {
   }
 }
 
-function buildDongleCore() {
+function buildDongleCore(arch = 'x64') {
   if (!fs.existsSync(secretHeader)) {
     throw new Error('缺少 ' + secretHeader + '，请先运行 scripts/prepare-virbox.cjs')
   }
   fs.mkdirSync(path.dirname(output), { recursive: true })
   const zig = resolveZig()
-  const target = ['-target', 'x86_64-windows.win7-gnu', '-mcpu=baseline']
+  const target = arch === 'ia32'
+    ? ['-target', 'x86-windows.win7-gnu', '-mcpu=baseline']
+    : ['-target', 'x86_64-windows.win7-gnu', '-mcpu=baseline']
   zig('cc', ...target, '-Os', '-fno-exceptions', '-fno-rtti', '-nostdlib++', '-std=c++17',
     '-Wall', '-Wextra', '-shared', '-I', 'native/virbox', 'native/dongle/main.cpp',
     '-o', output, '-lkernel32')
@@ -36,6 +38,6 @@ function buildDongleCore() {
   console.log('[build-dongle-core] 已生成 ' + output)
 }
 
-if (require.main === module) buildDongleCore()
+if (require.main === module) buildDongleCore(process.argv[2] || 'x64')
 
 module.exports = { buildDongleCore }
