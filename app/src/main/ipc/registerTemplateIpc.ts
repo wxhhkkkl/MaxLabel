@@ -2,7 +2,7 @@ import { app, dialog, ipcMain as electronIpcMain, type BrowserWindow } from 'ele
 import { existsSync } from 'fs'
 import { mkdir, readdir, rename, rm, stat, writeFile } from 'fs/promises'
 import { randomUUID } from 'crypto'
-import { basename, dirname, join, resolve } from 'path'
+import { basename, dirname, isAbsolute, join, resolve } from 'path'
 import { readBoundedFile, redactTemplateJson, validateTemplatePath } from './validation'
 import { decodeTemplateContent } from './lsdxEncoding'
 import { ensureDirectory } from '../fsUtils'
@@ -33,9 +33,22 @@ async function atomicWriteText(path: string, content: string): Promise<void> {
   }
 }
 
-export function registerTemplateIpc(getWindow: () => BrowserWindow | null): void {
+export function registerTemplateIpc(getWindow: () => BrowserWindow | null, args = process.argv.slice(1)): void {
   const secureHandle = (channel: string, handler: Parameters<typeof electronIpcMain.handle>[1]) => { assertKnownIpcChannel(channel); return electronIpcMain.handle(channel, secureIpcHandler(getWindow, handler as never) as never) }
   const ipcMain = { handle: secureHandle }
+  // Explorer supplies an absolute filename. Never grant a renderer-supplied path here.
+  let startupFile = args.find(arg => isAbsolute(arg) && /\.msdx$/i.test(arg))
+  ipcMain.handle('template:takeStartupPath', async () => {
+    const path = startupFile
+    startupFile = undefined
+    if (!path) return null
+    const file = validateTemplatePath(path)
+    if (!(await stat(file)).isFile()) return null
+    await grantPath(file, ['read', 'write'])
+    await grantTemplateDirectory(file)
+    return file
+  })
+
   ipcMain.handle('template:save', async (_event, json: string, suggestedName: string, selectOnly?: boolean, language?: unknown) => {
     const lang = normalizeLanguage(language)
     try {

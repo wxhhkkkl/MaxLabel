@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ComponentType } from 'react'
+import './MenuBar.css'
 import { useI18n } from '../features/i18n/useI18n'
 
 export interface MenuItem {
@@ -26,6 +27,7 @@ export interface MenuItem {
 
 export interface MenuSection {
   title: string
+  icon?: ComponentType
   items: MenuItem[]
 }
 
@@ -190,17 +192,9 @@ export default function MenuBar({ sections }: Props) {
           }}
         >
           <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            {ItemIcon ? (
-              <span style={{ width: 16, height: 16, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, transform: 'scale(0.78)', transformOrigin: 'center' }}>
-                <ItemIcon />
-              </span>
-            ) : (
-              <>
-                {it.checked && <span style={{ width: 14, textAlign: 'center', fontSize: 12 }}>✓</span>}
-                {it.radio && <span style={{ width: 14, textAlign: 'center', fontSize: 10 }}>●</span>}
-                {!it.checked && !it.radio && <span style={{ width: 14 }} />}
-              </>
-            )}
+            <span className="menu-command-icon" aria-hidden="true">
+              {ItemIcon && <ItemIcon />}
+            </span>
             <span>{it.label}</span>
             {it.locked && (
               <span
@@ -217,6 +211,8 @@ export default function MenuBar({ sections }: Props) {
             )}
           </span>
           <span style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 24 }}>
+            {it.checked && <span style={{ fontSize: 13 }}>✓</span>}
+            {it.radio && <span style={{ fontSize: 10 }}>●</span>}
             {it.shortcut && <span style={{ color: '#9AA0A6', fontSize: 12 }}>{it.shortcut}</span>}
             {hasChildren && <span style={{ color: '#9AA0A6', fontSize: 11 }}>›</span>}
           </span>
@@ -297,6 +293,7 @@ export default function MenuBar({ sections }: Props) {
               whiteSpace: 'nowrap'
             }}
           >
+            {sec.icon && <span className="menu-title-icon" aria-hidden="true"><sec.icon /></span>}
             {renderTitle(sec.title)}
           </button>
           {open === sec.title && (

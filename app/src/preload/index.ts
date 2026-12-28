@@ -214,6 +214,7 @@ const api: MaxLabelAPI = {
   saveTemplate: (json: string, suggestedName: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.templateSave, json, suggestedName),
   openTemplate: (language?: 'zh-CN' | 'en-US') => ipcRenderer.invoke(IPC_CHANNELS.templateOpen, language),
+  takeStartupTemplatePath: () => ipcRenderer.invoke(IPC_CHANNELS.templateTakeStartupPath),
   openTemplatePath: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.templateOpenPath, filePath),
   selectTemplateSavePath: (suggestedName: string, language?: 'zh-CN' | 'en-US') => ipcRenderer.invoke(IPC_CHANNELS.templateSave, '', suggestedName, true, language),
   saveTemplateTo: (filePath: string, json: string) => ipcRenderer.invoke(IPC_CHANNELS.templateSaveTo, filePath, json),

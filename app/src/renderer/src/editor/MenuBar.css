@@ -1,0 +1,24 @@
+.menu-command-icon,
+.menu-title-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-right: 4px;
+  vertical-align: middle;
+  pointer-events: none;
+}
+.menu-command-icon > svg,
+.menu-title-icon > svg {
+  width: 16px;
+  height: 16px;
+}
+[data-menu-disabled="true"] > span > .menu-command-icon {
+  opacity: 0.46;
+  filter: grayscale(0.75);
+}
+@media (max-width: 1040px) {
+  .menu-title-icon { display: none; }
+}
