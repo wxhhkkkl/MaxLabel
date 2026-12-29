@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Dataset, SerialSource } from '@shared/domain/datasource'
-import { advanceSerial, applyObjectFormat, parseSerialKeyboardInitial, resolveSourceText } from '@shared/domain/datasource'
+import { advanceSerial, applyObjectFormat, parseSerialKeyboardInitial, resolveObjectText, resolveSourceText } from '@shared/domain/datasource'
 import { dataCtx } from '../../../helpers/factories'
 
 const inventory: Dataset = {
@@ -91,6 +91,20 @@ describe('serial source', () => {
     const hexDec = { ...hex, start: 0, current: 0, step: -1, digits: 2 }
     expect(resolveSourceText(hexDec, dataCtx({ labelIndex: 1 }))).toBe('00')
     expect(resolveSourceText(hexDec, dataCtx({ labelIndex: 2 }))).toBe('FF')
+  })
+
+  it('减量推进后当前值按位数回绕，不保存负数', () => {
+    const dec = { kind: 'serial' as const, prefix: '', start: 1, step: -1, digits: 1, current: 1, padZero: true }
+    const afterOne = advanceSerial(dec, 1) as SerialSource
+    expect(afterOne.current).toBe(0)
+    // 从 1 减量打印 2 个：当前值 1 - 2 = -1，按 1 位十进制回绕为 9。
+    const afterTwo = advanceSerial(dec, { labels: 2, records: 2 }) as SerialSource
+    expect(afterTwo.current).toBe(9)
+    expect(resolveSourceText(afterTwo, dataCtx({ labelIndex: 1, logicalLabelIndex: 0 }))).toBe('9')
+    const letters = { kind: 'serial' as const, prefix: '', start: 1, step: -1, digits: 1, current: 1, charset: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' }
+    const afterLetter = advanceSerial(letters, 1) as SerialSource
+    expect(afterLetter.current).toBe(26)
+    expect(resolveSourceText(afterLetter, dataCtx({ labelIndex: 1, logicalLabelIndex: 0 }))).toBe('Z')
   })
 
   it('accepts initial values from keyboard or a database field', () => {
@@ -194,5 +208,11 @@ describe('constant, keyboard and formatting', () => {
     expect(applyObjectFormat('ABCDEFG', undefined, undefined, { mode: 'max', max: 4, trimDir: 'left' })).toBe('DEFG')
     expect(applyObjectFormat('7', undefined, undefined, { mode: 'min', min: 3, padDir: 'left', padChar: '0' })).toBe('007')
     expect(applyObjectFormat('7', undefined, undefined, { mode: 'min', min: 3, padDir: 'right', padChar: '0' })).toBe('700')
+  })
+
+  it('条码对象解析编码数据时忽略字符模板，文字对象仍应用模板', () => {
+    const source = { kind: 'constant' as const, value: '12345' }
+    expect(resolveObjectText({ type: 'barcode', source, charTemplate: '(01)?????' }, dataCtx())).toBe('12345')
+    expect(resolveObjectText({ type: 'text', source, charTemplate: '(01)?????' }, dataCtx())).toBe('(01)12345')
   })
 })

@@ -1006,5 +1006,74 @@ export async function run() {
   try { await barcodeToDataURL('code128', 'ABC12345', 12, { showText: true, humanTextStyle: { fontSize: 1000, fontWidthScale: 10 } }) }
   catch (error) { sizeRejected = error instanceof Error && error.message.includes('尺寸超限') }
   check(sizeRejected, 'oversized human text is rejected before allocating the output canvas')
+  // ---- 大尺寸反白条码（走位图通路）按需降低预览分辨率，不能因像素上限落到「条码数据无效」占位 ----
+  const largeInverseBar = {
+    id: 'big-inverse', type: 'barcode' as const, x: 2, y: 2, w: 86.3, h: 44.9, rotation: 0, symbology: 'code128',
+    showText: true, fontFamily: 'Arial', fontSize: 2.8, bold: false, italic: false, underline: false, strikeout: false,
+    align: 'left' as const, color: '#000000', barcodeAlign: 'left' as const,
+    barcodeOptions: { xSizeMil: 73.89, xSizeMm: 73.89 * 0.0254, w2n: 2, humanPosition: 'below' as const, humanAlign: 'center' as const, humanOffsetMm: 0, inverse: true },
+    source: { kind: 'constant' as const, value: '12' }
+  }
+  const largeInverseObject = await makeObject(largeInverseBar as never, PX_PER_MM, { ctx, vectorBarcodes: 'canvas' })
+  const largeSymbolWidthMm = Number((largeInverseObject as unknown as { dataBarcodeSymbolWidthMm?: number } | null)?.dataBarcodeSymbolWidthMm)
+  check(
+    Number.isFinite(largeSymbolWidthMm) && largeSymbolWidthMm > 80 && largeSymbolWidthMm < 90,
+    `large inverse barcode keeps its physical symbol width (${largeSymbolWidthMm}mm)`
+  )
+  // ---- 字符模板只格式化供人识读字符：Code39 数据不含模板插入的括号，不会落到「条码数据无效」占位 ----
+  const templateBar = {
+    id: 'template-code39', type: 'barcode' as const, x: 2, y: 2, w: 40, h: 14, rotation: 0, symbology: 'code39',
+    showText: true, fontFamily: 'Arial', fontSize: 2.8, bold: false, italic: false, underline: false, strikeout: false,
+    align: 'left' as const, color: '#000000', charTemplate: '(01)?????',
+    barcodeOptions: { xSizeMil: 10, xSizeMm: 0.254, w2n: 2, humanPosition: 'below' as const, humanAlign: 'center' as const, humanOffsetMm: 0 },
+    source: { kind: 'constant' as const, value: '12345' }
+  }
+  const templateObject = await makeObject(templateBar as never, PX_PER_MM, { ctx, vectorBarcodes: 'canvas' })
+  const templateSymbolWidthMm = Number((templateObject as unknown as { dataBarcodeSymbolWidthMm?: number } | null)?.dataBarcodeSymbolWidthMm)
+  check(
+    Number.isFinite(templateSymbolWidthMm) && templateSymbolWidthMm > 0,
+    `code39 with character template still renders a valid symbol (${templateSymbolWidthMm}mm)`
+  )
+  // ---- 反白一维码：人读文字区域也整体反白（黑底白字），含垂直偏移间隔；与正常图逐像素相反 ----
+  {
+    const rgbaOf = async (url: string) => {
+      const img = new Image()
+      const loaded = new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve()
+        img.onerror = () => reject(new Error('barcode image failed'))
+      })
+      img.src = url
+      await loaded
+      const canvas = document.createElement('canvas')
+      canvas.width = img.naturalWidth
+      canvas.height = img.naturalHeight
+      const context = canvas.getContext('2d')!
+      context.drawImage(img, 0, 0)
+      return context.getImageData(0, 0, canvas.width, canvas.height).data
+    }
+    for (const humanPosition of ['below', 'above'] as const) {
+      const options = (inverse: boolean) => ({
+        widthMm: 44,
+        showText: true,
+        humanTextStyle: { fontFamily: 'Arial', fontSize: 2.8, bold: false, italic: false, underline: false, strikeout: false, align: 'center' as const, color: '#000000' },
+        barcodeOptions: { xSizeMil: 10, xSizeMm: 0.254, w2n: 2, humanPosition, humanAlign: 'center' as const, humanOffsetMm: 2.5, inverse }
+      })
+      const normal = await rgbaOf(await barcodeToDataURL('code128', '12345678', 16, options(false)))
+      const inverse = await rgbaOf(await barcodeToDataURL('code128', '12345678', 16, options(true)))
+      let mismatches = 0
+      const pixels = Math.min(normal.length, inverse.length) / 4
+      for (let i = 0; i < pixels * 4; i += 4) {
+        if (
+          Math.abs(255 - normal[i] - inverse[i]) > 2 ||
+          Math.abs(255 - normal[i + 1] - inverse[i + 1]) > 2 ||
+          Math.abs(255 - normal[i + 2] - inverse[i + 2]) > 2
+        ) mismatches++
+      }
+      check(
+        normal.length === inverse.length && mismatches / Math.max(1, pixels) < 0.005,
+        `inverse barcode ${humanPosition} inverts the whole HRI block including offset (mismatch=${(mismatches / Math.max(1, pixels) * 100).toFixed(2)}%)`
+      )
+    }
+  }
   return results
 }

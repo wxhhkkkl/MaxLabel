@@ -54,7 +54,6 @@ describe('lookup catalog coverage', () => {
     const files = [
       'src/renderer/src/dialogs/ObjectPropsDialog.tsx',
       'src/renderer/src/dialogs/DataSourceEditor.tsx',
-      'src/renderer/src/editor/PropertyPanel.tsx',
       'src/renderer/src/dialogs/PrinterSettings.tsx',
       'src/renderer/src/dialogs/ExportModal.tsx'
     ]

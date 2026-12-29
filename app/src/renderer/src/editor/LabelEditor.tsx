@@ -199,6 +199,10 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
   // 这一轮尺寸真的变过的对象：松手后要就地重画。拖动过程中 fabric 是整张拉伸，
   // 供人识读字符会跟着变形，不重画就会一直停在拉伸态。
   const staleBoxRef = useRef<Set<string>>(new Set())
+  // 点击时间数据源文本时按当前时间就地重绘（由重绘 effect 注入，内部使用最新 Date.now()）。
+  const refreshLiveTimeObjectsRef = useRef<((ids: string[]) => void) | null>(null)
+  // 左键按下位置：用来区分「点击」（松手时刷新时间文本）和「拖动」（由 object:modified 处理）。
+  const pointerDownRef = useRef<{ x: number; y: number } | null>(null)
   // 全量重建（fc.clear + 重新 add）窗口：期间 fabric 的 selection:cleared 不代表用户取消选中
   const rebuildingRef = useRef(false)
   // 拖动/缩放手柄开始前的可见包围盒：多行文本只横向改宽度，用它钉住顶边与对侧边。
@@ -988,6 +992,9 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
     })
 
     canvas.on('mouse:down', (e: any) => {
+      pointerDownRef.current = (e.e?.button ?? 0) === 0
+        ? { x: Number(e.e?.clientX ?? 0), y: Number(e.e?.clientY ?? 0) }
+        : null
       const t = toolRef.current
       if (t === 'select') {
         const active = canvas.getActiveObjects()
@@ -1165,6 +1172,8 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
     })
 
     canvas.on('mouse:up', (e: any) => {
+      const downPoint = pointerDownRef.current
+      pointerDownRef.current = null
       // Ctrl+拖拽复制：被拖走的对象留在落点，原位置补一份副本。
       const ctrlDrag = ctrlDragRef.current
       const ctrlMoved = ctrlDragMovedRef.current
@@ -1222,6 +1231,17 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
           lastFabricSelectRef.current = id
           selectRef.current(id)
           canvas.requestRenderAll()
+        }
+      }
+      // 时间数据源文本：每次点击（含已选中后再次点击）按当前时间重绘；拖动不在这里处理。
+      if (toolRef.current === 'select' && downPoint) {
+        const dx = Number(e.e?.clientX ?? 0) - downPoint.x
+        const dy = Number(e.e?.clientY ?? 0) - downPoint.y
+        if (dx * dx + dy * dy <= 9) {
+          const ids = canvas.getActiveObjects()
+            .map((obj: any) => String(obj.dataId ?? ''))
+            .filter((id: string) => id && !id.startsWith('__'))
+          if (ids.length) refreshLiveTimeObjectsRef.current?.(ids)
         }
       }
       const drag = dragRef.current
@@ -1607,8 +1627,9 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
     const buildObject = async (o: LabelObject) => {
       // 条码在画布上也用矢量（Path2D 现画）：位图条码只有 8 px/mm，放大后就糊了。
       const renderObject = isObjectLocked(doc, o) ? { ...o, locked: true } : o
+      const ctx = usesLiveTimeSource(o) ? { ...editorCtx, now: Date.now() } : editorCtx
       const obj = await makeObject(renderObject, scale, {
-        colorTable: doc.colorIndexTable, ctx: editorCtx, printer: doc.printer,
+        colorTable: doc.colorIndexTable, ctx, printer: doc.printer,
         vectorBarcodes: 'canvas', nativeText: nativeTextPage,
         nativeTextDpi: doc.printer?.dpi && doc.printer.dpi > 0 ? doc.printer.dpi : 203
       })
@@ -1695,6 +1716,14 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
       }
       publishOutOfBounds()
     }
+    const refreshLiveTimeObjects = (ids: string[]) => {
+      const stale = new Set(ids.filter((id) => {
+        const model = findObjectById(doc.objects, id)
+        return Boolean(model && usesLiveTimeSource(model))
+      }))
+      if (stale.size) void reconcile(stale)
+    }
+    refreshLiveTimeObjectsRef.current = refreshLiveTimeObjects
     // 拖动/缩放结束产生的 doc 更新：就地增量对账，不做全量重建
     if (suppressRedrawRef.current) {
       suppressRedrawRef.current = false
@@ -1780,6 +1809,7 @@ export default function LabelEditor({ doc, selectedId, onSelect, onSync, zoom, o
     run()
     return () => {
       cancelled = true
+      if (refreshLiveTimeObjectsRef.current === refreshLiveTimeObjects) refreshLiveTimeObjectsRef.current = null
     }
   }, [allowScript, datasetName, doc, keyboardValues, recordIndex, showGrid, lockedObjectIdsKey])
 

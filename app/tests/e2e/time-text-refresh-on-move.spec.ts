@@ -64,3 +64,57 @@ test('时间属性文本拖动位置后按当前时间重新取值', async () =>
     await rm(dir, { recursive: true, force: true }).catch(() => undefined)
   }
 })
+
+test('点击时间属性文本后按当前时间重新取值（含已选中再次点击）', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'maxlabel-time-click-'))
+  const path = join(dir, 'time-click.msdx')
+  await writeFile(path, JSON.stringify({
+    format: 'maxlabel-msdx', version: 3, app: 'MaxLabel',
+    doc: {
+      version: 3, name: '时间点击刷新', widthMm: 60, heightMm: 40,
+      objects: [{
+        id: 'time', type: 'text', x: 5, y: 5, w: 24, h: 6, rotation: 0,
+        fontFamily: 'Arial', fontSize: 4, bold: false, align: 'left', color: '#000000',
+        textType: 'single',
+        source: { kind: 'time', format: 'H:mm:ss' }
+      }]
+    }
+  }), 'utf8')
+  const launched = await launchApp({ MAXLABEL_OPEN_PATH: path })
+  const w = launched.window
+  try {
+    await w.evaluate(() => {
+      const scope = window as typeof window & { __testNow?: number }
+      scope.__testNow = new Date(2026, 0, 1, 9, 0, 0).getTime()
+      Date.now = () => scope.__testNow ?? 0
+    })
+    await openFixture(w)
+    const canvas = w.locator('canvas').first()
+    const canvasBox = (await canvas.boundingBox())!
+    await w.locator('[data-object-id="time"]').click()
+    await expect(w.locator('[data-active-fabric-transform]')).toBeAttached({ timeout: 10_000 })
+    const before = await readTransform(w)
+    const zoom = before.zoom ?? 1
+    const centerX = canvasBox.x + (before.left + before.width * 0.5) * zoom
+    const centerY = canvasBox.y + (before.top + before.height * 0.5) * zoom
+    // 先点空白取消选中。
+    await w.mouse.click(canvasBox.x + canvasBox.width - 12, canvasBox.y + canvasBox.height - 12)
+    await expect(w.locator('[data-active-fabric-transform]')).toHaveCount(0)
+    await w.evaluate(() => {
+      (window as typeof window & { __testNow?: number }).__testNow = new Date(2026, 0, 1, 10, 0, 0).getTime()
+    })
+    // 点击元素：选中并按 10:00:00（8 位）重绘。
+    await w.mouse.click(centerX, centerY)
+    await expect.poll(async () => (await readTransform(w)).textWidth ?? 0).toBeGreaterThan((before.textWidth ?? 0) + 2)
+    const grown = await readTransform(w)
+    // 已选中时再次点击同一元素，同样按当前时间重绘回 9:00:00（7 位）。
+    await w.evaluate(() => {
+      (window as typeof window & { __testNow?: number }).__testNow = new Date(2026, 0, 1, 9, 0, 0).getTime()
+    })
+    await w.mouse.click(centerX, centerY)
+    await expect.poll(async () => (await readTransform(w)).textWidth ?? 0).toBeLessThan((grown.textWidth ?? 0) - 2)
+  } finally {
+    await launched.close()
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+  }
+})

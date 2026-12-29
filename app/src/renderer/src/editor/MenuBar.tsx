@@ -293,7 +293,6 @@ export default function MenuBar({ sections }: Props) {
               whiteSpace: 'nowrap'
             }}
           >
-            {sec.icon && <span className="menu-title-icon" aria-hidden="true"><sec.icon /></span>}
             {renderTitle(sec.title)}
           </button>
           {open === sec.title && (

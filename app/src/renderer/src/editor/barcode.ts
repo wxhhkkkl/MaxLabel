@@ -14,6 +14,18 @@ export const MAX_TEXT_CANVAS_SIDE = 16384
 export const MAX_TEXT_CANVAS_PIXELS = 16 * 1024 * 1024
 
 /**
+ * 条码位图预览的像素/毫米尺度。正常尺寸维持 70.9px/mm；大尺寸条码（如拉长后的反白一维码）
+ * 按物理面积降到面积上限以内，避免画布超过 MAX_TEXT_CANVAS_PIXELS 被判成「条码数据无效」。
+ */
+function previewPixelsPerMm(widthMm: number, heightMm: number): number {
+  if (!(widthMm > 0) || !(heightMm > 0)) return BARCODE_PIXELS_PER_MM
+  const area = widthMm * heightMm
+  if (!Number.isFinite(area) || area <= 0) return BARCODE_PIXELS_PER_MM
+  const maxByArea = Math.sqrt((MAX_TEXT_CANVAS_PIXELS * 0.9) / area)
+  return Math.max(1, Math.min(BARCODE_PIXELS_PER_MM, maxByArea))
+}
+
+/**
  * 最近一次渲染得到的二维码模组数，按「码制 + 原始文本 + 选项」缓存。
  * 编辑器拖动缩放二维码时需要用「新框宽 / 模组数」反推 X 尺寸，让码区跟着框走；
  * 这个计算发生在同步的 object:modified 里，不能现场跑异步编码。
@@ -46,7 +58,7 @@ function rememberQrModules(symbology: string, text: string, bo: import('../types
  */
 export const BARCODE_RENDER_SCALE = 25
 export const BARCODE_PIXELS_PER_MM = BARCODE_RENDER_SCALE * 72 / 25.4
-export type BarcodeTextStyle = Pick<BarcodeObj, 'fontFamily' | 'fontSize' | 'bold' | 'italic' | 'underline' | 'strikeout' | 'reverse' | 'fontWidthScale' | 'charSpacing'>
+export type BarcodeTextStyle = Pick<BarcodeObj, 'fontFamily' | 'fontSize' | 'bold' | 'italic' | 'underline' | 'strikeout' | 'reverse' | 'fontWidthScale' | 'charSpacing' | 'charTemplate'>
 
 /** 一维码的窄条宽度（毫米）。固定宽度时由对象框决定，不使用这里的值。 */
 function barcodeModuleMm(bo?: import('../types').BarcodeOptions): number {
@@ -349,6 +361,13 @@ export function eanHriSpec(symbology: string, text: string, addonText?: string):
   return null
 }
 
+function invertColorHex(color: string): string {
+  const match = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim())
+  if (!match) return '#ffffff'
+  const hex = match[1].length === 3 ? match[1].split('').map((c) => c + c).join('') : match[1]
+  return `#${(0xffffff ^ parseInt(hex, 16)).toString(16).padStart(6, '0')}`
+}
+
 function drawHumanText(canvas: HTMLCanvasElement, text: string, pixelsPerMm: number, style: BarcodeTextStyle, options?: import('../types').BarcodeOptions, color = '#000000', transparent = false): HTMLCanvasElement {
   return drawHumanTextLayout(canvas, text, pixelsPerMm, style, options, color, transparent).canvas
 }
@@ -382,7 +401,12 @@ function drawHumanTextLayout(canvas: HTMLCanvasElement, text: string, pixelsPerM
   output.width = width
   output.height = height
   const context = output.getContext('2d')!
-  if (!transparent) { context.fillStyle = '#ffffff'; context.fillRect(0, 0, output.width, output.height) }
+  const inverse = options?.inverse === true
+  // 反白：整个对象（含人读文字块与垂直偏移间隔）统一铺黑底；人读文字用反色。
+  if (inverse) {
+    context.fillStyle = '#000000'
+    context.fillRect(0, 0, output.width, output.height)
+  } else if (!transparent) { context.fillStyle = '#ffffff'; context.fillRect(0, 0, output.width, output.height) }
   const above = options?.humanPosition === 'above'
   const barX = Math.round((output.width - canvas.width) / 2)
   const barY = above ? textHeight + gap : 0
@@ -390,9 +414,11 @@ function drawHumanTextLayout(canvas: HTMLCanvasElement, text: string, pixelsPerM
   const left = options?.humanAlign === 'left' || justify ? 0 : options?.humanAlign === 'right' ? output.width - textWidth * widthScale : (output.width - textWidth * widthScale) / 2
   context.translate(left, above ? 0 : canvas.height + gap)
   context.scale(widthScale, 1)
-  if (style.reverse) { context.fillStyle = color; context.fillRect(0, 0, textWidth, textHeight) }
+  if (style.reverse) { context.fillStyle = inverse ? invertColorHex(color) : color; context.fillRect(0, 0, textWidth, textHeight) }
   context.font = font
-  context.fillStyle = style.reverse ? '#ffffff' : color
+  context.fillStyle = inverse
+    ? invertColorHex(style.reverse ? '#ffffff' : color)
+    : style.reverse ? '#ffffff' : color
   context.textBaseline = 'top'
   if (spacing === 0) context.fillText(text, 0, fontSize * 0.1)
   else {
@@ -880,7 +906,7 @@ export async function renderBarcodeCanvasAtDpi(bar: BarcodeObj, text: string, dp
   // 码区由 X 尺寸或对象框决定，显式 X 时可能超出对象框。
   // 只有一维码/矩形码才从对象框高度里给文字留位置。
   // 一维码柱高与 TSPL 原生 BARCODE 同口径（框高 − 文字块），不再扣 reduction。
-  const hriText = customText ? displayBarcodeText(bar.symbology, rb.displayText ?? rb.text, bo) : ''
+  const hriText = customText ? displayBarcodeText(bar.symbology, rb.displayText ?? rb.text, bo, bar.charTemplate) : ''
   const ean = customText && bo?.humanPosition !== 'above' && !bo?.inverse ? eanHriSpec(bar.symbology, hriText, rb.addonText) : null
   const fixedWidthMm = bo?.xSizeFixed && ean ? eanInnerWidth(ean, bar.w)
     : bo?.xSizeFixed || bar.barcodeStretch ? bar.w : undefined
@@ -1798,10 +1824,10 @@ async function renderQrPreviewCanvas(
   opts: BarcodeRenderOptions | undefined,
   hriText: string,
   hriStyle: BarcodeTextStyle | undefined,
-  customText: boolean
+  customText: boolean,
+  dpm: number
 ): Promise<HTMLCanvasElement> {
   const bo = opts?.barcodeOptions
-  const dpm = BARCODE_PIXELS_PER_MM
   const rawOptions = { bcid: rb.bcid, text: rb.text, ...toBwipOptions(rb.bcid, rb.text, { barcodeOptions: bo, bwipjs }) }
   const [matrix] = bwipjs.raw(rawOptions) as Array<{ pixx: number; pixy: number; pixs: number[] }>
   if (!matrix?.pixx || matrix.pixx !== matrix.pixy || matrix.pixs?.length !== matrix.pixx * matrix.pixy) {
@@ -1879,11 +1905,11 @@ async function renderQrPreviewCanvas(
 }
 
 /** 条码画布（含人读文字 / 中心图标）的唯一渲染路径：dataURL 与尺寸测量共用。 */
-async function renderBarcodeCanvas(symbology: string, text: string, heightMm: number, opts?: BarcodeRenderOptions): Promise<{ canvas: HTMLCanvasElement; symbolLeftPx: number; symbolWidthPx: number }> {
+async function renderBarcodeCanvas(symbology: string, text: string, heightMm: number, opts?: BarcodeRenderOptions): Promise<{ canvas: HTMLCanvasElement; symbolLeftPx: number; symbolWidthPx: number; pixelsPerMm: number }> {
   const bwipjs = await loadBwip()
   const rb = resolveBarcode(symbology, text, opts?.barcodeOptions)
   const bwipOptions = toBwipOptions(rb.bcid, rb.text, { ...opts, bwipjs })
-  const hriText = displayBarcodeText(symbology, rb.displayText ?? rb.text, opts?.barcodeOptions)
+  const hriText = displayBarcodeText(symbology, rb.displayText ?? rb.text, opts?.barcodeOptions, opts?.humanTextStyle?.charTemplate)
   const bo = opts?.barcodeOptions
   const ean = opts?.showText && bo?.humanPosition !== 'above' && bo?.humanPosition !== 'none' && !bo?.inverse
     ? eanHriSpec(symbology, hriText, rb.addonText) : null
@@ -1894,16 +1920,34 @@ async function renderBarcodeCanvas(symbology: string, text: string, heightMm: nu
     ? eanTextStyle(ean, opts.humanTextStyle, heightMm, printerDpi, opts.moduleWidthMm || barcodeModuleMm(bo), fixedWidthMm, bo?.humanOffsetMm)
     : opts?.humanTextStyle ? clampHumanTextToCanvas(opts.humanTextStyle, hriText) : undefined
   const customText = opts?.showText === true && opts.barcodeOptions?.humanPosition !== 'none' && hriStyle !== undefined
+  const oneDim = !isTwoDimensional(symbology)
+  const squareMatrix = isSquareMatrixCode(symbology, opts?.barcodeOptions)
+  const textBlockMm = customText && hriStyle ? humanTextBlockMm({ ...hriStyle, symbology }, bo) : 0
+  // 大尺寸一维码/方形矩阵码按物理面积降低预览分辨率；其余码制保持原尺度。
+  const frameWidthMm = opts?.widthMm && opts.widthMm > 0 ? opts.widthMm : 0
+  let naturalWidthMm = 0
+  if (oneDim) {
+    const xsizeOverride = opts?.moduleWidthMm
+    const modules = barcodeSymbolModules(bwipjs, rb.bcid, rb.text, { barcodeOptions: bo }, {
+      ...(xsizeOverride && xsizeOverride > 0 ? { xsize: xsizeOverride } : {}),
+      ...(opts?.wideRatio && opts.wideRatio > 0 ? { w2n: opts.wideRatio } : {})
+    })
+    naturalWidthMm = fixedWidthMm && fixedWidthMm > 0
+      ? fixedWidthMm
+      : modules ? modules * (xsizeOverride && xsizeOverride > 0 ? xsizeOverride : barcodeModuleMm(bo)) : 0
+  }
+  const dpm = oneDim || squareMatrix
+    ? previewPixelsPerMm(Math.max(frameWidthMm, naturalWidthMm) || heightMm, squareMatrix ? heightMm + textBlockMm : heightMm)
+    : BARCODE_PIXELS_PER_MM
   // 方形矩阵码（QR / 微型 QR / 汉信码 / Data Matrix 方形版本）共用「模组数 × X 尺寸」
   // 的整数点阵几何；Data Matrix 选矩形版本时仍走下面的普通二维码路径。
-  if (isSquareMatrixCode(symbology, opts?.barcodeOptions)) {
-    const qrCanvas = await renderQrPreviewCanvas(bwipjs, symbology, text, rb, heightMm, opts, hriText, hriStyle, customText)
-    return { canvas: qrCanvas, symbolLeftPx: 0, symbolWidthPx: qrCanvas.width }
+  if (squareMatrix) {
+    const qrCanvas = await renderQrPreviewCanvas(bwipjs, symbology, text, rb, heightMm, opts, hriText, hriStyle, customText, dpm)
+    return { canvas: qrCanvas, symbolLeftPx: 0, symbolWidthPx: qrCanvas.width, pixelsPerMm: dpm }
   }
   /** 反白：白码黑底。 */
   const inverse = opts?.barcodeOptions?.inverse === true
-  const oneDim = !isTwoDimensional(symbology)
-  const reservedText = customText && !isSquareMatrixCode(symbology, opts?.barcodeOptions)
+  const reservedText = customText
     ? humanTextBlockMm({ ...hriStyle!, symbology }, opts?.barcodeOptions)
     : 0
   const symbolSize = Math.max(oneDim ? 1 : 2, heightMm - reservedText)
@@ -1916,7 +1960,7 @@ async function renderBarcodeCanvas(symbology: string, text: string, heightMm: nu
       barcodeOptions: opts?.barcodeOptions,
       moduleMm: barcodeModuleMm(opts?.barcodeOptions),
       symbolMm: symbolSize,
-      dpm: BARCODE_PIXELS_PER_MM,
+      dpm,
       printerDpi,
       fixedWidthMm,
       color: opts?.color ?? '#000000',
@@ -1954,7 +1998,7 @@ async function renderBarcodeCanvas(symbology: string, text: string, heightMm: nu
   }
   if (symbology === 'datamatrix') {
     const printDpm = printerDpi / 25.4
-    applyDmReduction(canvas, opts?.reductionMm, printDpm, opts?.backgroundTransparent, BARCODE_PIXELS_PER_MM / printDpm)
+    applyDmReduction(canvas, opts?.reductionMm, printDpm, opts?.backgroundTransparent, dpm / printDpm)
   }
   if (symbology === 'pdf417' && opts?.barcodeOptions?.truncated === true) {
     const modules = pdf417Modules(bwipjs, { bcid: rb.bcid, text: rb.text, ...bwipOptions })
@@ -1966,16 +2010,17 @@ async function renderBarcodeCanvas(symbology: string, text: string, heightMm: nu
     text: rb.text,
     ...bwipOptions
   })
-  if (!customText) return { canvas: rendered, symbolLeftPx: 0, symbolWidthPx: rendered.width }
+  if (!customText) return { canvas: rendered, symbolLeftPx: 0, symbolWidthPx: rendered.width, pixelsPerMm: dpm }
   // EAN/UPC：标准首位/分组/静区/保护条布局；条码柱体尺寸不变，画布向左右扩出静区。
   if (ean) {
-    const layout = drawEanHumanTextLayout(rendered, ean, BARCODE_PIXELS_PER_MM, hriStyle!, opts?.barcodeOptions, opts?.color, opts?.backgroundTransparent, bo?.xSizeFixed ? opts?.widthMm : undefined)
-    return { canvas: layout.canvas, symbolLeftPx: layout.barX, symbolWidthPx: layout.barWidthPx ?? rendered.width }
+    const layout = drawEanHumanTextLayout(rendered, ean, dpm, hriStyle!, opts?.barcodeOptions, opts?.color, opts?.backgroundTransparent, bo?.xSizeFixed ? opts?.widthMm : undefined)
+    return { canvas: layout.canvas, symbolLeftPx: layout.barX, symbolWidthPx: layout.barWidthPx ?? rendered.width, pixelsPerMm: dpm }
   }
   return {
-    canvas: drawHumanText(rendered, hriText, BARCODE_PIXELS_PER_MM, hriStyle!, opts?.barcodeOptions, opts?.color, opts?.backgroundTransparent),
+    canvas: drawHumanText(rendered, hriText, dpm, hriStyle!, opts?.barcodeOptions, opts?.color, opts?.backgroundTransparent),
     symbolLeftPx: 0,
-    symbolWidthPx: rendered.width
+    symbolWidthPx: rendered.width,
+    pixelsPerMm: dpm
   }
 }
 
@@ -1994,9 +2039,9 @@ export async function barcodeImageWithMeta(
   text: string,
   heightMm: number,
   opts?: BarcodeRenderOptions
-): Promise<{ url: string; symbolLeftPx: number; symbolWidthPx: number }> {
+): Promise<{ url: string; symbolLeftPx: number; symbolWidthPx: number; pixelsPerMm: number }> {
   const result = await renderBarcodeCanvas(symbology, text, heightMm, opts)
-  return { url: result.canvas.toDataURL('image/png'), symbolLeftPx: result.symbolLeftPx, symbolWidthPx: result.symbolWidthPx }
+  return { url: result.canvas.toDataURL('image/png'), symbolLeftPx: result.symbolLeftPx, symbolWidthPx: result.symbolWidthPx, pixelsPerMm: result.pixelsPerMm }
 }
 
 /**
@@ -2066,7 +2111,7 @@ export async function barcodeToDataURLEx(
     const scale = (opts.dpi / 25.4) * (opts.zoom ?? 1)
     const rb = resolveBarcode(symbology, text, opts.barcodeOptions)
     const bwipOptions = toBwipOptions(rb.bcid, rb.text, { barcodeOptions: opts.barcodeOptions, bwipjs })
-    const hriText = displayBarcodeText(symbology, rb.displayText ?? rb.text, opts.barcodeOptions)
+    const hriText = displayBarcodeText(symbology, rb.displayText ?? rb.text, opts.barcodeOptions, opts.humanTextStyle?.charTemplate)
     const hriSource = opts.humanTextStyle as (BarcodeTextStyle & { rotation?: number; barcodeStretch?: boolean }) | undefined
     const hriStyle = hriSource
       ? clampBarcodeHumanTextStyle(hriSource, hriText, barcodeHumanTextAvailableMm(hriSource, opts.widthMm, heightMm))

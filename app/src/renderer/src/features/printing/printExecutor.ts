@@ -11,6 +11,9 @@ import { driverPageSizeMm, printLayoutOf, singleLabelLayout } from '../../../../
 import { renderDriverPage } from '../../print/driverPage'
 import { nativeGdiPrintEnabled, nativeTextPrintRequested } from '../../print/nativeText'
 import { loadPrinterList } from '../shell/printerCache'
+import { configFromCatalogEntry } from '../shell/installedPrinters'
+import { PRINTER_CATALOG_ALL } from '../../../../shared/domain/printerCatalog.supplement'
+import { managedPrinterQueueHint, managedPrinterQueuePort } from '../../../../shared/domain/printer'
 import { streamDriverBatches, type DriverSheet } from './driverBatches'
 import { buildGdiPrintJob } from '../../print/gdiJob'
 import { prepareBitmapsForPrintJob } from '../../print/bitmapSource'
@@ -294,7 +297,7 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
         return false
       }
     }
-    const port = printer.port
+    let port = printer.port
     const nativeGdi = port.type === 'driver' && nativeGdiPrintEnabled()
     if (port.type === 'driver' && !printer.printerName?.trim() && (nativeGdi || typeof window.maxlabel?.listPrinters === 'function')) {
       // GDI 需要真实队列名。只解析本次任务，模板继续跟随系统默认打印机。
@@ -305,7 +308,28 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
         deps.setStatus(tr('print.status.selectDefaultPrinter'))
         return false
       }
-      if (printerName) printer = { ...printer, printerName }
+      const managedUsbPort = managedPrinterQueuePort(printerName)
+      if (printerName && managedUsbPort) {
+        // 系统默认落到应用自建的 USB 直连队列（Generic / Text Only，仅作 RAW 通道）：
+        // 走 GDI / Chromium 驱动打印会「提交成功但打印机没反应」，改走对应 USB 端口的原生指令。
+        const hint = managedPrinterQueueHint(printerName)
+        const entry = PRINTER_CATALOG_ALL.find((item) => item.name === hint)
+        if (entry) {
+          printer = configFromCatalogEntry(entry, printer, managedUsbPort)
+        } else {
+          const dpiMatch = /\((\d+)\s*dpi\)/i.exec(hint)
+          const dpi = dpiMatch && Number(dpiMatch[1]) > 0 ? Number(dpiMatch[1]) : printer.dpi
+          printer = {
+            ...printer,
+            printerName,
+            dpi,
+            port: { ...printer.port, type: 'usb', usbPort: managedUsbPort }
+          }
+        }
+        port = printer.port
+      } else if (printerName) {
+        printer = { ...printer, printerName }
+      }
     }
     const endpoint = port.tcpHost ? [port.tcpHost, port.tcpPort].filter(Boolean).join(':') : port.usbPort ?? port.comPort ?? port.lptPort
     const receiptDestination = {

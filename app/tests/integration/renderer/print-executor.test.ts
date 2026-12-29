@@ -396,16 +396,19 @@ describe('driver printing', () => {
     expect(d.bumpSerial).not.toHaveBeenCalled()
   })
 
-  it('resolves the hidden internal default queue by its cached default name', async () => {
-    const { printGdiNative } = installWindow(undefined, undefined, { nativeGdi: true })
+  it('routes the hidden internal USB default queue through USB RAW instead of GDI', async () => {
+    const { printCommand, printGdiNative } = installWindow(undefined, undefined, { nativeGdi: true })
     vi.mocked(loadPrinterList).mockResolvedValueOnce({
       loadedAt: 1,
       printers: [{ name: 'OneNote (Desktop)', displayName: 'OneNote (Desktop)' }],
-      defaultPrinterName: 'MaxLabel XPrinter (203 dpi) (USB006)'
+      defaultPrinterName: 'MaxLabel XPrinter TSPL-N (203 dpi) (USB006)'
     })
     const d = deps(sampleDoc(), { ...driver, printerName: '' })
     await expect(executePrint(false, d, {})).resolves.toBe(true)
-    expect(printGdiNative.mock.calls[0]).toMatchObject({ 0: { printerName: 'MaxLabel XPrinter (203 dpi) (USB006)' } })
+    expect(printGdiNative).not.toHaveBeenCalled()
+    const payload = (printCommand.mock.calls[0] as unknown[])[0] as { port: { type: string; usbPort?: string } }
+    expect(payload.port).toMatchObject({ type: 'usb', usbPort: 'USB006' })
+    expect(d.printer.printerName).toBe('')
   })
   it.each(['missing', 'field', 'offset', 'blank'])('blocks %s barcode data before the first batch, even with a sample', async reason => {
     const { printLabel, printGdiNative } = installWindow(undefined, undefined, { nativeGdi: true })

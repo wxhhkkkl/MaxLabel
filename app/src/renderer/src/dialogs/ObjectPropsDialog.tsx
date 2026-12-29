@@ -11,7 +11,7 @@ import { dmReductionDots, dmReductionLadder } from '../../../shared/print/barcod
 import { measureBarcodeFrameMm, measureLinearBarcodeFrameWidthMmSync } from '../editor/barcode'
 import { normalizeBarcodeValue, validateBarcodeContent } from '../../../shared/domain/barcodeCharset'
 import { HanxinOptions } from './HanxinKeys'
-import { DEFAULT_ARC_EXTENT_DEG, LINE_DASH_PRESETS, TWO_DIMENSIONAL_SYMBOLOGIES, isSingleLineText, lineDashPatternMm, isEanUpcStandardHumanText, itf14BearerModeOf, resolveImageDataSourcePath, scaleBarcodeHri } from '../../../shared/domain/objects'
+import { DEFAULT_ARC_EXTENT_DEG, LINE_DASH_PRESETS, TWO_DIMENSIONAL_SYMBOLOGIES, barcodeHumanTextBlockMm, isSingleLineText, lineDashPatternMm, isEanUpcStandardHumanText, itf14BearerModeOf, resolveImageDataSourcePath, scaleBarcodeHri } from '../../../shared/domain/objects'
 import { resolveSourceText } from '../../../shared/domain/datasource'
 import { sourcePreview } from './DataSourceEditor'
 import { SHAPE_CATEGORIES, SHAPE_LABELS, type RectShape } from '../../../shared/domain/shapes'
@@ -2370,7 +2370,19 @@ export default function ObjectPropsDialog({ obj: initialObj, datasets, connectio
                           type="number"
                           step={0.01}
                           value={Number(bo.humanOffsetMm ?? 0).toFixed(2)}
-                          onChange={(e) => patchBo({ humanOffsetMm: Math.max(0, Math.min(100, parseFloat(e.target.value) || 0)) })}
+                          onChange={(e) => {
+                            const nextOffset = Math.max(0, Math.min(100, parseFloat(e.target.value) || 0))
+                            const nextBo = { ...bo, humanOffsetMm: nextOffset }
+                            // 垂直偏移只拉开文字与柱体的间隔：对象框同步增高/收缩，柱体高度（码高）保持不变。
+                            const reserves = barcodeObj.showText === true && (bo.humanPosition ?? 'default') !== 'none'
+                            const oldBlock = reserves ? barcodeHumanTextBlockMm(barcodeObj, bo) : 0
+                            const newBlock = reserves ? barcodeHumanTextBlockMm(barcodeObj, nextBo) : 0
+                            if (Math.abs(newBlock - oldBlock) > 1e-9) {
+                              const currentH = parseFloat(h) || barcodeObj.h
+                              setH(String(round2(Math.max(0.1, currentH + newBlock - oldBlock))))
+                            }
+                            patchBo({ humanOffsetMm: nextOffset })
+                          }}
                           style={numStyle}
                         />
                         <span style={{ fontSize: 11, color: '#4B5563', whiteSpace: 'nowrap' }}><LText text="毫米"/></span>

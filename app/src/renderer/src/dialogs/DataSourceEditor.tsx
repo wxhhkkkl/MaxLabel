@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { DataSource, Dataset, DbConnectionConfig, ScriptSource } from '../types'
-import type { KeyboardSource } from '../../../shared/domain/datasource'
+import type { KeyboardSource, SerialSource } from '../../../shared/domain/datasource'
 import {
   DEFAULT_SCRIPT_LANGUAGE,
   LINE_BREAK_TOKEN,
@@ -18,7 +18,7 @@ import LText from '../features/i18n/LText'
 import { useI18n } from '../features/i18n/useI18n'
 import { useEntitlements } from '../features/entitlement/useEntitlements'
 import { dataSourceKindAllowed } from '../../../shared/domain/entitlement'
-import { formatDateLike, nextKeyboardLabel, sanitizeSharedName } from '../../../shared/domain/datasource'
+import { formatDateLike, nextKeyboardLabel, sanitizeSharedName, wrapSerialValue } from '../../../shared/domain/datasource'
 import { singleLineTextValue } from '../../../shared/domain/objects'
 import { DATE_FORMATS, TIME_FORMATS } from '../../../shared/domain/dateFormats'
 import { localizePropertyLabel } from '../../../shared/i18n/property.en-US'
@@ -312,8 +312,11 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
   )?.value
   const serialCustom = !serialBoundary && (customCharset || serialPresetValue === undefined)
   // 初始值的显示文本：与打印输出一致，按位数补零（001）；字符集是字母时不做补零显示。
-  const serialCurrent = (curSource as { current?: number }).current ?? (curSource as { start?: number }).start ?? 1
+  const serialCurrentRaw = (curSource as { current?: number }).current ?? (curSource as { start?: number }).start ?? 1
   const serialNumericCharset = !serialCharset || /^\d+$/.test(serialCharset)
+  const serialCurrent = serialNumericCharset
+    ? wrapSerialValue(curSource as SerialSource, serialCurrentRaw)
+    : serialCurrentRaw
   const serialInitialText = serialNumericCharset && (curSource as { padZero?: boolean }).padZero !== false
     ? String(serialCurrent).padStart(Math.max(1, (curSource as { digits?: number }).digits ?? 1), '0')
     : String(serialCurrent)

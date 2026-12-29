@@ -61,7 +61,6 @@ export const MENU_EN_US: Record<string, string> = {
   '状态栏(S)': 'Status Bar(S)',
   '显示启始页(M)': 'Show Start Page(M)',
   显示图层窗体: 'Show Layer Panel',
-  常用属性: 'Common Properties',
   '显示打印窗体(P)': 'Show Print Panel(P)',
   打印历史记录: 'Print History',
   '显示对象信息(R)': 'Show Object Info(R)',

@@ -400,7 +400,7 @@ function tsplBarcodeHumanText(obj: BarcodeObj, text: string, d: number, barHeigh
   const fontName = tsplFontName(obj.printerFont)
   const { xmult, ymult } = tsplFontMultipliers(fontName, obj.printerFont, fontSize, d)
   // 显示文字与画布一致：EAN/UPC 补校验位、CodaBar 可隐藏起止符。
-  const humanText = displayBarcodeText(obj.symbology, text, obj.barcodeOptions)
+  const humanText = displayBarcodeText(obj.symbology, text, obj.barcodeOptions, obj.charTemplate)
   const estW = tsplTextWidthMm(humanText, fontName, obj.printerFont, xmult, d)
   const align = obj.barcodeOptions?.humanAlign ?? 'center'
   const xMm = align === 'left' ? obj.x : align === 'right' ? obj.x + (obj.w - estW) : obj.x + (obj.w - estW) / 2

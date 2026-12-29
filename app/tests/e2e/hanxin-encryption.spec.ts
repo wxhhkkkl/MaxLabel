@@ -17,6 +17,12 @@ test('新建汉信码密钥、扫码解密、应用到条码并预览', async ()
     await w.getByTestId('barcode-symbology').selectOption('hanxin')
     await w.getByTestId('hx-enable').click()
     const panel = w.getByTestId('hx-manager')
+    await expect(panel).toBeVisible()
+    // 全局 * { margin: 0 } 会把原生 <dialog> 的居中 margin 清零，导致面板贴左上角。
+    const viewport = await w.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))
+    const box = (await panel.boundingBox())!
+    expect(Math.abs(box.x + box.width / 2 - viewport.width / 2)).toBeLessThan(2)
+    expect(Math.abs(box.y + box.height / 2 - viewport.height / 2)).toBeLessThan(2)
     await w.getByTestId('hx-name').fill('测试密钥')
     await panel.getByText('生成密钥', { exact: true }).click()
     await expect(panel.getByRole('status')).toContainText('已生成')

@@ -111,6 +111,21 @@ export function usbPortName(label: string | undefined): string {
 }
 
 /**
+ * 应用为 USB 直连创建的内部打印队列名（`MaxLabel <提示> (USB006)`）→ USB 端口。
+ * 这种队列只用 Generic / Text Only 驱动做 RAW 通道，不能当普通 Windows 驱动队列去 GDI/Chromium 打印。
+ */
+export function managedPrinterQueuePort(name: string | undefined): string | undefined {
+  const matched = /^MaxLabel .+\((USB[0-9]+)\)$/i.exec(String(name ?? '').trim())
+  return matched ? matched[1].toUpperCase() : undefined
+}
+
+/** 内部队列名里的打印机提示（`MaxLabel XPrinter TSPL-N (203 dpi) (USB006)` → `XPrinter TSPL-N (203 dpi)`）。 */
+export function managedPrinterQueueHint(name: string | undefined): string {
+  const matched = /^MaxLabel (.+) \(USB[0-9]+\)$/i.exec(String(name ?? '').trim())
+  return matched ? matched[1].trim() : ''
+}
+
+/**
  * Windows 上可用于 RAW 直连的打印队列端口名。
  *
  * 除 USB001 外，部分厂商驱动会注册自己的 USB 端口（例如新北洋 BTP-L630 的

@@ -47,18 +47,6 @@ test('字号可输入任意磅值：13 不再因为下拉没有这一项而显�
     await w.locator('[data-testid="object-props-ok"]').click()
     await expect(dialogSize).toHaveCount(0)
     await expect(size).toHaveValue('7.88')
-
-    // 侧边「常用属性」面板同样提供常用字号下拉 + 自由输入。
-    await w.locator('[data-menu-title="查看(V)"]').click()
-    await w.locator('[data-menu-item="常用属性"]').click()
-    await w.locator('[data-testid="property-panel-tab-appearance"]').click()
-    const panelSize = w.locator('[data-testid="property-font-size"]')
-    await expect(panelSize).toHaveValue('7.88')
-    await w.locator('[data-testid="property-font-size-presets"]').selectOption('16')
-    await expect(panelSize).toHaveValue('16')
-    await panelSize.fill('7.88')
-    await panelSize.blur()
-    await expect(panelSize).toHaveValue('7.88')
   } finally {
     await launched.close()
   }

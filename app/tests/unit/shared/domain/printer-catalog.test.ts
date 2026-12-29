@@ -9,7 +9,7 @@ import { it } from 'vitest'
 import { PRINTER_BRAND_FILTER, PRINTER_CATALOG } from '@shared/domain/printerCatalog.generated'
 import { PRINTER_CATALOG_ALL, EXTRA_PRINTER_CATALOG } from '@shared/domain/printerCatalog.supplement'
 import { LABEL_FORMATS } from '@shared/domain/labelFormats.generated'
-import { PORT_TYPE_OPTIONS, defaultPrinterConfig, formatUsbPrinterPort, portConfigError, usbPortName } from '@shared/domain/printer'
+import { PORT_TYPE_OPTIONS, defaultPrinterConfig, formatUsbPrinterPort, managedPrinterQueueHint, managedPrinterQueuePort, portConfigError, usbPortName } from '@shared/domain/printer'
 import {
   INSTALLED_PRINTERS_STORAGE_KEY,
   commandSetOfCatalogEntry,
@@ -137,6 +137,15 @@ check('USB 端口名提取：USB001 (Gprinter GP-1324D) → USB001（供 spooler
   assert.strictEqual(usbPortName('USB003'), 'USB003')
   assert.strictEqual(usbPortName(''), '')
   assert.strictEqual(usbPortName(undefined), '')
+})
+
+check('应用内部 USB 队列名解析出端口与机型提示（用于把系统默认内部队列改走 USB 直连）', () => {
+  const queue = 'MaxLabel XPrinter TSPL-N (203 dpi) (USB006)'
+  assert.strictEqual(managedPrinterQueuePort(queue), 'USB006')
+  assert.strictEqual(managedPrinterQueueHint(queue), 'XPrinter TSPL-N (203 dpi)')
+  assert.strictEqual(managedPrinterQueuePort('Zenpert 4T530'), undefined)
+  assert.strictEqual(managedPrinterQueuePort('MaxLabel Office (LPT1)'), undefined)
+  assert.strictEqual(managedPrinterQueueHint(''), '')
 })
 
 // ---- 标签格式目录的介质分类（「选择标签格式」页的品牌/类型/名称数量口径）----

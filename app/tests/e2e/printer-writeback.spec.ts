@@ -117,3 +117,42 @@ for (const native of [true, false]) {
     }
   })
 }
+
+test('减量序列号打印 2 个后当前值按位数回绕为 9', async () => {
+  const fixture = await makeFixtureTemplate()
+  const read = () => readFile(fixture.path, 'utf8')
+  const template = JSON.parse(await read())
+  const doc = template.doc
+  doc.printAdvanced = { updateSerial: true }
+  doc.printer = { printerName: '', driver: 'tspl', dpi: 203, port: { type: 'driver', encoding: 'utf8' } }
+  doc.objects[0].source = { kind: 'serial', prefix: '', start: 1, current: 1, digits: 1, step: -1, repeat: 1, repeatBasis: 'record', padZero: true }
+  await writeFile(fixture.path, JSON.stringify(template))
+  const { app, window: w, close } = await launchApp({ MAXLABEL_OPEN_PATH: fixture.path }, { seedOptions: { nativeGdiPrint: true } })
+  try {
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('printers:list')
+      ipcMain.handle('printers:list', () => ({
+        ok: true, printers: [{ name: 'QueueA', displayName: 'QueueA', hasQueue: true, isDefault: true }]
+      }))
+      for (const channel of ['print:gdi', 'print-label', 'print:command']) {
+        ipcMain.removeHandler(channel)
+        ipcMain.handle(channel, () => ({ ok: true, status: 'submitted' }))
+      }
+    })
+    await w.reload()
+    await w.getByTestId('start-page').waitFor()
+    await openFixture(w)
+    await w.locator('[data-testid="print-count"]').fill('2')
+    await w.getByTestId('print-submit').click()
+    await expect.poll(async () => JSON.parse(await read()).doc.objects[0].source.current, { timeout: 15_000 }).toBe(9)
+    await w.locator('[data-testid="layer-object-row"]').first().click()
+    await w.keyboard.press('Alt+Enter')
+    await w.locator('[data-testid="object-props-dialog"]').waitFor({ timeout: 10_000 })
+    await w.locator('[data-testid="object-props-tab-datasource"]').click()
+    await expect(w.locator('[data-testid="serial-current"]')).toHaveValue('9')
+    await expect(w.locator('[data-testid="source-example-serial"]')).toContainText('9 → 8 → 7')
+  } finally {
+    await close()
+    await rm(fixture.dir, { recursive: true, force: true })
+  }
+})

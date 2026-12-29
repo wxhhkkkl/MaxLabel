@@ -81,11 +81,10 @@ interface HumanTextMetrics {
   widthScale: number
 }
 
-function measureHumanText(symbology: string, rbText: string, style: BarcodeTextStyle, options: VectorBarcodeOptions): HumanTextMetrics | null {
+function measureHumanText(symbology: string, text: string, style: BarcodeTextStyle, options: VectorBarcodeOptions): HumanTextMetrics | null {
   if (options.showText !== true || options.barcodeOptions?.humanPosition === 'none') return null
   const measure = document.createElement('canvas').getContext('2d')
   if (!measure) throw new Error('无法创建条码文字度量上下文')
-  const text = displayBarcodeText(symbology, rbText, options.barcodeOptions)
   const fontSizePx = Math.max(1, (style.fontSize ?? 8 * 25.4 / 72) * BARCODE_PIXELS_PER_MM)
   const font = `${style.italic ? 'italic ' : ''}${style.bold ? 'bold ' : ''}${fontSizePx}px ${JSON.stringify(style.fontFamily ?? 'Arial')}`
   measure.font = font
@@ -151,7 +150,7 @@ export async function barcodeToSvgFragment(
 ): Promise<VectorBarcodeFragment> {
   const bwipjs = await loadBwip()
   const rb = resolveBarcode(symbology, text, options.barcodeOptions)
-  const hriText = displayBarcodeText(symbology, rb.displayText ?? rb.text, options.barcodeOptions)
+  const hriText = displayBarcodeText(symbology, rb.displayText ?? rb.text, options.barcodeOptions, options.humanTextStyle?.charTemplate)
   const hriSource = options.humanTextStyle as (BarcodeTextStyle & { rotation?: number }) | undefined
   const hriStyle = hriSource
     ? clampBarcodeHumanTextStyle(hriSource, hriText, barcodeHumanTextAvailableMm(hriSource, options.widthMm, heightMm))

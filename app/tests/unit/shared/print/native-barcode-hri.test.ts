@@ -81,6 +81,33 @@ describe('原生条码人读文字选项', () => {
     expect(commands.text).not.toContain('"abc123"')
   })
 
+  it('字符模板只格式化原生指令的人读文字，不写入条码编码数据', () => {
+    const doc = sampleDoc()
+    const base = doc.objects[2] as BarcodeObj
+    doc.objects[2] = {
+      ...base,
+      symbology: 'code39',
+      charTemplate: '(01)?????',
+      printerFont: 'Font3',
+      fontFamily: 'Tsc Font 3',
+      source: { kind: 'constant', value: '12345' },
+      barcodeOptions: {
+        ...base.barcodeOptions,
+        humanPosition: 'below',
+        humanAlign: 'center',
+        humanOffsetMm: 0,
+        code39Stars: false,
+        code39Check: 'none'
+      }
+    }
+    const scene = resolvePrintScene(doc, dataCtx())
+    const barcode = scene.primitives.find((primitive) => primitive.kind === 'barcode')!
+    expect(barcode.value).toBe('12345')
+    const commands = buildCommands(doc, printerConfig({ driver: 'tspl' }), { count: 1, copy: 1, title: 'x', datasets: {} })
+    expect(commands.text).toContain('"12345"')
+    expect(commands.text).toContain('(01)12345')
+  })
+
   it('横向连续拉伸的一维码必须走对象位图，原生 BARCODE 无法表达非整数码宽', () => {
     const stretched = barcodePrimitive({ barcodeStretch: true })
     expect(primitiveNeedsRasterization(stretched, printerConfig({ driver: 'tspl' }))).toBe(true)

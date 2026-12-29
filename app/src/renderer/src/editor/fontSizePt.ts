@@ -12,7 +12,7 @@ export interface FontSizePreset {
   label: string
 }
 
-/** 常用字号（磅）：格式栏与侧边「常用属性」共用；候选只作参考，输入框接受任意磅值。 */
+/** 常用字号（磅）：格式栏与属性对话框共用；候选只作参考，输入框接受任意磅值。 */
 export const COMMON_FONT_SIZE_PRESETS: ReadonlyArray<FontSizePreset> =
   [6, 7, 8, 9, 10, 10.5, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 48, 72]
     .map((value) => ({ value, label: String(value) }))

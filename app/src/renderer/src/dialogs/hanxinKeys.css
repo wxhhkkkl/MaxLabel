@@ -1,5 +1,5 @@
 .hx-panel, .hx-options { font: 13px/1.5 "Microsoft YaHei UI", sans-serif; color: #273547; }
-.hx-panel { width: min(456px, 88vw); border: 1px solid #d5dde7; border-radius: 12px; padding: 0; box-shadow: 0 14px 50px #132c4833; max-height: 90vh; }
+.hx-panel { position: fixed; inset: 0; margin: auto; width: min(456px, 88vw); border: 1px solid #d5dde7; border-radius: 12px; padding: 0; box-shadow: 0 14px 50px #132c4833; max-height: 90vh; }
 .hx-panel::backdrop { background: #16233755; }
 .hx-panel header, .hx-panel footer, .hx-panel nav, .hx-panel fieldset div, .hx-options > div { display: flex; gap: 8px; align-items: center; }
 .hx-panel header, .hx-options > div { justify-content: space-between; }

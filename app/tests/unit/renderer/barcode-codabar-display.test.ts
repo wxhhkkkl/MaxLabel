@@ -50,6 +50,19 @@ describe('Code 39 启始符/终止符与校验字符显示', () => {
   })
 })
 
+describe('条码字符模板只格式化供人识读字符', () => {
+  it('Code 39 模板插入括号/数字不回写编码数据，只作用于人读文字', () => {
+    expect(displayBarcodeText('code39', '12345', { code39Stars: false }, '(01)?????')).toBe('(01)12345')
+    expect(displayBarcodeText('code39', '12345', {}, '(01)?????')).toBe('*(01)12345*')
+  })
+
+  it('Code 128 等其它码制同样只格式化人读文字', () => {
+    expect(displayBarcodeText('code128', '12345', {}, '(01)?????')).toBe('(01)12345')
+    // 数据比模板短时缺少的占位符直接省略。
+    expect(displayBarcodeText('code128', '12', {}, '(01)?????')).toBe('(01)12')
+  })
+})
+
 describe('EAN/UPC 附加码', () => {
   it('按 LabelShop 定长口径拆分：整串补到 15 位后，附加码是末尾 2 位，主码取前 12 位', () => {
     expect(splitEanAddon('ean13', '1234567890', '2')).toEqual({ main: '000001234567', addon: '90' })

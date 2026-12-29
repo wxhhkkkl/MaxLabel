@@ -400,6 +400,34 @@ export function serialNumberText(s: SerialSource, value: number): string {
   return String(value).padStart(serialPadWidth(s), '0')
 }
 
+/**
+ * 把序列值回绕到当前字符集/位数允许的范围（只处理下溢，不改变正常进位）。
+ * 减量越过起点/0 后，当前值不能保存为负数：与 `serialText` 的显示回绕保持同一口径，
+ * 这样打印后回写的「初始值」直接就是下一次要显示的值（如 1 减量打印 2 个 → 9）。
+ */
+export function wrapSerialValue(s: SerialSource, value: number, widthOverride?: number): number {
+  const width = Math.max(1, Math.floor(s.digits ?? 1))
+  const cs = s.charset && s.charset.length > 1 ? s.charset : ''
+  if (cs && !/^\d+$/.test(cs)) {
+    const len = cs.length
+    if (cs[0] === '0') {
+      const range = len ** (widthOverride ?? width)
+      const n = Math.floor(value)
+      return n < 0 ? ((n % range) + range) % range : n
+    }
+    const letterWidth = Math.max(1, widthOverride ?? (serialPadWidth(s) || 1))
+    let maxValue = 0
+    for (let i = 1; i <= letterWidth; i += 1) maxValue += len ** i
+    const n = Math.floor(value)
+    return n <= 0 ? (((n - 1) % maxValue) + maxValue) % maxValue + 1 : n
+  }
+  if (value < 0) {
+    const range = 10 ** (widthOverride ?? width)
+    return ((value % range) + range) % range
+  }
+  return value
+}
+
 export function serialText(s: SerialSource, labelIndex: number, ctx?: DataCtx): string {
   const keyboardRaw = s.initialValueSource === 'keyboard' && ctx
     ? ctx.keyboardValues?.[s.initialValueField ?? '']
@@ -413,16 +441,13 @@ export function serialText(s: SerialSource, labelIndex: number, ctx?: DataCtx): 
   const rawValue = initial + s.step * serialSequenceIndex(s, labelIndex, ctx)
   const value = Number.isFinite(rawValue) ? rawValue : 0
   const cs = s.charset && s.charset.length > 1 ? s.charset : ''
-  const width = Math.max(1, Math.floor(s.digits ?? 1))
   const keyboardWidth = keyboardParsed?.ok ? keyboardParsed.width : undefined
   if (cs && !/^\d+$/.test(cs)) {
     const len = cs.length
     if (cs[0] === '0') {
       // 0 开头的进制（16/36 等）：按普通进位制，减量下溢在指定位数内回绕到最大值；
       // 增量正常进位，例如 F → 10、FF → 100。
-      const range = len ** (keyboardWidth ?? width)
-      let n = Math.floor(value)
-      if (n < 0) n = ((n % range) + range) % range
+      let n = wrapSerialValue(s, Math.floor(value), keyboardWidth)
       let out = ''
       let v = n
       do {
@@ -434,11 +459,7 @@ export function serialText(s: SerialSource, labelIndex: number, ctx?: DataCtx): 
       return s.prefix + out
     }
     // 字母表等不含 0 的双射进制（A=1…Z=26）：0/负数时按当前位数回绕到最大表示（如 A 减量 → Z）。
-    const letterWidth = Math.max(1, keyboardWidth ?? (serialPadWidth(s) || 1))
-    let maxValue = 0
-    for (let i = 1; i <= letterWidth; i += 1) maxValue += len ** i
-    let n = Math.floor(value)
-    if (n <= 0) n = (((n - 1) % maxValue) + maxValue) % maxValue + 1
+    let n = wrapSerialValue(s, Math.floor(value), keyboardWidth)
     let out = ''
     while (n > 0) {
       out = cs[(n - 1) % len] + out
@@ -447,12 +468,7 @@ export function serialText(s: SerialSource, labelIndex: number, ctx?: DataCtx): 
     return s.prefix + out
   }
   // 十进制：增量自然进位（999 → 1000）；减量下溢不出现负数，在指定位数内回绕（001 → 000 → 999）。
-  const effectiveWidth = keyboardWidth ?? width
-  let numericValue = value
-  if (numericValue < 0) {
-    const range = 10 ** effectiveWidth
-    numericValue = ((numericValue % range) + range) % range
-  }
+  const numericValue = wrapSerialValue(s, value, keyboardWidth)
   const pad = keyboardWidth ?? serialPadWidth(s)
   return s.prefix + (pad > 0 ? String(numericValue).padStart(pad, '0') : String(numericValue))
 }
@@ -695,6 +711,13 @@ function applyCharValidation(text: string, s: Substr): string {
   return Array.from(text).filter(test).join('')
 }
 
+/** 字符模板：「?」依次替换为数据字符，其它字符原样插入。 */
+export function applyCharTemplate(text: string, charTemplate?: string): string {
+  if (!charTemplate || charTemplate.indexOf('?') < 0) return text
+  let ci = 0
+  return charTemplate.replace(/\?/g, () => (ci < text.length ? text[ci++] : ''))
+}
+
 export function applyObjectFormat(text: string, format?: TextFormat, substr?: Substr, lengthLimit?: LengthLimit, charTemplate?: string): string {
   let t = text
   if (substr) t = applyCharValidation(t, substr)
@@ -711,14 +734,11 @@ export function applyObjectFormat(text: string, format?: TextFormat, substr?: Su
   if (format === 'upper') t = t.toUpperCase()
   else if (format === 'lower') t = t.toLowerCase()
   else if (format === 'capitalize') t = t.charAt(0).toUpperCase() + t.slice(1)
-  if (charTemplate && charTemplate.indexOf('?') >= 0) {
-    let ci = 0
-    t = charTemplate.replace(/\?/g, () => (ci < t.length ? t[ci++] : ''))
-  }
+  t = applyCharTemplate(t, charTemplate)
   return applyLengthLimit(t, lengthLimit)
 }
 
-export function resolveObjectText(obj: { source: DataSource; format?: TextFormat; substr?: Substr; lengthLimit?: LengthLimit; subSources?: DataSource[]; charTemplate?: string }, ctx: DataCtx = { ...EMPTY_CTX, sharedVars: {} }): string {
+export function resolveObjectText(obj: { type?: string; source: DataSource; format?: TextFormat; substr?: Substr; lengthLimit?: LengthLimit; subSources?: DataSource[]; charTemplate?: string }, ctx: DataCtx = { ...EMPTY_CTX, sharedVars: {} }): string {
   if (!ctx.sharedVars) (ctx as { sharedVars: Record<string, string> }).sharedVars = {}
   let t = decodeControlChars(resolveSourceText(obj.source, ctx))
   for (const sub of obj.subSources ?? []) {
@@ -735,7 +755,10 @@ export function resolveObjectText(obj: { source: DataSource; format?: TextFormat
     if (!Object.hasOwn(values, name)) values[name] = decodeControlChars(resolveSourceText(sub, ctx))
     t += values[name]
   }
-  return applyObjectFormat(t, obj.format, obj.substr, obj.lengthLimit, obj.charTemplate)
+  // 字符模板在 LabelShop 里只格式化条码的「供人识读字符」，不改变条码编码数据：
+  // 条码 payload 忽略模板，模板由 displayBarcodeText 在人读文字阶段应用。
+  const charTemplate = obj.type === 'barcode' ? undefined : obj.charTemplate
+  return applyObjectFormat(t, obj.format, obj.substr, obj.lengthLimit, charTemplate)
 }
 
 /** 一次打印实际输出的标签数与记录数；“标签数”基准按物理标签推进，“记录数”基准按记录推进。 */
@@ -759,9 +782,10 @@ export function advanceSerial(source: DataSource, count: number | SerialAdvanceC
     ? parseSerialKeyboardInitial(source, ctx.keyboardValues[source.initialValueField ?? ''])
     : null
   const base = keyboardParsed?.ok && keyboardParsed.value !== undefined ? keyboardParsed.value : source.current
+  const widthOverride = keyboardParsed?.ok ? keyboardParsed.width : undefined
   return {
     ...source,
-    current: base + source.step * advances,
+    current: wrapSerialValue(source, base + source.step * advances, widthOverride),
     ...(keyboardParsed?.ok && keyboardParsed.width ? { digits: keyboardParsed.width } : {})
   }
 }

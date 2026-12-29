@@ -540,7 +540,8 @@ export function materializeScenePrimitive(primitive: ResolvedPrintPrimitive): Ex
       format: undefined,
       substr: undefined,
       lengthLimit: undefined,
-      charTemplate: undefined
+      // 条码的字符模板只作用于人读文字，渲染阶段还需要它；文字/文字的模板已应用在 value 里。
+      charTemplate: primitive.kind === 'barcode' ? primitive.object.charTemplate : undefined
     }
   }
   if (primitive.kind === 'image' && primitive.sourceValue !== undefined) {

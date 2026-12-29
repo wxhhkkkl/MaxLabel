@@ -236,7 +236,7 @@ function zplBarcodeHumanText(obj: BarcodeObj, text: string, d: number, barHeight
   const h = mm2dot(fontSize, d)
   const w = Math.max(1, Math.round(h * 0.55))
   // 显示文字与画布一致：EAN/UPC 补校验位、CodaBar 可隐藏起止符。
-  const humanText = displayBarcodeText(obj.symbology, text, obj.barcodeOptions)
+  const humanText = displayBarcodeText(obj.symbology, text, obj.barcodeOptions, obj.charTemplate)
   const estWmm = (humanText.length * w) / (d / 25.4)
   const align = obj.barcodeOptions?.humanAlign ?? 'center'
   const xMm = align === 'left' ? obj.x : align === 'right' ? obj.x + Math.max(0, obj.w - estWmm) : obj.x + Math.max(0, (obj.w - estWmm) / 2)

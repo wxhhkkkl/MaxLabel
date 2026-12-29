@@ -63,7 +63,6 @@ export interface AppMenuDeps {
   showStatusBar: boolean
   showPrintPanel: boolean
   showLayerPanel: boolean
-  showProperties: boolean
   showObjectInfo: boolean
   contextMenu: AppMenuContext | null
   setModal: (modal: ModalKind) => void
@@ -79,7 +78,6 @@ export interface AppMenuDeps {
   toggleStatusBar: () => void
   togglePrintPanel: () => void
   toggleLayerPanel: () => void
-  toggleProperties: () => void
   toggleObjectInfo: () => void
   setAppTheme: (theme: AppMenuDeps['appTheme']) => void
   handleAlign: (mode: 'left' | 'right' | 'top' | 'bottom' | 'midV' | 'midH') => void
@@ -258,7 +256,6 @@ function editorMenus(deps: AppMenuDeps): MenuSection[] {
       // 菜单项与顺序照抄 menu_view.html：显示启始页 / 显示打印窗体 / 打印历史记录 / 显示对象信息。
       // 「显示图层窗体」是复刻版自造项，原版菜单没有，故不在此列出（图层窗体本身保留为等价替代）。
       { label: '显示图层窗体', icon: M.Layers, checked: deps.showLayerPanel, action: deps.toggleLayerPanel },
-      { label: '常用属性', icon: I.IProps, checked: deps.showProperties, action: deps.toggleProperties },
       { label: '显示启始页(M)', icon: M.Home, action: () => deps.setActive(deps.startKey) },
       { label: '显示打印窗体(P)', icon: I.IPrint, checked: deps.showPrintPanel, action: deps.togglePrintPanel },
       feature({ label: '打印历史记录', icon: M.History, action: () => deps.setModal('history') }, 'printHistory'),

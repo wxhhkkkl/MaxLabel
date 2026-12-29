@@ -29,6 +29,8 @@
  * 渲染与指令输出仍由 `editor/barcode.ts` 的 `resolveBarcode` 统一解析。
  */
 
+import { applyCharTemplate } from './datasource'
+
 export interface BarcodeCharsetSpec {
   /** 帮助里的码制名 */
   name: string
@@ -484,15 +486,16 @@ export function code39HasMod43Check(text: string): boolean {
 export function displayBarcodeText(
   symbology: string,
   encodedText: string,
-  bo?: Pick<import('./objects').BarcodeOptions, 'codabarShowStartStop' | 'codabarStart' | 'codabarStop' | 'code39Stars' | 'code39Check' | 'rssType'>
+  bo?: Pick<import('./objects').BarcodeOptions, 'codabarShowStartStop' | 'codabarStart' | 'codabarStop' | 'code39Stars' | 'code39Check' | 'rssType'>,
+  charTemplate?: string
 ): string {
   // GS1 DataBar 扩展式/层排扩展式：LabelShop 人读只显示原始数据（去掉补位 0 和 GTIN 校验位），
   // 例如编码 (01)00012345678905 → 1234567890；RSS-14 系列仍显示 数据+校验位。
   if (symbology === 'databaromni' && (bo?.rssType === 'expanded' || bo?.rssType === 'expandedstacked')) {
     const digits = (encodedText ?? '').replace(/^\(01\)/, '').trim()
-    if (/^\d{14}$/.test(digits)) return digits.slice(0, -1).replace(/^0+(?=\d)/, '')
-    if (/^\d{13}$/.test(digits)) return digits.replace(/^0+(?=\d)/, '')
-    return digits
+    if (/^\d{14}$/.test(digits)) return applyCharTemplate(digits.slice(0, -1).replace(/^0+(?=\d)/, ''), charTemplate)
+    if (/^\d{13}$/.test(digits)) return applyCharTemplate(digits.replace(/^0+(?=\d)/, ''), charTemplate)
+    return applyCharTemplate(digits, charTemplate)
   }
   let text = readableBarcodeText(symbology, encodedText)
   if (symbology === 'codabar' && bo?.codabarShowStartStop === false) {
@@ -508,10 +511,12 @@ export function displayBarcodeText(
       // 人读文字要把校验字符补在数据后面（例如 12345678 → *12345678-*）。
       // 数据末尾已经带了正确校验字符时不再重复追加（如 12345678-）。
       if (bo?.code39Check === 'mod43' && !code39HasMod43Check(text)) text += code39Mod43CheckDigit(text)
+      text = applyCharTemplate(text, charTemplate)
       if (bo?.code39Stars !== false) text = `*${text}*`
     }
+    return text
   }
-  return text
+  return applyCharTemplate(text, charTemplate)
 }
 
 /**

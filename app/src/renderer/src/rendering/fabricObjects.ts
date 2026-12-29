@@ -319,7 +319,8 @@ export function barcodePlacement(
   naturalWidth: number,
   naturalHeight: number,
   symbolNaturalHeight = naturalHeight,
-  _symbol?: { leftPx: number; widthPx: number }
+  _symbol?: { leftPx: number; widthPx: number },
+  pixelsPerMm = BARCODE_PIXELS_PER_MM
 ): { scaleX: number; scaleY: number; left: number; top: number; originY?: 'top' | 'center' } {
   const dw = Math.max(1, o.w * sc)
   const dh = Math.max(1, o.h * sc)
@@ -339,7 +340,7 @@ export function barcodePlacement(
     // 二维码渲染器已经按打印机整数点生成图片，图内尺寸就是真实毫米尺寸：1:1 落位。
     // 码区可能因 X 尺寸取整略大于对象框（LabelShop 同样照打），此时仍按 barcodeAlign
     // 相对对象框对齐，不再缩回框内。
-    const ratio = sc / BARCODE_PIXELS_PER_MM
+    const ratio = sc / pixelsPerMm
     const drawnSymbol = symbolNaturalHeight * ratio
     const symbolLeft = alignedSymbolLeftMm(o, drawnSymbol / sc) * sc
     // 图片里的码区是水平居中的：图片左边 = 码区左边 - 图片比码区宽出来的那一半。
@@ -351,7 +352,7 @@ export function barcodePlacement(
   }
   const ratio = isTwoDimensional(o.symbology)
     ? Math.min(dw / naturalWidth, dh / naturalHeight)
-    : sc / BARCODE_PIXELS_PER_MM
+    : sc / pixelsPerMm
   // LabelShop 条码对象默认「左齐」，未设置时也按对象左边缘起画。
   const barcodeAlign = o.barcodeAlign ?? 'left'
   // EAN/UPC 的图片左右带静区，对象框就是**整条符号（含静区）**的宽度
@@ -1120,9 +1121,10 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
         })
       }
       return barcodeImageWithMeta(o.symbology, barcodeContent, o.h, renderOptions).then(async (result) => {
+        const previewPixelsPerMm = result.pixelsPerMm || BARCODE_PIXELS_PER_MM
         const finalUrl = blocks ? await tintBarcodeBlocks(result.url, barcodePlan.colors, barcodePlan.rows, barcodePlan.cols) : result.url
         const img = await fabric.Image.fromURL(finalUrl)
-        ;(img as unknown as { dataBarcodeSymbolWidthMm?: number }).dataBarcodeSymbolWidthMm = result.symbolWidthPx / BARCODE_PIXELS_PER_MM
+        ;(img as unknown as { dataBarcodeSymbolWidthMm?: number }).dataBarcodeSymbolWidthMm = result.symbolWidthPx / previewPixelsPerMm
         ;(img as unknown as { dataBarcodePrinterDpi?: number }).dataBarcodePrinterDpi = barcodeRenderDpi
         const barcodeOptions = (o as { barcodeOptions?: import('../types').BarcodeOptions }).barcodeOptions
         if (matrixGridCode) {
@@ -1134,16 +1136,16 @@ async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRender
             options.nativeTextDpi && options.nativeTextDpi > 0 ? options.nativeTextDpi : 203
         }
         const hasText = (o as { showText?: boolean }).showText === true && barcodeOptions?.humanPosition !== 'none'
-        const textPx = hasText ? humanTextBlockMm(o, barcodeOptions) * BARCODE_PIXELS_PER_MM : 0
+        const textPx = hasText ? humanTextBlockMm(o, barcodeOptions) * previewPixelsPerMm : 0
         // 方形二维码的图片可能已按对象框高度补齐（文字贴码区、框下方留白），
         // 落位用的「符号高度」不能简单用 图片高 − 文字高，否则框会被缩小。
         const symbolHeight = isSquareMatrixCode(o.symbology, barcodeOptions)
-          ? Math.max(Math.max(1, Math.floor(o.h * BARCODE_PIXELS_PER_MM)), img.height - textPx)
+          ? Math.max(Math.max(1, Math.floor(o.h * previewPixelsPerMm)), img.height - textPx)
           : Math.max(1, img.height - textPx)
         const placement = barcodePlacement(o, sc, img.width, img.height, symbolHeight, {
           leftPx: result.symbolLeftPx,
           widthPx: result.symbolWidthPx
-        })
+        }, previewPixelsPerMm)
         img.set({
           ...common,
           left: placement.left,

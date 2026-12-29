@@ -9,7 +9,6 @@ import { blankTemplate } from './editor/demoTemplate'
 import Toolbar from './editor/Toolbar'
 import FormatBar from './editor/FormatBar'
 import AlignBar from './editor/AlignBar'
-import PropertyPanel from './editor/PropertyPanel'
 import MenuBar from './editor/MenuBar'
 import { I18nProvider } from './features/i18n/I18nProvider'
 import { translate } from '../../shared/i18n/translate'
@@ -382,7 +381,6 @@ export default function App() {
     showToolbar, setShowToolbar, showFormatBar, setShowFormatBar,
     showAlignBar, setShowAlignBar, showStatusBar, setShowStatusBar,
     showPrintPanel, setShowPrintPanel, showLayerPanel, setShowLayerPanel,
-    showProperties, setShowProperties,
     showObjectInfo, setShowObjectInfo, appTheme, setAppTheme, themeVars
   } = useViewPreferences()
   const canvasRef = useRef<fabric.Canvas | null>(null)
@@ -2229,7 +2227,6 @@ export default function App() {
     showStatusBar,
     showPrintPanel,
     showLayerPanel,
-    showProperties,
     showObjectInfo,
     contextMenu,
     setModal,
@@ -2244,7 +2241,6 @@ export default function App() {
     toggleStatusBar: () => setShowStatusBar((value) => !value),
     togglePrintPanel: () => setShowPrintPanel((value) => !value),
     toggleLayerPanel: () => setShowLayerPanel((value) => !value),
-    toggleProperties: () => setShowProperties((value) => !value),
     toggleObjectInfo: () => setShowObjectInfo((value) => !value),
     setAppTheme,
     handleAlign,
@@ -2662,47 +2658,44 @@ export default function App() {
                   labelRotation={labelRotation}
                   onRotate={() => setLabelRotation(((labelRotation + 90) % 360) as 0 | 90 | 180 | 270)}
                 />
-                {((showProperties && selectedObj) || showPrintPanel) && (
+                {showPrintPanel && (
                   <div style={{ display: 'flex', flexDirection: 'column', height: '100%', flexShrink: 0, overflow: 'hidden' }}>
-                    {showPrintPanel && (
-                      <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
-                        <PrintDock
-                          doc={activeDoc}
-                          busy={busy}
-                          count={activeTab.count}
-                          setCount={(n) => patchTab(active, (t) => ({ ...t, count: n }))}
-                          copies={activeTab.copies}
-                          setCopies={(n) => patchTab(active, (t) => ({ ...t, copies: n }))}
-                          recordIndex={activeTab.recordIdx}
-                          recordTotal={dbRecordCount}
-                          onRecordChange={setRecord}
-                          locateField={effectiveLocateSearch.field}
-                          locateContent={effectiveLocateSearch.content}
-                          onLocateContentChange={(value) => updateLocateSearch({ content: value })}
-                          onLocateSearch={quickLocateRecord}
-                          onPrinterSettings={() => setModal('printer')}
-                          onPrinterChange={(next) => {
-                            // 右侧面板的打印机与「标签格式设置」/新建标签共用同一份偏好。
-                            writeDefaultPrinter(next)
-                            applyDocument((d) => ({ ...d, printer: next }), { coalesceKey: 'printer' })
-                          }}
-                          effectivePrinter={printer}
-                          queueNotice={queueNotice}
-                          onData={elementRestricted ? () => setStatus(tr('status.elementEditRestricted')) : () => setModal('data')}
-                          onOpenLocate={() => setModal('locate')}
-                          onOpenPrintDialog={openPrintDialog}
-                          keyboardInputs={keyboardInputFields(keyboardInputLabels, keyboardValues, keyboardPlaceholders, keyboardInputErrors)}
-                          onKeyboardValueChange={(label, value) => setKeyboardValues((prev) => ({ ...prev, [label]: value }))}
-                          onPrint={() => handlePrintNow(false)}
-                          onCancel={cancelCurrentOperation}
-                          autoPrintAvailable={weighAutoPrint}
-                          autoPrinting={autoPrint.active}
-                          onToggleAutoPrint={autoPrint.active ? autoPrint.stop : autoPrint.start}
-                          onHide={() => setShowPrintPanel(false)}
-                        />
-                      </div>
-                    )}
-                    {showProperties && selectedObj && <PropertyPanel obj={selectedObj} datasets={activeDoc.datasets ?? {}} connections={activeDoc.connections ?? {}} allowMultipleDatabaseConnections={options.useMultipleDatabaseConnections} onPatch={(p) => updateObject(selectedObj.id, p)} />}
+                    <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+                      <PrintDock
+                        doc={activeDoc}
+                        busy={busy}
+                        count={activeTab.count}
+                        setCount={(n) => patchTab(active, (t) => ({ ...t, count: n }))}
+                        copies={activeTab.copies}
+                        setCopies={(n) => patchTab(active, (t) => ({ ...t, copies: n }))}
+                        recordIndex={activeTab.recordIdx}
+                        recordTotal={dbRecordCount}
+                        onRecordChange={setRecord}
+                        locateField={effectiveLocateSearch.field}
+                        locateContent={effectiveLocateSearch.content}
+                        onLocateContentChange={(value) => updateLocateSearch({ content: value })}
+                        onLocateSearch={quickLocateRecord}
+                        onPrinterSettings={() => setModal('printer')}
+                        onPrinterChange={(next) => {
+                          // 右侧面板的打印机与「标签格式设置」/新建标签共用同一份偏好。
+                          writeDefaultPrinter(next)
+                          applyDocument((d) => ({ ...d, printer: next }), { coalesceKey: 'printer' })
+                        }}
+                        effectivePrinter={printer}
+                        queueNotice={queueNotice}
+                        onData={elementRestricted ? () => setStatus(tr('status.elementEditRestricted')) : () => setModal('data')}
+                        onOpenLocate={() => setModal('locate')}
+                        onOpenPrintDialog={openPrintDialog}
+                        keyboardInputs={keyboardInputFields(keyboardInputLabels, keyboardValues, keyboardPlaceholders, keyboardInputErrors)}
+                        onKeyboardValueChange={(label, value) => setKeyboardValues((prev) => ({ ...prev, [label]: value }))}
+                        onPrint={() => handlePrintNow(false)}
+                        onCancel={cancelCurrentOperation}
+                        autoPrintAvailable={weighAutoPrint}
+                        autoPrinting={autoPrint.active}
+                        onToggleAutoPrint={autoPrint.active ? autoPrint.stop : autoPrint.start}
+                        onHide={() => setShowPrintPanel(false)}
+                      />
+                    </div>
                   </div>
                 )}
               </div>

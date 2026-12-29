@@ -4,7 +4,7 @@ import { readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { usbPortName } from '../../shared/domain/printer'
+import { managedPrinterQueuePort, usbPortName } from '../../shared/domain/printer'
 
 const execFileAsync = promisify(execFile)
 const GENERIC_DRIVER = 'Generic / Text Only'
@@ -54,7 +54,7 @@ export function normalizeUsbPort(value: unknown): string {
  * 送进 USB 端口的内部通道；它不该出现在「Windows 打印机」列表里（用户应选「直连打印机」项）。
  */
 export function isManagedQueueName(name: string): boolean {
-  return /^MaxLabel .+\(USB\d+\)$/i.test(String(name ?? '').trim())
+  return managedPrinterQueuePort(name) !== undefined
 }
 
 /** 队列名只用于 Windows 队列显示；真正打印时按端口找队列，不依赖这个名字。 */

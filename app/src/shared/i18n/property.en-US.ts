@@ -340,7 +340,6 @@ export const PROPERTY_EN_US: Record<string, string> = {
   '对象名称标识：': 'Object Name:',
   '图层：': 'Layer:',
   '选项': 'Options',
-  '常用属性': 'Common properties',
   '竖排（从上到下）': 'Vertical (top to bottom)',
   '介质类型': 'Media',
   '条幅/飘带': 'Banner / streamer',
