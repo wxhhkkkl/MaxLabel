@@ -7,7 +7,7 @@ import { directoryImageAt, flattenObjects, isSingleLineText, singleLineTextValue
 import { orderedVisibleObjects } from '../domain/layers'
 import { resolveObjectText, runGlobalScriptHook } from '../domain/datasource'
 import { eanCheckDigit, normalizeBarcodeValue, splitEanAddon, upceCheckDigit } from '../domain/barcodeCharset'
-import { cellContext, effectivePageOrientation, LABEL_EDGE_TOLERANCE_MM, orientedLabelSize, pageCells, pageSizeMm, type PageLayout } from './layout'
+import { PRINT_BORDER_ID, cellContext, effectivePageOrientation, LABEL_EDGE_TOLERANCE_MM, orientedLabelSize, pageCells, pageSizeMm, type PageLayout } from './layout'
 import type { PrintPlanPage } from './plan'
 import type { PrintPlan } from './plan'
 
@@ -257,10 +257,16 @@ type PrintableObject = Exclude<import('../domain/objects').LabelObject, import('
  * and copy in a print plan. */
 export function compilePrintTemplate(doc: LabelDoc, options: { includeSuppressed?: boolean } = {}): PrintableObject[] {
   // 019：隐藏图层上的对象不参与打印；顺序按「图层从底到顶」而不是数组原序
-  return flattenObjects(orderedVisibleObjects(doc), options)
+  // The synthetic border is already in physical coordinates. Preserve its
+  // fractional dot centre and bypass editor rounding and orientation.
+  const border = doc.objects.find(o => o.id === PRINT_BORDER_ID && (o.type === 'rect' || o.type === 'ellipse'))
+  const compiled = flattenObjects(orderedVisibleObjects(doc), options)
     .filter((object): object is PrintableObject => object.type !== 'group')
+    .filter(object => !border || object.id !== PRINT_BORDER_ID)
     .map((object) => orientObject(object, doc))
     .filter((object) => object.visible !== false && !(object.suppressPrint && !options.includeSuppressed))
+  if (border && (border.type === 'rect' || border.type === 'ellipse')) compiled.push(border)
+  return compiled
 }
 
 function resolveCompiledPrimitives(objects: readonly PrintableObject[], ctx: DataCtx, directories?: SceneResolveOptions['imageDirectories']): ResolvedPrintPrimitive[] {
@@ -548,7 +554,7 @@ export function materializeScenePrimitive(primitive: ResolvedPrintPrimitive): Ex
     if (primitive.object.imgType === 'directory') {
       return { ...primitive.object, imgType: 'link', linkPath: primitive.sourceValue, src: '', source: undefined }
     }
-    return { ...primitive.object, source: { kind: 'constant', value: primitive.sourceValue } }
+    return { ...primitive.object, source: { kind: 'constant', value: primitive.sourceValue }, subSources: undefined }
   }
   return primitive.object
 }

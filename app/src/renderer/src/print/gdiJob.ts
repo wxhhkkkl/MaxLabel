@@ -10,7 +10,6 @@ import { decoratedSpacedTextNeedsRaster } from '../../../shared/print/textStyle'
 import type { MonoBitmap } from '../../../shared/domain/units'
 import type { GdiOp, GdiPrintJob, GdiPrintPage, GdiRectOp } from '../../../shared/print/gdiPrint'
 import { nativeTextEligible } from '../../../shared/print/nativeText'
-import { PRINT_BORDER_ID, PRINT_BORDER_INSET_MM } from '../../../shared/print/layout'
 import type { ResolvedPrintPrimitive, ResolvedPrintScene } from '../../../shared/print/scene'
 import { objectToColorPng, objectToMonoBitmap } from './bitmapSource'
 import { withPrinterDisplayFont } from '../rendering/fabricObjects'
@@ -211,8 +210,6 @@ function ellipseOp(ellipse: EllipseObj): GdiOp | null {
 
 async function buildPageOps(scene: ResolvedPrintScene, dpi: number, printer: PrinterConfig, warn?: (message: string) => void): Promise<GdiOp[]> {
   const ops: GdiOp[] = []
-  const printBorderCount = scene.primitives
-    .filter((primitive) => primitive.object.id === PRINT_BORDER_ID).length
   for (const primitive of scene.primitives) {
     if (primitive.kind === 'rfid') continue
     if (primitive.kind === 'text') {
@@ -232,12 +229,6 @@ async function buildPageOps(scene: ResolvedPrintScene, dpi: number, printer: Pri
     if (primitive.kind === 'rect') {
       const op = rectOp(primitive.object as RectObj)
       if (op) {
-        // 单联标签的打印边框交给 GDI 按实际可打印区域重新定位；
-        // 多联拼版每格都有一条边框，不能都叠到整页边界上。
-        if (printBorderCount === 1 && primitive.object.id === PRINT_BORDER_ID) {
-          op.printBorder = true
-          op.insetMm = PRINT_BORDER_INSET_MM
-        }
         ops.push(op)
         continue
       }

@@ -87,11 +87,22 @@ beforeEach(() => {
 })
 
 describe('mall auth', () => {
+  it('binds print uploads to the original account and tenant even if login changes during a read', async () => {
+    const owner = { ...credential, tenantId: 162, member: { userId: 7, mobileMasked: '', subscriptionActive: true } }
+    const other = { ...owner, member: { ...owner.member, userId: 8 } }
+    const upload = vi.fn()
+    readCredential.mockResolvedValueOnce(owner).mockResolvedValueOnce(other)
+    await expect(withMallToken(context, upload, 7)).rejects.toThrow('所属账号')
+    readCredential.mockResolvedValueOnce({ ...owner, tenantId: 163 })
+    await expect(withMallToken(context, upload, 7)).rejects.toThrow('所属账号')
+    expect(upload).not.toHaveBeenCalled()
+  })
+
   it('logs in with the mobile password and saves the session', async () => {
     const result = await loginMallUsingPassword(context, '13800138000', 'secret')
     expect(passwordLogin).toHaveBeenCalledWith(context, '13800138000', 'secret')
     expect(result).toMatchObject({ userId: 1001, mobileMasked: '138****0000', subscriptionActive: true })
-    expect(saveCredential).toHaveBeenCalledWith('https://mall.test', tokens, expect.objectContaining({ userId: 1001 }))
+    expect(saveCredential).toHaveBeenCalledWith('https://mall.test', tokens, expect.objectContaining({ userId: 1001 }), undefined, context.tenantId)
     expect(syncSession).toHaveBeenCalledWith(context, tokens, { reload: true })
   })
 
@@ -99,7 +110,7 @@ describe('mall auth', () => {
     const result = await loginMallUsingSms(context, '13800138000', '1234')
     expect(smsLogin).toHaveBeenCalledWith(context, '13800138000', '1234')
     expect(result).toMatchObject({ userId: 1001, subscriptionActive: true })
-    expect(saveCredential).toHaveBeenCalledWith('https://mall.test', tokens, expect.objectContaining({ userId: 1001 }))
+    expect(saveCredential).toHaveBeenCalledWith('https://mall.test', tokens, expect.objectContaining({ userId: 1001 }), undefined, context.tenantId)
   })
 
   it('keeps the enterprise source fields in the saved session', async () => {
@@ -124,7 +135,7 @@ describe('mall auth', () => {
     expect(saveCredential).toHaveBeenCalledWith(
       'https://mall.test',
       tokens,
-      expect.objectContaining({ subscriptionSource: 'enterprise', orgName: '北京杏林康云' })
+      expect.objectContaining({ subscriptionSource: 'enterprise', orgName: '北京杏林康云' }), undefined, context.tenantId
     )
   })
 
@@ -159,7 +170,7 @@ describe('mall auth', () => {
     expect(saveCredential).toHaveBeenCalledWith(
       'https://mall.test',
       expect.objectContaining({ accessToken: 'a9', refreshToken: 'r9' }),
-      expect.objectContaining({ userId: 1001 })
+      expect.objectContaining({ userId: 1001 }), undefined, context.tenantId
     )
   })
 

@@ -71,7 +71,7 @@ export interface PrintSnapshotPage {
 
 export interface PrintSnapshotTemplatePayload {
   version: typeof PRINT_SNAPSHOT_VERSION
-  /** 脱敏后的最终模板（数据集只保留声明，实际行数据在 data 快照里）。 */
+  /** 脱敏后的最终模板。仅保存已解析的打印内容，不上传原始数据行。 */
   doc: LabelDoc
   /** 实际打印使用的编译后对象（已展开组合、应用方向/裁剪；web 端据此定位）。 */
   renderObjects: LabelObject[]
@@ -108,20 +108,54 @@ export interface PrintSnapshotReport {
   snapshot: PrintSnapshotPackage
 }
 
-export function snapshotTemplateDoc(doc: LabelDoc): LabelDoc {
-  const cloned = JSON.parse(JSON.stringify(redactDocumentSecrets(doc))) as LabelDoc
-  delete cloned.thumb
-  if (cloned.datasets) {
-    for (const dataset of Object.values(cloned.datasets)) {
-      dataset.rows = []
-      if (dataset.sourcePath) delete dataset.sourcePath
-    }
+// Apply the same privacy rules to old offline queue items before their first retry.
+export function stripSnapshotInputs(template: PrintSnapshotTemplatePayload, data: PrintSnapshotDataPayload) {
+  delete template.doc.connections
+  delete template.doc.globalScript
+  const printed = new Set<string>()
+  for (const page of data.pages) for (const label of page.labels) {
+    for (const primitive of label.primitives) printed.add(primitive.objectId)
+    const ctx = label.context
+    if (!ctx) continue
+    delete ctx.columns
+    delete ctx.recordRow
+    delete ctx.keyboardValues
+    delete ctx.sharedVars
+    delete ctx.scriptVars
+    delete ctx.labelSharedVars
   }
+  function clean(objects: LabelObject[]): LabelObject[] {
+    return objects.filter(object => {
+      if (object.type === 'group') {
+        object.children = clean(object.children)
+        return object.children.length > 0
+      }
+      if (!printed.has(object.id)) return false
+      if ('source' in object) for (const source of [object.source, ...(object.subSources ?? [])]) {
+        if (source?.kind === 'keyboard') delete source.placeholder
+        if (source?.kind === 'database') delete source.sampleValue
+      }
+      return true
+    })
+  }
+  template.doc.objects = clean(template.doc.objects)
+  template.renderObjects = clean(template.renderObjects)
+}
+
+export function snapshotTemplateDoc(doc: LabelDoc): LabelDoc {
+  // Drop rows and thumbnails before cloning, including for very large source tables.
+  const { thumb: _thumb, datasets, ...base } = redactDocumentSecrets(doc)
+  const compact = datasets && Object.fromEntries(Object.entries(datasets).map(([name, dataset]) => {
+    const { sourcePath: _path, ...metadata } = dataset
+    return [name, { ...metadata, rows: [] }]
+  }))
+  const cloned = JSON.parse(JSON.stringify({ ...base, datasets: compact })) as LabelDoc
+  delete cloned.connections
+  delete cloned.globalScript
   return cloned
 }
 
 export function compactSnapshotContext(ctx: DataCtx): PrintSnapshotContext {
-  const active = ctx.activeDataset ? ctx.datasets?.[ctx.activeDataset] : undefined
   const source = ctx as DataCtx & {
     logicalLabelIndex?: number
     recordLabelIndex?: number
@@ -138,12 +172,6 @@ export function compactSnapshotContext(ctx: DataCtx): PrintSnapshotContext {
     ...(typeof ctx.title === 'string' ? { title: ctx.title } : {}),
     ...(typeof ctx.printerName === 'string' ? { printerName: ctx.printerName } : {}),
     ...(typeof ctx.activeDataset === 'string' ? { activeDataset: ctx.activeDataset } : {}),
-    ...(active?.columns ? { columns: [...active.columns] } : {}),
-    ...(ctx.recordRow ? { recordRow: [...ctx.recordRow] } : {}),
-    ...(ctx.keyboardValues ? { keyboardValues: { ...ctx.keyboardValues } } : {}),
-    ...(ctx.sharedVars ? { sharedVars: { ...ctx.sharedVars } } : {}),
-    ...(ctx.scriptVars ? { scriptVars: JSON.parse(JSON.stringify(ctx.scriptVars)) as Record<string, unknown> } : {}),
-    ...(source.labelSharedVars ? { labelSharedVars: { ...source.labelSharedVars } } : {}),
     ...(typeof ctx.now === 'number' ? { now: ctx.now } : {})
   }
 }

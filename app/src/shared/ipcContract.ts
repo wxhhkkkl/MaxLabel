@@ -11,7 +11,7 @@ export type { DongleState, Edition, EntitlementState, FeatureKey, FeatureSet } f
 /** Single source of truth for privileged IPC channel names. Keep channel
  * naming out of feature code so preload and main cannot silently drift. */
 export const IPC_CHANNELS = Object.freeze({
-  printLabel: 'print-label', previewOpen: 'preview:open', previewPageRequest: 'preview:page-request', previewPageResponse: 'preview:page-response', printCommand: 'print:command', printCommandFile: 'command:send-file', printGdi: 'print:gdi', printerQuery: 'printer:query', printerDriverSettings: 'printer:driver-settings', printCancel: 'print:cancel', printStage: 'print:stage', printRecovery: 'print:recovery',
+  printLabel: 'print-label', previewOpen: 'preview:open', previewPageRequest: 'preview:page-request', previewPageResponse: 'preview:page-response', printCommand: 'print:command', printCommandFile: 'command:send-file', printGdi: 'print:gdi', printerQuery: 'printer:query', printerDriverSettings: 'printer:driver-settings', printableArea: 'printers:printableArea', printCancel: 'print:cancel', printStage: 'print:stage', printRecovery: 'print:recovery',
   nativeTextRasterize: 'native-text:rasterize',
   exportBarcodes: 'export:barcodes', barcodeCopy: 'barcode:copy', portsList: 'ports:list', printersList: 'printers:list', printersEnsureQueue: 'printers:ensure-queue', fontsList: 'fonts:list',
   cloudRegister: 'cloud:register', cloudLogin: 'cloud:login', cloudLogout: 'cloud:logout', cloudSave: 'cloud:save', cloudList: 'cloud:list', cloudLoad: 'cloud:load', cloudDelete: 'cloud:delete', cloudOpen: 'cloud:open', cloudDatabases: 'cloud:databases', cloudDatabaseTables: 'cloud:database-tables', cloudDatabaseRows: 'cloud:database-rows',
@@ -23,6 +23,7 @@ export const IPC_CHANNELS = Object.freeze({
   scaleRead: 'scale:read', scaleTest: 'scale:test', scaleCancel: 'scale:cancel', scaleListPorts: 'scale:list-ports',
   sharedTemplatesList: 'sharedTemplates:list', sharedTemplatesPublish: 'sharedTemplates:publish', sharedTemplatesLoad: 'sharedTemplates:load', sharedTemplatesDelete: 'sharedTemplates:delete',
   logPrint: 'log:print', logList: 'log:list', hanxin: 'hanxin:request', imageRead: 'image:read', imageListDirectory: 'image:listDirectory', pdfRead: 'pdf:read', imageFetchCloud: 'image:fetchCloud', imageExportToDirectory: 'image:exportToDirectory', pickFile: 'dialog:pickFile', pickFiles: 'dialog:pickFiles', pickDir: 'dialog:pickDir', confirmClose: 'dialog:confirmClose',
+  printSnapshotStatus: 'print:snapshotStatus',
   printSnapshotEnqueue: 'print:snapshotEnqueue',
   datasetOpenSource: 'dataset:openSource', datasetReadSource: 'dataset:readSource',
   closeRequested: 'app:close-requested', closeWindow: 'app:close-window', appConfigLoad: 'app:config-load', appConfigSave: 'app:config-save', logExport: 'log:export', logClear: 'log:clear', logOpen: 'log:open', logDelete: 'log:delete',
@@ -125,6 +126,7 @@ export interface PurchasedLabelSpec {
 export interface PrintSnapshotEnqueuePayload {
   record: Omit<PrintSnapshotReport, 'snapshot'>
   snapshot: PrintSnapshotPackage
+  memberId: number
   mall?: { baseUrl: string; tenantId: number; enabled: boolean }
 }
 
@@ -476,6 +478,7 @@ export interface MaxLabelAPI {
   respondPreviewPage(requestId: string, ok: boolean, value: string): void
   printCommand(payload: CommandPayload, jobId?: string, receipt?: PrintBatchReceipt): Promise<PrintTransportResult>
   /** Windows 原生 GDI 打印：直接画到打印机 DC，不经过 Chromium 图片页。 */
+  printableArea(name: string, width: number, height: number): Promise<{ x: number; y: number; w: number; h: number } | null>
   printGdiNative(payload: GdiPrintJob, jobId?: string, receipt?: PrintBatchReceipt): Promise<GdiPrintResult>
   stagePrintCommand(jobId: string, batch?: { index: number; final: boolean; payload: CommandPayload }): Promise<void>
   printRecovery(action?: string[] | { jobId: string; discard: boolean }): Promise<PrintRecoveryResult>
@@ -550,9 +553,10 @@ export interface MaxLabelAPI {
     delete(id: string): Promise<{ ok: boolean; error?: string }>
   }
   logPrint(payload: { time: string; title: string; mode: string; count: number; copies: number; physicalCount?: number; status?: 'completed' | 'submitted' | 'partial' | 'failed' | 'canceled' | 'unknown'; sentCount?: number; test: boolean; printer: string; labelHeightMm?: number; dataSnapshot?: string[]; dataSnapshotTruncated?: boolean; mall?: { baseUrl: string; tenantId: number; enabled: boolean } }): Promise<{ ok: boolean; path?: string; message?: string } & IpcErrorFields>
+  printSnapshotStatus(context: { baseUrl: string; tenantId: number }): Promise<{ pending: number; failed: number }>
   enqueuePrintSnapshot(payload: PrintSnapshotEnqueuePayload): Promise<{ ok: boolean; queued?: boolean; error?: string } & IpcErrorFields>
   listPrintLogs(): Promise<{ ok: boolean; logs?: Array<Record<string, unknown>>; message?: string }>
-  listDirectoryImages(directory: string): Promise<{ ok: boolean; paths: string[]; message?: string }>
+  listDirectoryImages(directory: string, versioned?: boolean): Promise<{ ok: boolean; paths: string[]; versions?: string[]; message?: string }>
   readImage(filePath: string): Promise<{ ok: boolean; dataUrl?: string; path?: string; message?: string } & IpcErrorFields>
   /** 「更新数据库」重新读取 CSV/TXT/Excel 数据集的源文件。 */
   readDatasetSource(filePath: string): Promise<{ ok: boolean; base64?: string; fileName?: string; path?: string; message?: string } & IpcErrorFields>

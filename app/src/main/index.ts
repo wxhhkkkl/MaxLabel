@@ -1,7 +1,8 @@
 import { closeWindowsPrint, configureWindowsPrint } from './printing/windowsPrintWorker'
 import { app, shell, BrowserWindow, ipcMain, dialog, clipboard, nativeImage, ClipboardItem } from 'electron'
 import { join } from 'path'
-import { writeBarcodeExport } from './barcodeExport'
+import { existsSync as exportTargetExists } from 'node:fs'
+import { writeBarcodeExport, type ExportCollision } from './barcodeExport'
 import { closeCloudWindow } from './cloudService'
 import { registerServiceIpc } from './ipc/registerServiceIpc'
 import { registerMallIpc } from './ipc/registerMallIpc'
@@ -155,7 +156,19 @@ secureHandle(
         if (res.canceled || !res.filePaths.length) return { canceled: true }
         dir = res.filePaths[0]
       }
-      const result = await writeBarcodeExport(dir, items)
+      let collision: ExportCollision = 'rename'
+      const conflicts = items.filter(item => exportTargetExists(join(dir, item.name))).length
+      if (conflicts) {
+        const prompt: Electron.MessageBoxOptions = {
+          type: 'warning', defaultId: 0, cancelId: 3,
+          message: translate(lang, 'export.conflicts', { count: conflicts }),
+          buttons: ['rename', 'skip', 'overwrite', 'cancel'].map(action => translate(lang, 'export.conflict.' + action))
+        }
+        const choice = mainWindow ? await dialog.showMessageBox(mainWindow, prompt) : await dialog.showMessageBox(prompt)
+        if (choice.response === 3) return { canceled: true }
+        collision = choice.response === 2 ? 'overwrite' : choice.response === 1 ? 'skip' : 'rename'
+      }
+      const result = await writeBarcodeExport(dir, items, collision)
       return { canceled: false, ok: true, dir, count: result.count, ...(result.warnings.length ? { message: translate(lang, 'dialog.exportBarcodes.warning', { count: result.warnings.length }) } : {}) }
     } catch (error) {
       return { ok: false, message: String((error as { message?: string }).message ?? error), messageKey: 'error.export' }

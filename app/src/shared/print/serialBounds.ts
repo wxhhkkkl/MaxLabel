@@ -33,10 +33,9 @@ function barcodeSerialSources(objects: LabelObject[], includeSuppressed: boolean
 }
 
 /** 从当前值出发，按步长走到终点（含两端）还能输出多少个值。 */
-function availableSteps(source: SerialSource, initial: number): number {
-  const end = source.end as number
-  if (source.step > 0) return end >= initial ? Math.floor((end - initial) / source.step) + 1 : 0
-  return initial >= end ? Math.floor((initial - end) / -source.step) + 1 : 0
+function availableSteps(source: SerialSource, initial: number | string): number {
+  const distance = (BigInt(source.end!) - BigInt(initial)) * BigInt(Math.sign(source.step))
+  return distance < 0 ? 0 : Number(distance / BigInt(Math.abs(source.step))) + 1
 }
 
 /** 校验所有「初始值来源=键盘输入」的序列号输入是否符合其字符集；返回第一条错误提示。 */
@@ -107,8 +106,8 @@ function* scanSerialBounds(
     const databaseStart = source.initialValueSource === 'database'
     const available = databaseStart ? 0 : availableSteps(source, serialInitialValue(source, ctx))
     if ('records' in plan && !databaseStart && !source.resetEachRecord && !serialUsesRecords(source, ctx)) {
-      const required = serialSequenceIndex(source, plan.physicalLabelCount, ctx) + 1
-      if (required > available) return { endText: serialNumberText(source, source.end as number), available, required }
+      const required = serialSequenceIndex(source, plan.logicalLabelCount, { ...ctx, logicalLabelIndex: plan.logicalLabelCount - 1 }) + 1
+      if (required > available) return { endText: serialNumberText(source, source.end!), available, required }
       continue
     }
     let required = 1
@@ -125,7 +124,7 @@ function* scanSerialBounds(
           if (lastSteps > recordAvailable) {
             cellContext.recordLabelIndex = 0
             const firstSteps = serialSequenceIndex(source, printed + 1, cellContext) + 1
-            return { endText: serialNumberText(source, source.end as number), available: recordAvailable, required: Math.max(firstSteps, recordAvailable + 1) }
+            return { endText: serialNumberText(source, source.end!), available: recordAvailable, required: Math.max(firstSteps, recordAvailable + 1) }
           }
         } else {
           required = Math.max(required, lastSteps)
@@ -143,7 +142,7 @@ function* scanSerialBounds(
           if (databaseStart) {
             const recordAvailable = availableSteps(source, serialInitialValue(source, cellContext))
             if (steps > recordAvailable) {
-              return { endText: serialNumberText(source, source.end as number), available: recordAvailable, required: steps }
+              return { endText: serialNumberText(source, source.end!), available: recordAvailable, required: steps }
             }
           } else {
             required = Math.max(required, steps)
@@ -152,7 +151,7 @@ function* scanSerialBounds(
       }
     }
     if (!databaseStart && required > available) {
-      return { endText: serialNumberText(source, source.end as number), available, required }
+      return { endText: serialNumberText(source, source.end!), available, required }
     }
   }
   return null

@@ -50,6 +50,18 @@ describe('barcode export transaction', () => {
     expect(readFileSync(join(dir, 'sku (3).png'), 'utf8')).toBe('existing file')
   })
 
+  it('preserves existing files by default, skips or replaces only by choice', async () => {
+    const dir = makeDir()
+    const items = [{ name: '0001.png', dataUrl: 'data:image/png;base64,AQ==' }]
+    writeFileSync(join(dir, '0001.png'), 'original')
+    expect((await writeBarcodeExport(dir, items)).count).toBe(1)
+    expect(readFileSync(join(dir, '0001 (2).png'))[0]).toBe(1)
+    expect((await writeBarcodeExport(dir, items, 'skip')).count).toBe(0)
+    expect(readFileSync(join(dir, '0001.png'), 'utf8')).toBe('original')
+    await writeBarcodeExport(dir, items, 'overwrite')
+    expect(readFileSync(join(dir, '0001.png'))[0]).toBe(1)
+  })
+
   it('writes decoded files into the selected directory', async () => {
     const dir = makeDir()
     const result = await writeBarcodeExport(dir, [
@@ -69,7 +81,7 @@ describe('barcode export transaction', () => {
     await expect(writeBarcodeExport(dir, [
       { name: 'a.png', dataUrl: 'data:image/png;base64,AA==' },
       { name: 'blocked.png', dataUrl: 'data:image/png;base64,AQ==' }
-    ])).rejects.toThrow(/simulated rename failure/)
+    ], 'overwrite')).rejects.toThrow(/simulated rename failure/)
     expect(readFileSync(join(dir, 'a.png'), 'utf8')).toBe('OLD-A')
     expect(readFileSync(join(dir, 'blocked.png'), 'utf8')).toBe('OLD-B')
   })

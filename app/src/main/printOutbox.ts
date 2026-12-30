@@ -1,19 +1,26 @@
+import { MALL_TENANT_ID } from '../shared/config'
 import { app } from 'electron'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { gzip } from 'node:zlib'
+import { readBoundedFile } from './ipc/validation'
+import { Readable } from 'node:stream'
+import { createGzip, gzip, gunzip } from 'node:zlib'
 import type { PrintSnapshotEnqueuePayload } from '../shared/ipcContract'
+import { stripSnapshotInputs } from '../shared/print/printSnapshot'
 import type { PrintSnapshotPackage, PrintSnapshotTemplatePayload } from '../shared/print/printSnapshot'
 import { readMallCredential, readMallDeviceId } from './mallCredentials'
 import { withMallToken } from './mallAuth'
 import { uploadMallPrintSnapshot, validateMallContext } from './mallRepository'
 
 const gzipAsync = promisify(gzip)
+const gunzipAsync = promisify(gunzip)
 
 const OUTBOX_DIR_NAME = 'print-outbox'
 const MAX_OUTBOX_ITEMS = 5000
+const MAX_UNIQUE_BYTES = 24 * 1024 * 1024
+const MAX_TEMPLATE_BYTES = 64 * 1024 * 1024
 const MAX_ASSET_BYTES = 16 * 1024 * 1024
 const RETRY_BASE_MS = 30_000
 const RETRY_MAX_MS = 30 * 60_000
@@ -35,6 +42,7 @@ interface OutboxServerMeta {
 }
 
 interface OutboxMeta {
+  sanitized?: boolean
   recordUid: string
   memberId: number
   baseUrl: string
@@ -44,6 +52,19 @@ interface OutboxMeta {
   attempts: number
   nextAttemptAt: number
   createdAt: number
+}
+
+type QueueStatus = { pending: number; failed: number }
+let queueCounts = new Map<string, QueueStatus>()
+function queueKey({ baseUrl, tenantId, memberId }: Pick<OutboxMeta, 'baseUrl' | 'tenantId' | 'memberId'>) {
+  return JSON.stringify([baseUrl, tenantId, memberId])
+}
+
+export async function printOutboxStatus(input: { baseUrl: string; tenantId: number }): Promise<QueueStatus> {
+  const context = validateMallContext(input)
+  const credential = await readMallCredential(context.baseUrl)
+  const memberId = (credential?.tenantId ?? MALL_TENANT_ID) === context.tenantId ? credential?.member?.userId : undefined
+  return (memberId && queueCounts.get(queueKey({ ...context, memberId }))) || { pending: 0, failed: 0 }
 }
 
 let outboxRoot = ''
@@ -57,6 +78,7 @@ function outboxDir(): string {
 
 /** 仅测试：把队列目录切到临时目录。 */
 export function setPrintOutboxDirForTests(dir: string | undefined): void {
+  queueCounts.clear()
   outboxRoot = dir ?? ''
 }
 
@@ -87,9 +109,7 @@ function resolveLocalImagePath(linkPath: string | undefined, sourcePath: string 
   if (raw && isAbsolute(raw)) return raw
   const base = (linkPath ?? '').trim()
   if (base && isAbsolute(base)) {
-    return raw && !base.toLowerCase().endsWith(extname(base).toLowerCase()) && extname(base) === ''
-      ? resolve(base, raw)
-      : base
+    return raw ? resolve(base, raw) : base
   }
   if (base) {
     const basePath = sourcePath ? resolve(dirname(sourcePath), base) : resolve(base)
@@ -98,18 +118,9 @@ function resolveLocalImagePath(linkPath: string | undefined, sourcePath: string 
   return sourcePath && raw ? resolve(dirname(sourcePath), raw) : undefined
 }
 
-async function readDataUrl(path: string, cache: Map<string, string | undefined>): Promise<string | undefined> {
-  if (cache.has(path)) return cache.get(path)
-  let value: string | undefined
-  try {
-    const bytes = await readFile(path)
-    if (bytes.length <= MAX_ASSET_BYTES) value = `data:${mimeOf(path)};base64,${bytes.toString('base64')}`
-  } catch {
-    value = undefined
-  }
-  cache.set(path, value)
-  return value
-}
+// Keep a single copy per asset during capture. Only the wire encoder needs
+// to know the legacy per-label key convention.
+type CapturedTemplate = PrintSnapshotTemplatePayload & { assetRefs?: Record<string, string> }
 
 /**
  * 把模板引用的链接/数据源/云图片读成 data URL 一并存入模板快照。
@@ -118,48 +129,105 @@ async function readDataUrl(path: string, cache: Map<string, string | undefined>)
 export async function collectSnapshotAssets(
   snapshot: PrintSnapshotPackage,
   sourcePath?: string
-): Promise<PrintSnapshotTemplatePayload> {
-  const assets: Record<string, string> = { ...(snapshot.template.assets ?? {}) }
-  const cache = new Map<string, string | undefined>()
-  const images: Array<{ id: string; imgType?: string; src?: string; linkPath?: string }> = []
-  const visit = (object: unknown): void => {
-    if (!object || typeof object !== 'object') return
-    const record = object as { type?: string; children?: unknown[]; id?: string; imgType?: string; src?: string; linkPath?: string }
-    if (record.type === 'image' && record.id) images.push({ id: record.id, imgType: record.imgType, src: record.src, linkPath: record.linkPath })
-    if (Array.isArray(record.children)) record.children.forEach(visit)
-  }
-  snapshot.template.renderObjects.forEach(visit)
-  for (const image of images) {
-    if (image.imgType === 'directory') continue // Per-label paths are recorded below.
-    if (image.src && image.src.startsWith('data:image/')) {
-      assets[`obj:${image.id}`] = image.src
-      continue
+): Promise<CapturedTemplate> {
+  const assets: Record<string, string> = {}
+  const refs: Record<string, string> = {}
+  const byPath = new Map<string, string>()
+  const byContent = new Map<string, string>()
+  let bytes = 0
+  function add(key: string, url: string) {
+    const hash = sha256(url)
+    const prior = byContent.get(hash)
+    if (prior) {
+      if (prior !== key) refs[key] = prior
+      return prior
     }
-    if (image.imgType && image.imgType !== 'embed') {
-      const path = resolveLocalImagePath(image.linkPath, sourcePath, '')
-      if (path) {
-        const dataUrl = await readDataUrl(path, cache)
-        if (dataUrl) assets[`obj:${image.id}`] = dataUrl
-      }
+    bytes += Buffer.byteLength(url)
+    if (bytes > MAX_UNIQUE_BYTES) throw new Error('打印历史图片总量超过 24 MB')
+    byContent.set(hash, key)
+    assets[key] = url
+    return key
+  }
+  async function capture(key: string, path: string) {
+    const prior = byPath.get(path)
+    if (prior) {
+      if (prior !== key) refs[key] = prior
+      return
+    }
+    if (path.startsWith('data:image/')) {
+      byPath.set(path, add(key, path))
+      return
+    }
+    let buf: Buffer
+    try { buf = await readBoundedFile(path, MAX_ASSET_BYTES) }
+    catch { return } // Missing link: preserve the original placeholder.
+    byPath.set(path, add(key, 'data:' + mimeOf(path) + ';base64,' + buf.toString('base64')))
+  }
+  for (const [key, url] of Object.entries(snapshot.template.assets ?? {})) add(key, url)
+  const images = new Map<string, import('../shared/domain/objects').ImageObj>()
+  function visit(objects: PrintSnapshotTemplatePayload['renderObjects']) {
+    for (const object of objects) {
+      if (object.type === 'group') visit(object.children)
+      if (object.type === 'image') images.set(object.id, object)
     }
   }
-  for (const page of snapshot.data.pages) {
-    for (const label of page.labels) {
-      for (const primitive of label.primitives) {
-        if (primitive.kind !== 'image' || !primitive.sourceValue) continue
-        const image = images.find((item) => item.id === primitive.objectId)
-        if (primitive.sourceValue.startsWith('data:image/')) {
-          assets[`obj:${primitive.objectId}:${label.labelIndex}`] = primitive.sourceValue
-          continue
-        }
-        const path = resolveLocalImagePath(image?.linkPath, sourcePath, primitive.sourceValue)
-        if (!path) continue
-        const dataUrl = await readDataUrl(path, cache)
-        if (dataUrl) assets[`obj:${primitive.objectId}:${label.labelIndex}`] = dataUrl
-      }
+  visit(snapshot.template.renderObjects)
+  for (const image of images.values()) {
+    if (image.imgType === 'directory' || image.imgType === 'datasource') continue
+    const path = image.src?.startsWith('data:image/') ? image.src :
+      image.imgType === 'link' ? resolveLocalImagePath(image.linkPath, sourcePath, '') : undefined
+    if (path) await capture('obj:' + image.id, path)
+  }
+  const uses = new Map<string, Map<string, number[]>>()
+  for (const page of snapshot.data.pages) for (const label of page.labels) {
+    for (const p of label.primitives) {
+      if (p.kind !== 'image' || !p.sourceValue) continue
+      const image = images.get(p.objectId)
+      if (!image || (image.imgType !== 'datasource' && image.imgType !== 'directory')) continue
+      const path = p.sourceValue.startsWith('data:image/') ? p.sourceValue :
+        resolveLocalImagePath(image.linkPath, sourcePath, p.sourceValue)
+      if (!path) continue
+      const paths = uses.get(p.objectId) ?? new Map<string, number[]>()
+      const labels = paths.get(path) ?? []
+      labels.push(label.labelIndex)
+      paths.set(path, labels)
+      uses.set(p.objectId, paths)
     }
   }
-  return { ...snapshot.template, ...(Object.keys(assets).length ? { assets } : {}) }
+  for (const [id, paths] of uses) {
+    for (const [path, labels] of paths) {
+      if (paths.size === 1) await capture('obj:' + id, path)
+      else for (const index of labels) await capture('obj:' + id + ':' + index, path)
+    }
+  }
+  return { ...snapshot.template, assets, assetRefs: refs }
+}
+
+// Stream legacy v1 keys into gzip. Avoid materialising an expanded JSON
+// string and a second full-size Buffer when a directory cycles many times.
+async function compressTemplate({ assetRefs, assets, ...template }: CapturedTemplate) {
+  function* chunks() {
+    const head = JSON.stringify(template)
+    let bytes = Buffer.byteLength(head) + 16
+    if (bytes > MAX_TEMPLATE_BYTES) throw new Error('打印历史模板超过 64 MB')
+    yield head.slice(0, -1) + ',"assets":{'
+    let first = true
+    for (const key of [...Object.keys(assets ?? {}), ...Object.keys(assetRefs ?? {})]) {
+      const url = assets![assetRefs?.[key] ?? key]
+      const part = (first ? '' : ',') + JSON.stringify(key) + ':' + JSON.stringify(url)
+      first = false
+      bytes += Buffer.byteLength(part)
+      if (bytes > MAX_TEMPLATE_BYTES) throw new Error('打印历史模板超过 64 MB')
+      yield part
+    }
+    yield '}}'
+  }
+  const source = Readable.from(chunks(), { objectMode: false })
+  const gzip = createGzip()
+  source.on('error', error => gzip.destroy(error))
+  const blocks: Buffer[] = []
+  for await (const block of source.pipe(gzip)) blocks.push(block)
+  return Buffer.concat(blocks)
 }
 
 async function writeAtomic(path: string, data: Buffer | string): Promise<void> {
@@ -185,22 +253,26 @@ export async function enqueuePrintSnapshot(payload: unknown): Promise<{ ok: bool
   const member = credential?.member
   if (!member || !Number.isSafeInteger(member.userId) || member.userId <= 0) return { ok: true, queued: false }
 
+  if (input.memberId !== member.userId || (credential?.tenantId ?? MALL_TENANT_ID) !== context.tenantId) {
+    return { ok: false, error: '登录账号或租户已变化，未保存云端打印记录' }
+  }
   const dir = outboxDir()
   await mkdir(dir, { recursive: true })
   const existing = await readdir(dir).catch(() => [])
   if (existing.length >= MAX_OUTBOX_ITEMS) return { ok: false, error: '本地待传打印记录过多，请先保持网络畅通以便上传' }
 
   const recordUid = randomUUID()
+  stripSnapshotInputs(input.snapshot.template, input.snapshot.data)
   const template = await collectSnapshotAssets(input.snapshot, input.snapshot.sourcePath)
-  const templateText = JSON.stringify(template)
   const dataText = JSON.stringify(input.snapshot.data)
   const [templateGz, dataGz] = await Promise.all([
-    gzipAsync(Buffer.from(templateText, 'utf8')),
+    compressTemplate(template),
     gzipAsync(Buffer.from(dataText, 'utf8'))
   ])
   const deviceId = await readMallDeviceId(context.baseUrl)
   const labelCount = input.snapshot.data.pages.reduce((sum, page) => sum + page.labels.length, 0)
   const meta: OutboxMeta = {
+    sanitized: true,
     recordUid,
     memberId: member.userId,
     baseUrl: context.baseUrl,
@@ -268,17 +340,36 @@ async function uploadMeta(meta: OutboxMeta): Promise<Record<string, unknown>> {
 
 async function uploadAndClean(itemDir: string, meta: OutboxMeta): Promise<boolean> {
   try {
-    const [templateGz, dataGz] = await Promise.all([
+    let [templateGz, dataGz] = await Promise.all([
       readFile(join(itemDir, 'template.json.gz')),
       readFile(join(itemDir, 'data.json.gz'))
     ])
     const context = { baseUrl: meta.baseUrl, tenantId: meta.tenantId }
+    // Older versions stored complete database rows and raw keyboard inputs.
+    // Sanitize in memory without altering the durable receipt on a failed retry.
+    if (!meta.sanitized) {
+      const decode = async (bytes: Buffer) => JSON.parse((await gunzipAsync(bytes, { maxOutputLength: MAX_TEMPLATE_BYTES })).toString('utf8'))
+      const template = await decode(templateGz)
+      const data = await decode(dataGz)
+      stripSnapshotInputs(template, data)
+      if (template.assets) {
+        const ids = new Set(template.renderObjects.map((o: { id: string }) => 'obj:' + o.id))
+        for (const key of Object.keys(template.assets)) {
+          if (!ids.has(key) && !ids.has(key.replace(/:\d+$/, ''))) delete template.assets[key]
+        }
+      }
+      templateGz = await compressTemplate(template)
+      const json = JSON.stringify(data)
+      dataGz = await gzipAsync(json)
+      meta = { ...meta, server: { ...meta.server, templateSha256: sha256(templateGz), templateSizeBytes: templateGz.length,
+        dataSha256: sha256(dataGz), dataSizeBytes: dataGz.length, dataUncompressedBytes: Buffer.byteLength(json) } }
+    }
     const fullMeta = await uploadMeta(meta)
     await withMallToken(context, (token) => uploadMallPrintSnapshot(context, token, {
       meta: fullMeta,
       templateGz,
       dataGz
-    }))
+    }), meta.memberId)
     await rm(itemDir, { recursive: true, force: true }).catch(() => undefined)
     return true
   } catch {
@@ -292,6 +383,8 @@ export function flushPrintOutbox(): Promise<void> {
   flushPromise = (async () => {
     const dir = outboxDir()
     const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
+    const counts = new Map<string, QueueStatus>()
+    const due: Array<{ itemDir: string; metaPath: string; meta: OutboxMeta; count: QueueStatus }> = []
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.name.includes('.tmp-')) continue
       const itemDir = join(dir, entry.name)
@@ -302,12 +395,25 @@ export function flushPrintOutbox(): Promise<void> {
       } catch {
         continue
       }
-      if (meta.nextAttemptAt && Date.now() < meta.nextAttemptAt) continue
+      const key = queueKey(meta)
+      const count = counts.get(key) ?? { pending: 0, failed: 0 }
+      counts.set(key, count)
+      count.pending++
+      if (meta.attempts) count.failed++
+      if (!meta.nextAttemptAt || Date.now() >= meta.nextAttemptAt) due.push({ itemDir, metaPath, meta, count })
+    }
+    queueCounts = counts
+    for (const { itemDir, metaPath, meta, count } of due) {
       const credential = await readMallCredential(meta.baseUrl).catch(() => null)
       const currentMember = credential?.member
-      if (!currentMember || currentMember.userId !== meta.memberId) continue
+      if (!currentMember || currentMember.userId !== meta.memberId || (credential?.tenantId ?? MALL_TENANT_ID) !== meta.tenantId) continue
       const ok = await uploadAndClean(itemDir, meta)
-      if (ok) continue
+      if (ok) {
+        count.pending--
+        if (meta.attempts) count.failed--
+        continue
+      }
+      if (!meta.attempts) count.failed++
       meta.attempts = (meta.attempts ?? 0) + 1
       const delay = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.min(8, meta.attempts - 1))
       meta.nextAttemptAt = Date.now() + delay

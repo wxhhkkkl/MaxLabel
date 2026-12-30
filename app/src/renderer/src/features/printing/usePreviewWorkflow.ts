@@ -13,7 +13,7 @@ interface PreviewWorkflowInput {
   tab: DocTab
   printer: PrinterConfig
   autoCount: boolean
-  advanced: { copyField: boolean; copyFieldName: string; firstCopyAsk: boolean; dupcheck: boolean; currentOnly: boolean; updateSerial: boolean; rotate180?: boolean }
+  advanced: { copyField: boolean; copyFieldName: string; firstCopyAsk: boolean; dupcheck: boolean; currentOnly: boolean; updateSerial: boolean; rotate180?: boolean; printBorder?: boolean; border?: import('../../../../shared/domain/printSettings').BorderSettings }
   recordIndices?: number[]
   firstCopies?: number
   keyboardValues: Record<string, string>
@@ -24,7 +24,8 @@ interface PreviewWorkflowInput {
   setPreviewUrl: (url: string | null) => void
   setBusy: (busy: boolean) => void
   setStatus: (status: string) => void
-  onPrintRequested: () => void
+  refreshForPreview?: (signal: AbortSignal) => Promise<{ doc?: LabelDoc; error: string | null }>
+  onPrintRequested: (doc: LabelDoc, directories?: import('./imageDirectories').DirectoryManifest) => void
   language?: Language
 }
 
@@ -44,14 +45,18 @@ export function usePreviewWorkflow(beginAsyncOperation: () => AsyncOperation) {
     active.current?.controller.abort()
     const operation = beginAsyncOperation()
     const controller = new AbortController()
-    const { doc, tab } = input
+    const { tab } = input
     const tr = (key: string, params?: Record<string, string | number>) => translate(input.language ?? 'zh-CN', key, params)
     active.current = { operation, controller }
     const isFresh = () => operation.isCurrent() && input.tabsRef.current.find((item) => item.key === tab.key)?.revision === tab.revision
     input.setBusy(true)
     const done = (async () => {
       try {
-        const session = await createPrintPreviewSession({ doc, tab, printer: input.printer, autoCount: input.autoCount, advanced: input.advanced, firstCopies: input.firstCopies, recordIndices: input.recordIndices, keyboardValues: input.keyboardValues, allowScript: input.allowScript, includeSuppressed: input.includeSuppressed, autoRotateOutput: input.autoRotateOutput, language: input.language, signal: controller.signal })
+        const refreshed = await input.refreshForPreview?.(controller.signal)
+        if (!isFresh()) return
+        if (refreshed?.error) { input.setStatus(refreshed.error); return }
+        const doc = refreshed?.doc ?? input.doc
+        const session = await createPrintPreviewSession({ doc, tab, printer: input.printer, autoCount: input.autoCount, advanced: input.advanced, onBorderWarning: input.setStatus, firstCopies: input.firstCopies, recordIndices: input.recordIndices, keyboardValues: input.keyboardValues, allowScript: input.allowScript, includeSuppressed: input.includeSuppressed, autoRotateOutput: input.autoRotateOutput, language: input.language, signal: controller.signal })
         if (!isFresh()) return
         if (!session.pageCount) {
           input.setStatus(tr('print.preview.noImage'))
@@ -76,7 +81,7 @@ export function usePreviewWorkflow(beginAsyncOperation: () => AsyncOperation) {
         try {
           const result = await window.maxlabel.previewOpen({ pages, ...(canLazy ? { pageCount: session.pageCount } : {}), widthMm: session.widthMm, heightMm: session.heightMm, truncated: session.truncated, language: input.language })
           if (controller.signal.aborted) return
-          if (result.printRequested) input.onPrintRequested()
+          if (result.printRequested) input.onPrintRequested(doc, session.directories)
           if (!result.ok && input.tabsRef.current.find((item) => item.key === tab.key)?.revision === tab.revision) input.setPreviewUrl(first)
         } catch {
           if (!controller.signal.aborted && input.tabsRef.current.find((item) => item.key === tab.key)?.revision === tab.revision) input.setPreviewUrl(first)

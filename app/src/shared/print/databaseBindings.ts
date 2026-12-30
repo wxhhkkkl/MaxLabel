@@ -24,7 +24,8 @@ export function missingPrintBinding(
       for (const { recordIndex } of records) {
         const row = recordIndex + offset
         const value = ds?.rows[row]?.[col]
-        if (col < 0 || value == null || (required && !value.trim())) {
+        if (col < 0 || value == null || (required && !value.trim()) ||
+            (serial && !/^[-+]?\d{1,64}$/.test(value.trim()))) {
           return { dataset: dataset || '—', field: field || '—', row: row + 1 }
         }
       }

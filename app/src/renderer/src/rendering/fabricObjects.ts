@@ -1,6 +1,7 @@
 import * as fabric from 'fabric'
 import type { BarcodeObj, DataCtx, ImageObj, LabelObject } from '../types'
 import { resolveObjectText, resolveObjectColor, resolveColorChangePlan } from '../types'
+import { PRINT_BORDER_ID } from '../../../shared/print/layout'
 import { hanxinValue } from '../features/printing/hanxin'
 import { isHorizontalMultilineText, isSingleLineText, itf14BearerModeOf, lineDashPatternMm, directoryImageAt, resolveImageDataSourcePath, singleLineTextValue, verticalText } from '../../../shared/domain/objects'
 import { shapeIsOpen, shapePath } from '../../../shared/domain/shapes'
@@ -656,9 +657,11 @@ function keyOutUniformImageBackground(img: fabric.FabricImage, tolerance = 30): 
 async function makeObjectInner(o: LabelObject, sc: number, options: ObjectRenderOptions = {}): Promise<fabric.Object | null> {  if (o.visible === false || (options.output && o.type === 'rfid')) return null
   const ctx = options.ctx
   const locked = (o as { locked?: boolean }).locked === true
+  // Fabric left/top are the stroke's outer edge, unlike GDI's centreline.
+  const edge = o.id === PRINT_BORDER_ID && (o.type === 'rect' || o.type === 'ellipse') ? o.strokeWidth / 2 : 0
   const common = {
-    left: o.x * sc,
-    top: o.y * sc,
+    left: (o.x - edge) * sc,
+    top: (o.y - edge) * sc,
     angle: o.rotation,
     originX: 'left' as const,
     originY: 'top' as const,

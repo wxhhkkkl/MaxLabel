@@ -11,7 +11,7 @@ const job: GdiPrintJob = { printerName: '离屏测试', widthMm: 60, heightMm: 4
   { ...box, kind: 'text', text: '条码 ABC', fontFamily: 'Arial', fontSizePt: 10, bold: true, italic: false,
     underline: false, strikeout: false, align: 'center', rotation: 0, wrap: false, charSpacingMm: 0.4 },
   { ...box, kind: 'rect', radiusMm: 2 },
-  { ...box, kind: 'rect', printBorder: true },
+  { ...box, kind: 'rect', xMm: 0.625, yMm: 0.625, wMm: 58.75, hMm: 38.75 },
   { ...box, kind: 'ellipse', yMm: 20, filled: true },
   { ...box, kind: 'line', x1Mm: 2, y1Mm: 14, x2Mm: 46, y2Mm: 14, dashMm: [1, 2] }
 ] }] }

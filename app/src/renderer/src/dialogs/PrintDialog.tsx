@@ -1,11 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '../features/i18n/useI18n'
 import PrintAdvancedDialog from './PrintAdvancedDialog'
 import { nextStartLabel } from './printStartLabel'
 import { useDialogDrag } from '../features/shell/useDialogDrag'
 import { parseRecordSelection, type PrintRecordRange } from '../../../shared/print/recordSelection'
 
-import type { PrintAdvancedSettings } from '../../../shared/domain/printSettings'
+import { orientedLabelSize, printBorderObject } from '../../../shared/print/layout'
+import type { LabelDoc } from '../../../shared/domain/document'
+import { borderSettings, type PrintAdvancedSettings } from '../../../shared/domain/printSettings'
 import type { PageLayout } from '../../../shared/print/layout'
 
 export type PrintAdvancedOptions = PrintAdvancedSettings
@@ -16,6 +18,8 @@ type Props = {
   printerPosition: string
   /** Command/file output cannot select a physical sheet start slot. */
   commandOutput: boolean
+  borderDoc?: LabelDoc
+  borderDpi?: number
   count: number
   setCount: (value: number) => void
   copies: number
@@ -64,6 +68,7 @@ const inputStyle: React.CSSProperties = { width: 76, padding: '6px 8px', border:
 export default function PrintDialog(props: Props) {
   const drag = useDialogDrag()
   const { t } = useI18n()
+  const [borderOpen, setBorderOpen] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const setNumber = (value: string, fallback: number, setter: (next: number) => void) => {
     const parsed = Number.parseInt(value, 10)
@@ -181,7 +186,11 @@ export default function PrintDialog(props: Props) {
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', columnGap: 20, rowGap: 4 }}>
                   <CheckOption testId="print-option-update-vars" checked={props.advanced.updateSerial} onChange={(value) => props.setAdvanced({ updateSerial: value })}>{t('print.dialog.updateVars')}</CheckOption>
                   <CheckOption testId="print-option-rotate180" checked={props.advanced.rotate180} onChange={(value) => props.setAdvanced({ rotate180: value })}>{t('print.dialog.rotate180')}</CheckOption>
-                  <CheckOption testId="print-option-border" checked={props.advanced.printBorder} onChange={(value) => props.setAdvanced({ printBorder: value })}>{t('print.dialog.border')}</CheckOption>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <CheckOption testId="print-option-border"  checked={props.advanced.printBorder} onChange={(value) => props.setAdvanced({ printBorder: value })}>{t('print.dialog.border')}</CheckOption>
+                  {props.advanced.printBorder && <button type="button" data-testid="border-settings" onClick={() => setBorderOpen(true)}
+                    style={{ background: '#fff', border: '1px solid #C8C6BF', padding: '3px 8px', cursor: 'pointer' }}>{t('border.settings')}</button>}
+                  </div>
                   <button type="button" data-testid="print-dialog-advanced" onClick={() => setAdvancedOpen(true)} style={{ justifySelf: 'end', minWidth: 150, padding: '8px 16px', border: '1px solid #C8C6BF', background: '#fff', borderRadius: 5, fontSize: 13, cursor: 'pointer' }}>{t('print.dialog.advanced')}</button>
                 </div>
               </section>
@@ -239,7 +248,65 @@ export default function PrintDialog(props: Props) {
           </div>
         </div>
       </div>
+      {borderOpen && <BorderDialog {...props} close={() => setBorderOpen(false)} />}
       {advancedOpen && <PrintAdvancedDialog advanced={props.advanced} datasetFields={props.datasetFields} onSave={props.setAdvanced} onClose={() => setAdvancedOpen(false)} onHelp={props.onHelp} />}
     </>
   )
+}
+
+function BorderDialog(props: Props & { close: () => void }) {
+  const { t } = useI18n()
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  const [value, setValue] = useState(() => borderSettings(props.advanced.border))
+  const doc = props.borderDoc ?? { widthMm: 60, heightMm: 40 }
+  const { widthMm, heightMm } = orientedLabelSize(doc)
+  const box = printBorderObject(doc, value, props.borderDpi)
+  const input = { ...inputStyle, width: '100%', background: '#fff' }
+  const button = { padding: '6px 14px', background: '#fff', border: '1px solid #c8c6bf', borderRadius: 4, cursor: 'pointer' }
+  return <dialog ref={ref} onCancel={props.close} onKeyDown={e => e.stopPropagation()} data-testid="border-dialog"
+    style={{ width: 350, maxHeight: '82vh', padding: 20, border: '1px solid #cbd5df', borderRadius: 8, color: '#283643', boxShadow: '0 14px 55px #14243544', fontSize: 13 }}>
+    <form onSubmit={e => { e.preventDefault(); props.setAdvanced({ border: value }); props.close() }}>
+      <strong style={{ fontSize: 16 }}>{t('border.title')}</strong>
+      <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', alignItems: 'center', gap: 12, margin: '16px 0' }}>
+        <label htmlFor="border-shape">{t('border.shape')}</label>
+        <select id="border-shape" style={input} value={value.shape} onChange={e => setValue({ ...value, shape: e.target.value as typeof value.shape })}>
+          <option value="label">{t('border.label')}</option>
+          <option value="rect">{t('border.rect')}</option>
+          <option value="ellipse">{t('border.ellipse')}</option>
+        </select>
+        <label htmlFor="border-width">{t('border.width')}</label>
+        <input id="border-width" type="number" required min={0.05} max={3} step={0.01} style={input} value={Number.isNaN(value.strokeMm) ? '' : value.strokeMm}
+          onChange={e => setValue({ ...value, strokeMm: e.target.valueAsNumber })}/>
+        <label htmlFor="border-inset">{t('border.inset')}</label>
+        <input id="border-inset" type="number" required min={0} max={50} step={0.01} style={input} value={Number.isNaN(value.insetMm) ? '' : value.insetMm}
+          onChange={e => setValue({ ...value, insetMm: e.target.valueAsNumber })}/>
+        <label htmlFor="border-fit">{t('border.mode')}</label>
+        <select id="border-fit" style={input} disabled={props.commandOutput} value={props.commandOutput ? 'label' : value.fitPrintable ? 'fit' : 'label'}
+          onChange={e => setValue({ ...value, fitPrintable: e.target.value === 'fit' })}>
+          <option value="label">{t('border.actual')}</option>
+          <option value="fit">{t('border.fit')}</option>
+        </select>
+      </div>
+      <div style={{ background: '#eef2f6', textAlign: 'center', padding: 12, borderRadius: 6 }}>
+        <svg viewBox={[0, 0, widthMm, heightMm].join(' ')} width="100%" height="110" aria-label={t('border.example')}>
+          <rect width={widthMm} height={heightMm} fill="white"/>
+          <g stroke="#182532" strokeWidth={box.strokeWidth} fill="none">
+            {box.type === 'ellipse' ? <ellipse cx={widthMm / 2} cy={heightMm / 2} rx={box.w / 2} ry={box.h / 2}/> :
+              <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={box.cornerRadius ?? 0}/>}
+          </g>
+        </svg>
+        <div style={{ color: '#536574', fontSize: 12 }}>{t('border.example')} · {widthMm} × {heightMm} mm</div>
+      </div>
+      <div style={{ display: 'flex', marginTop: 16, gap: 8 }}>
+        <button type="button" style={{ ...button, marginRight: 'auto' }} onClick={() => setValue(borderSettings())}>{t('border.reset')}</button>
+        <button type="button" style={button} onClick={props.close}>{t('common.cancel')}</button>
+        <button type="submit" style={{ ...button, background: '#2e6e93', color: '#fff' }}>{t('common.ok')}</button>
+      </div>
+    </form>
+  </dialog>
 }

@@ -34,6 +34,7 @@ export interface AppOptions {
   // 通用
   language: Language
   unit: 'mm' | 'inch'
+  syncPrintHistory?: boolean
   printNonPrintable: boolean
   deselectNonPrintable: boolean
   allowScript: boolean
@@ -99,6 +100,7 @@ const NON_PRINT_PRINTED_MIGRATION_KEY = 'maxlabel.options.nonPrintDefaultOffMigr
 export const DEFAULTS: AppOptions = {
   language: 'zh-CN',
   unit: 'mm',
+  syncPrintHistory: true,
   printNonPrintable: false,
   deselectNonPrintable: false,
   allowScript: false,
@@ -158,6 +160,7 @@ export function normalizeAppOptions(value: unknown): AppOptions {
     ...DEFAULTS,
     language: raw.language === 'en-US' ? 'en-US' : 'zh-CN',
     unit: raw.unit === 'inch' ? 'inch' : 'mm',
+    syncPrintHistory: raw.syncPrintHistory !== false,
     printNonPrintable: raw.printNonPrintable === undefined ? DEFAULTS.printNonPrintable : raw.printNonPrintable === true,
     deselectNonPrintable: raw.deselectNonPrintable === undefined ? DEFAULTS.deselectNonPrintable : raw.deselectNonPrintable === true,
     allowScript: raw.allowScript === undefined ? DEFAULTS.allowScript : raw.allowScript === true,
@@ -376,6 +379,9 @@ export default function OptionsDialog({ options, onSave, onClose, onHelp }: Prop
                 </Row>
                 <Row label="自动旋转输出页面" hint="打印时让内容自动跟随纸张的旋转方向">
                   <input data-testid="auto-rotate-output-page" type="checkbox" checked={o.autoRotateOutput} onChange={(e) => set({ autoRotateOutput: e.target.checked })} style={{ width: 16, height: 16, cursor: 'pointer' }} />
+                </Row>
+                <Row label="同步打印历史到云端" hint="关闭后新任务仅保留本地日志，已入队记录仍会重试">
+                  <input data-testid="sync-print-history" type="checkbox" checked={o.syncPrintHistory !== false} onChange={e => set({ syncPrintHistory: e.target.checked })} />
                 </Row>
                 {/* 真机「系统设置 → 常规」：新建对象后自动打开属性页（probe-r112-sysset.png，默认未勾选） */}
                 <Row label="新建对象后自动打开属性页" hint="用工具新建对象后立即弹出该对象的属性对话框">

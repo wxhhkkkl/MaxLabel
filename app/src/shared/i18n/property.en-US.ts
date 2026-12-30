@@ -1302,6 +1302,8 @@ export const PROPERTY_EN_US: Record<string, string> = {
   '整页反相打印': 'Invert the whole page',
   '文件为空或格式不正确': 'The file is empty or has an invalid format',
   '文本文件': 'Text file',
+  '同步打印历史到云端': 'Sync print history to the cloud',
+  '关闭后新任务仅保留本地日志，已入队记录仍会重试': 'When disabled, new jobs are logged locally. Previously queued jobs will still retry.',
   '新建对象后自动打开属性页': 'Open object properties after creating an object',
   '双击画布空白区域打开标签格式设置': 'Double-click blank canvas to open label format settings',
   '关闭后双击空白画布不再弹出「标签格式设置」': 'When off, double-clicking blank canvas no longer opens Label Format Settings.',

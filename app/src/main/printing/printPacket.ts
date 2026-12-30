@@ -112,7 +112,7 @@ function encodeOp(out: Packet, op: GdiOp) {
   } else {
     out.floats(op.strokeWidthMm)
     out.uint(op.filled ? 1 : 0)
-    if (op.kind === 'rect') out.floats(op.radiusMm ?? 0, op.printBorder ? op.insetMm ?? 0.2 : -1)
+    if (op.kind === 'rect') out.floats(op.radiusMm ?? 0, -1 /* reserved MLP3 field */)
     else if (op.kind !== 'ellipse') throw new Error('未知绘图操作')
   }
 }

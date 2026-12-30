@@ -1008,7 +1008,7 @@ describe('原版 .lsdx import', () => {
     expect(() => normalizeDocument(imported.doc)).not.toThrow()
   })
 
-  it('imports 超出安全整数范围的序列号 as fixed text with a warning', async () => {
+  it('preserves long serials as exact counters', async () => {
     // 现场 20 位序列号（青岛啤酒类模板：40002006117030101022）超出 JS 安全整数，
     // 模型无法无损保存；按固定文本导入，保证整份模板能打开。
     const saved = Buffer.from('40002006117030101022', 'utf8').toString('base64')
@@ -1021,8 +1021,8 @@ describe('原版 .lsdx import', () => {
       <objvarlink link=":2,1"/>
     </labelform></labelshopdocument>`
     const imported = await importLsdx(xml, 'big-serial.lsdx')
-    expect((imported.doc.objects[0] as { source?: unknown }).source).toEqual({ kind: 'constant', value: '40002006117030101022' })
-    expect(imported.warnings.some((warning) => warning.includes('安全整数'))).toBe(true)
+    expect((imported.doc.objects[0] as { source?: unknown }).source).toMatchObject({ kind: 'serial', current: '40002006117030101022' })
+    expect(imported.warnings.some((warning) => warning.includes('安全整数'))).toBe(false)
     expect(() => normalizeDocument(imported.doc)).not.toThrow()
   })
 

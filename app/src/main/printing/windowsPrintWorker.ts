@@ -1,3 +1,4 @@
+import { encodeGdi } from './printPacket'
 import { execFile, spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { appendFile, rename, stat } from 'node:fs/promises'
@@ -22,6 +23,27 @@ export function currentWindowsQueue(): Promise<string | undefined> {
     execFile(file, ['--default-printer'], { encoding: 'buffer', windowsHide: true, timeout: 2500 },
       (error, stdout) => resolve(error ? undefined : stdout.toString('utf16le').trim()))
   })
+}
+
+// Probe creates a printer DC without starting a document or authorizing output.
+export async function printableArea(name: string, widthMm: number, heightMm: number) {
+  const file = executable
+  if (!file || process.platform !== 'win32' || typeof name !== 'string' || name.length > 1024 ||
+      name.includes('\0') || !Number.isFinite(widthMm) || !Number.isFinite(heightMm)) return null
+  const printerName = name.trim() || await currentWindowsQueue()
+  if (!printerName) return null
+  const packet = encodeGdi({ printerName, widthMm, heightMm, pages: [{ ops: [] }] })
+  const output = await new Promise<string>(resolve => {
+    const child = execFile(file, ['--probe'], { windowsHide: true, timeout: 2500, encoding: 'utf8' },
+      (error, stdout) => resolve(error ? '' : stdout))
+    child.stdin?.on('error', () => resolve(''))
+    child.stdin?.end(packet)
+  })
+  const match = /^AREA (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)/m.exec(output)
+  if (!match) return null
+  const [x, y, w, h, dx, dy] = match.slice(1).map(Number)
+  if (!w || !h || !dx || !dy) return null
+  return { x: x * 25.4 / dx, y: y * 25.4 / dy, w: w * 25.4 / dx, h: h * 25.4 / dy }
 }
 
 export function closeWindowsPrint() {

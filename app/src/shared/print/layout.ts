@@ -1,3 +1,4 @@
+import { borderSettings, type BorderSettings } from '../domain/printSettings'
 import type { DataCtx } from '../domain/datasource'
 import type { LabelDoc, PageOrientation } from '../domain/document'
 import type { LabelObject } from '../domain/objects'
@@ -61,21 +62,21 @@ export function autoRotateDocumentForPrint<T extends Pick<LabelDoc, 'widthMm' | 
   return { ...doc, orientation: ((effectivePageOrientation(doc) + 90) % 360) as PageOrientation }
 }
 
-/** 打印标签边框的线宽（毫米）；真机该选项没有线宽设置。 */
-export const PRINT_BORDER_STROKE_MM = 0.3
-/** 边框离可打印区域/标签边缘的内缩；四边一致。 */
-export const PRINT_BORDER_INSET_MM = 0.2
 export const PRINT_BORDER_ID = '__print-border'
 
-/**
- * 打印对话框「打印标签边框」：沿标签边缘画一圈线框，随纸型（矩形/圆角/椭圆/圆盘）。
- * 边框和内容一起接受左空/上空与打印位置微调；四边只内缩 0.1mm，不再额外留安全边。
- */
-function printBorderObject(doc: Pick<LabelDoc, 'widthMm' | 'heightMm' | 'orientation' | 'layout'>): LabelObject {
+// x/y specify the stroke centre. Snap the outer clearance and the stroke
+// independently to device dots, allowing a half-dot centre for odd widths.
+export function printBorderObject(doc: Pick<LabelDoc, 'widthMm' | 'heightMm' | 'orientation' | 'layout'>, settings?: BorderSettings, dpi?: number): Extract<LabelObject, { type: 'rect' | 'ellipse' }> {
   const { widthMm, heightMm } = orientedLabelSize(doc)
-  const inset = Math.min(PRINT_BORDER_INSET_MM, Math.min(widthMm, heightMm) / 4)
-  const w = Math.max(0.1, widthMm - inset * 2)
-  const h = Math.max(0.1, heightMm - inset * 2)
+  const config = borderSettings(settings)
+  const dot = dpi && dpi > 0 ? 25.4 / dpi : 0
+  const snap = (mm: number) => dot ? Math.round(mm / dot) * dot : mm
+  const shortest = Math.min(widthMm, heightMm)
+  const strokeWidth = Math.min(shortest / 3, Math.max(dot, snap(config.strokeMm)))
+  const clearance = Math.min(snap(config.insetMm), (shortest - 2 * strokeWidth) / 2)
+  const inset = clearance + strokeWidth / 2
+  const w = widthMm - inset * 2
+  const h = heightMm - inset * 2
   const base = {
     id: PRINT_BORDER_ID,
     x: inset,
@@ -86,24 +87,24 @@ function printBorderObject(doc: Pick<LabelDoc, 'widthMm' | 'heightMm' | 'orienta
     fill: '#ffffff',
     fillEnabled: false,
     stroke: '#000000',
-    strokeWidth: PRINT_BORDER_STROKE_MM
+    strokeWidth
   }
-  const shape = doc.layout?.shape ?? 'rect'
+  const shape = config.shape === 'label' ? doc.layout?.shape : config.shape
   if (shape === 'ellipse' || shape === 'disc') return { ...base, type: 'ellipse' }
   if (shape === 'roundRect') {
-    return { ...base, type: 'rect', shape: 'roundRect', cornerRadius: roundRectRadiusMm(w, h, doc.layout?.cornerRadiusMm) }
+    return { ...base, type: 'rect', shape: 'roundRect', cornerRadius: Math.max(0, roundRectRadiusMm(widthMm, heightMm, doc.layout?.cornerRadiusMm) - inset) }
   }
   return { ...base, type: 'rect' }
 }
 
 /** Compose the two output-only orientation switches in one shared helper. */
-export function prepareDocumentForPrint<T extends Pick<LabelDoc, 'widthMm' | 'heightMm' | 'orientation' | 'layout'> & Partial<Pick<LabelDoc, 'objects'>>>(doc: T, options: { autoRotateOutput?: boolean; rotate180?: boolean; printBorder?: boolean } = {}): T {
+export function prepareDocumentForPrint<T extends Pick<LabelDoc, 'widthMm' | 'heightMm' | 'orientation' | 'layout'> & Partial<Pick<LabelDoc, 'objects'>>>(doc: T, options: { autoRotateOutput?: boolean; rotate180?: boolean; printBorder?: boolean; border?: BorderSettings; dpi?: number } = {}): T {
   const effective = effectivePageOrientation(doc)
   const base = effective === normalizePageOrientation(doc.orientation) ? doc : { ...doc, orientation: effective }
   const rotated = autoRotateDocumentForPrint(rotateDocumentForPrint(base, options.rotate180 === true), options.autoRotateOutput === true)
   if (options.printBorder !== true || !rotated.objects) return rotated
   if (rotated.objects.some((object) => object.id === PRINT_BORDER_ID)) return rotated
-  return { ...rotated, objects: [...rotated.objects, printBorderObject(rotated)] } as T
+  return { ...rotated, objects: [...rotated.objects, printBorderObject(rotated, options.border, options.dpi)] } as T
 }
 
 /**

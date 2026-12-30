@@ -21,7 +21,7 @@ interface Deps {
 }
 
 export function useDataManagement({ doc, active, tabsRef, dbSecretOperationsRef, patchDocument, applyDocument, resetMutationGrouping, resetRecord, saveDbSecret, setStatus, tr }: Deps) {
-  const refreshAutoDb = useCallback(async (sourceDoc: LabelDoc | undefined = doc, tabKey: string = active, expectedRevision?: number, signal?: AbortSignal, options: { manual?: boolean } = {}): Promise<{ doc: LabelDoc | undefined; error: string | null; revision?: number }> => {
+  const refreshAutoDb = useCallback(async (sourceDoc: LabelDoc | undefined = doc, tabKey: string = active, expectedRevision?: number, signal?: AbortSignal, options: { manual?: boolean; previewOnly?: boolean } = {}): Promise<{ doc: LabelDoc | undefined; error: string | null; revision?: number }> => {
     if (!sourceDoc) return { doc: sourceDoc, error: null }
     const sourceTab = tabsRef.current.find((tab) => tab.key === tabKey)
     const revision = expectedRevision ?? sourceTab?.revision
@@ -91,7 +91,6 @@ export function useDataManagement({ doc, active, tabsRef, dbSecretOperationsRef,
     if (nextDoc === sourceDoc) return { doc: nextDoc, error: null }
     if (changed()) return { doc: sourceDoc, error: changeError }
     const currentRevision = tabsRef.current.find((tab) => tab.key === tabKey)?.revision ?? expectedRevision ?? 0
-    resetMutationGrouping()
     // 连接刷出来的数据集同样参与「悬空绑定自动接线」。
     const rebindAll = (current: LabelDoc): LabelDoc => {
       const datasets = nextDoc.datasets ?? {}
@@ -101,6 +100,8 @@ export function useDataManagement({ doc, active, tabsRef, dbSecretOperationsRef,
       return objects === current.objects ? { ...current, datasets } : { ...current, datasets, objects }
     }
     const rebound = rebindAll(nextDoc)
+    if (options.previewOnly) return { doc: rebound, error: null }
+    resetMutationGrouping()
     patchDocument(tabKey, rebindAll, { bypassElementRestriction: true })
     return { doc: rebound, error: null, revision: currentRevision + 1 }
   }, [active, dbSecretOperationsRef, doc, patchDocument, resetMutationGrouping, tabsRef, tr])

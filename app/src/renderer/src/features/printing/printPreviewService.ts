@@ -14,7 +14,8 @@ import { MAX_PREVIEW_DATA_BYTES, MAX_PREVIEW_PAGES } from '../../../../shared/pr
 import { activeDatasetView, createPrintContext } from './printJob'
 import { effectiveStartLabel } from './startSlot'
 import { runGlobalScript } from '../../../../shared/domain/datasource'
-import { prepareDocumentForPrint, PRINT_BORDER_ID } from '../../../../shared/print/layout'
+import { borderArea, fitBorders } from './printBorder'
+import { prepareDocumentForPrint, driverPageSizeMm } from '../../../../shared/print/layout'
 import type { DocTab } from '../workspace/useDocumentWorkspace'
 import type { Language } from '../../../../shared/i18n/types'
 import { hasWeighSources, resolveWeights } from '../scale/resolveWeights'
@@ -24,11 +25,12 @@ function encodedBytes(value: string): number {
 }
 
 export interface PrintPreviewInput {
+  onBorderWarning?: (message: string) => void
   doc: LabelDoc
   tab: DocTab
   printer: PrinterConfig
   autoCount: boolean
-  advanced: { copyField: boolean; copyFieldName: string; firstCopyAsk: boolean; dupcheck: boolean; currentOnly: boolean; updateSerial: boolean; rotate180?: boolean; printBorder?: boolean }
+  advanced: { copyField: boolean; copyFieldName: string; firstCopyAsk: boolean; dupcheck: boolean; currentOnly: boolean; updateSerial: boolean; rotate180?: boolean; printBorder?: boolean; border?: import('../../../../shared/domain/printSettings').BorderSettings }
   recordIndices?: number[]
   firstCopies?: number
   keyboardValues: Record<string, string>
@@ -41,6 +43,7 @@ export interface PrintPreviewInput {
 }
 
 export interface PrintPreviewSession {
+  directories?: import('./imageDirectories').DirectoryManifest
   widthMm: number
   heightMm: number
   truncated: boolean
@@ -55,17 +58,13 @@ export interface PrintPreviewSession {
  */
 export async function createPrintPreviewSession(input: PrintPreviewInput): Promise<PrintPreviewSession> {
   const { tab, printer } = input
-  // 预览不画打印专用边框：GDI 会按驱动实际可打印区域重新定位，预览无法准确表示；
-  // 用户也不需要在这里看到输出装饰。
-  const prepared = prepareDocumentForPrint(input.doc, {
+  const doc = prepareDocumentForPrint(input.doc, {
     autoRotateOutput: input.autoRotateOutput,
     rotate180: input.advanced.rotate180,
-    printBorder: false
+    printBorder: input.advanced.printBorder,
+    border: input.advanced.border, dpi: printerCapabilities(printer).coordinateDpi
   })
-  const doc = prepared.objects?.some((object) => object.id === PRINT_BORDER_ID)
-    ? { ...prepared, objects: prepared.objects.filter((object) => object.id !== PRINT_BORDER_ID) }
-    : prepared
-  const layout = printLayoutOf(doc, doc.layout)
+  let layout = printLayoutOf(doc, doc.layout)
   const datasetView = activeDatasetView(doc, tab.datasetName)
   const hasDb = datasetView.rows.length > 0
   const cellsPerPage = layoutCount(layout)
@@ -108,6 +107,10 @@ export async function createPrintPreviewSession(input: PrintPreviewInput): Promi
     firstCopies: input.firstCopies,
     copyField: input.advanced.copyField ? input.advanced.copyFieldName : undefined
   }, { deduplicateRecords: input.advanced.dupcheck })
+  if (fullPlan.physicalLabelCount === 1 && tab.copies === 1 &&
+      effectiveStartLabel(printer.port.type, tab.startLabel) === 1) {
+    layout = singleLabelLayout(doc, layout, doc.layout) ?? layout
+  }
   const previewPages = fullPlan.pageBatches(MAX_PREVIEW_PAGES).next().value ?? []
   const previewPhysicalLabelCount = previewPages.reduce((sum, page) => sum + page.cells.reduce((pageSum, cell) => pageSum + cell.copies, 0), 0)
   const plan = { ...fullPlan, pages: previewPages, physicalPageCount: previewPages.length, physicalLabelCount: previewPhysicalLabelCount }
@@ -126,6 +129,7 @@ export async function createPrintPreviewSession(input: PrintPreviewInput): Promi
   const previewCache = previewCiphertexts(tab.key)
   const renderDpi = printerCapabilities(printer).coordinateDpi
   const size = pageSizeMm(doc, layout)
+  const area = input.advanced.printBorder ? await borderArea(printer, printer.port.type === 'driver' ? driverPageSizeMm(doc, layout) : size) : null
   const cache = new Map<number, string>()
   let totalBytes = 0
   let queue: Promise<unknown> = Promise.resolve()
@@ -138,7 +142,9 @@ export async function createPrintPreviewSession(input: PrintPreviewInput): Promi
       if (existing) return existing
       if (input.signal?.aborted) throw new Error('预览已取消')
       // 预览不额外描标签轮廓，保持和实际内容一致的干净画面。
-      const dataUrl = await renderLabelDataUrl(doc, { dpi: renderDpi, printer, layout, scene: await encryptedScene(resolvedJob.pages[index].scene, previewCache), includeSuppressed: input.includeSuppressed, outline: false, nativeText: nativeTextPrintEnabled() })
+      const source = await encryptedScene(resolvedJob.pages[index].scene, previewCache)
+      const scene = input.advanced.printBorder ? fitBorders(source, area, printer.port.type === 'driver' ? input.advanced.border : undefined, renderDpi, input.onBorderWarning) : source
+      const dataUrl = await renderLabelDataUrl(doc, { dpi: renderDpi, printer, layout, scene, includeSuppressed: input.includeSuppressed, outline: false, nativeText: nativeTextPrintEnabled() })
       const bytes = encodedBytes(dataUrl)
       if (totalBytes + bytes > MAX_PREVIEW_DATA_BYTES) throw new Error(`预览数据超过 ${Math.round(MAX_PREVIEW_DATA_BYTES / 1024 / 1024)} MB，请缩小预览范围或降低打印分辨率`)
       totalBytes += bytes
@@ -148,7 +154,7 @@ export async function createPrintPreviewSession(input: PrintPreviewInput): Promi
     queue = task.then(() => undefined, () => undefined)
     return task
   }
-  return { ...size, truncated, pageCount: resolvedJob.pages.length, renderPage }
+  return { ...size, truncated, pageCount: resolvedJob.pages.length, renderPage, directories: imageDirectories }
 }
 
 /** 预渲染全部预览页（兼容旧调用/测试）；正式预览窗口请使用 createPrintPreviewSession 按需取页。 */
@@ -168,12 +174,12 @@ export async function buildExportCommand(input: {
   allowScript: boolean
   includeSuppressed: boolean
   autoRotateOutput: boolean
-  printBorder?: boolean
+  printBorder?: boolean; border?: import('../../../../shared/domain/printSettings').BorderSettings
   language?: Language
   signal?: AbortSignal
 }): Promise<BuildResult> {
   const { tab, printer } = input
-  const doc = prepareDocumentForPrint(input.doc, { autoRotateOutput: input.autoRotateOutput, printBorder: input.printBorder === true })
+  const doc = prepareDocumentForPrint(input.doc, { autoRotateOutput: input.autoRotateOutput, printBorder: input.printBorder === true, border: input.border, dpi: printerCapabilities(printer).coordinateDpi })
   // 「导出打印机指令文件」等价 LabelShop 的「打印到文件」：平张只出首枚标签；
   // 1 行多列的卷筒（如 1×3）保留整排。
   const layout = singleLabelLayout(doc, printLayoutOf(doc, doc.layout), doc.layout)

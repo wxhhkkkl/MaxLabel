@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { LabelDoc } from '@shared/domain/document'
 import type { RectObj } from '@shared/domain/objects'
-import type { ResolvedPrintPrimitive } from '@shared/print/scene'
+import { compilePrintTemplate, type ResolvedPrintPrimitive } from '@shared/print/scene'
 import { prepareDocumentForPrint } from '@shared/print/layout'
 import { primitiveNeedsRasterization } from '@shared/print/capabilities'
 import { dataCtx, printerConfig, sampleDoc } from '../../../helpers/factories'
@@ -13,14 +13,14 @@ function layout(shape: 'rect' | 'roundRect' | 'ellipse' | 'disc', cornerRadiusMm
 }
 
 describe('打印标签边框', () => {
-  it('矩形标签：0.3mm 线宽，四边只内缩 0.2mm', () => {
+  it('矩形标签：0.25mm 线宽，外沿内缩 0.5mm', () => {
     const border = borderOf(prepareDocumentForPrint(sampleDoc(), { printBorder: true })) as RectObj
     expect(border).toMatchObject({
-      type: 'rect', x: 0.2, y: 0.2,
-      stroke: '#000000', strokeWidth: 0.3, fillEnabled: false
+      type: 'rect', x: 0.625, y: 0.625,
+      stroke: '#000000', strokeWidth: 0.25, fillEnabled: false
     })
-    expect(border.w).toBeCloseTo(59.6)
-    expect(border.h).toBeCloseTo(39.6)
+    expect(border.w).toBeCloseTo(58.75)
+    expect(border.h).toBeCloseTo(38.75)
   })
 
   it('边框随左空/打印位置微调一起移动', () => {
@@ -29,16 +29,16 @@ describe('打印标签边框', () => {
     })
     // 边框对象不再反向补偿；右/下边夹在标签安全边缘内，避免被微调推出纸张。
     const border = borderOf(prepareDocumentForPrint(doc, { printBorder: true })) as RectObj
-    expect(border).toMatchObject({ x: 0.2, y: 0.2 })
-    expect(border.w).toBeCloseTo(59.6)
-    expect(border.h).toBeCloseTo(39.6)
+    expect(border).toMatchObject({ x: 0.625, y: 0.625 })
+    expect(border.w).toBeCloseTo(58.75)
+    expect(border.h).toBeCloseTo(38.75)
   })
 
   it('圆角标签跟随圆角半径', () => {
     const doc = sampleDoc({ layout: layout('roundRect', 2) })
     const border = borderOf(prepareDocumentForPrint(doc, { printBorder: true })) as RectObj
     expect(border.shape).toBe('roundRect')
-    expect(border.cornerRadius).toBeCloseTo(2)
+    expect(border.cornerRadius).toBeCloseTo(1.375)
   })
 
   it('椭圆 / 圆盘标签画椭圆边框', () => {
@@ -51,8 +51,17 @@ describe('打印标签边框', () => {
   it('旋转 90° 的标签用旋转后的尺寸画边框', () => {
     const doc = sampleDoc({ orientation: 90 })
     const border = borderOf(prepareDocumentForPrint(doc, { printBorder: true })) as RectObj
-    expect(border.w).toBeCloseTo(39.6)
-    expect(border.h).toBeCloseTo(59.6)
+    expect(border.w).toBeCloseTo(38.75)
+    expect(border.h).toBeCloseTo(58.75)
+    const output = compilePrintTemplate(prepareDocumentForPrint(doc, { printBorder: true }))
+    expect(output.find(o => o.id === border.id)).toMatchObject({ rotation: 0, x: 0.625, y: 0.625, w: 38.75, h: 58.75 })
+  })
+
+  it.each([[203, 2, 4], [300, 3, 6], [600, 6, 12]])('snaps stroke and clearance at %i dpi', (dpi, stroke, gap) => {
+    const b = borderOf(prepareDocumentForPrint(sampleDoc(), { printBorder: true, dpi })) as RectObj
+    expect(b.strokeWidth * dpi / 25.4).toBeCloseTo(stroke)
+    expect((b.x - b.strokeWidth / 2) * dpi / 25.4).toBeCloseTo(gap)
+    expect(b.w + b.x * 2).toBeCloseTo(60)
   })
 
   it('未勾选时不加边框', () => {

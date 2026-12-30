@@ -1,7 +1,7 @@
 import { hanxinRequest } from '../hanxinKeys'
 import { dialog, ipcMain as electronIpcMain, nativeImage, shell, type BrowserWindow } from 'electron'
 import { existsSync, readFileSync } from 'node:fs'
-import { readdir, writeFile } from 'node:fs/promises'
+import { readdir, stat, writeFile } from 'node:fs/promises'
 import { basename, delimiter, dirname, extname, isAbsolute, join } from 'node:path'
 import { readBoundedFile, validateDatasetSourcePath, validateImagePath } from './validation'
 import { assertPathAccess, grantPath } from './pathAccess'
@@ -159,7 +159,7 @@ export function registerFileIpc(getWindow: () => BrowserWindow | null): void {
     }
   })
   ipcMain.handle(IPC_CHANNELS.hanxin, (_event, request) => hanxinRequest(request))
-  ipcMain.handle(IPC_CHANNELS.imageListDirectory, async (_event, directory: string) => {
+  ipcMain.handle(IPC_CHANNELS.imageListDirectory, async (_event, directory: string, versioned?: boolean) => {
     try {
       if (!directory || !isAbsolute(directory)) throw new Error('请通过浏览选择图片目录')
       const root = await assertPathAccess(directory, 'read')
@@ -170,7 +170,15 @@ export function registerFileIpc(getWindow: () => BrowserWindow | null): void {
         .map(entry => entry.name)
         .sort((a, b) => order.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0))
         .map(name => join(root, name))
-      return { ok: true, paths }
+      if (!versioned) return { ok: true, paths }
+      const versions: string[] = []
+      for (let i = 0; i < paths.length; i += 32) {
+        versions.push(...await Promise.all(paths.slice(i, i + 32).map(async path => {
+          const info = await stat(path)
+          return [info.size, info.mtimeMs, info.ctimeMs, info.ino].join(':')
+        })))
+      }
+      return { ok: true, paths, versions }
     } catch (error) {
       return { ok: false, paths: [], message: error instanceof Error ? error.message : String(error) }
     }

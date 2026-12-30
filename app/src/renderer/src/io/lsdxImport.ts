@@ -239,13 +239,11 @@ function rgbToHex(s: string | null | undefined, dflt = '#000000'): string {
 }
 
 /** 序列号保存值 → 前缀 + 数值起始 + 位数（"1" → 1 位，"SN-001" → 前缀 SN-、3 位）。 */
-function serialFromSaved(saved: string): { prefix: string; start: number; digits: number } {
+function serialFromSaved(saved: string): { prefix: string; start: number | string; digits: number } {
   const match = /^(.*?)(\d+)$/.exec(saved.trim())
   if (match) {
-    const value = Number(match[2])
-    if (Number.isFinite(value)) {
-      return { prefix: match[1], start: value, digits: Math.min(64, Math.max(1, match[2].length)) }
-    }
+    const value = match[2]
+    return { prefix: match[1], start: Number.isSafeInteger(Number(value)) ? Number(value) : value, digits: value.length }
   }
   const digits = saved.replace(/\D/g, '')
   return { prefix: '', start: 1, digits: Math.max(1, Math.min(64, digits.length || 1)) }
@@ -646,11 +644,9 @@ export async function importLsdx(xml: string, suggestedName?: string, options: L
       //   serealreptype   重复基准：0 = 按记录、1 = 按标签数
       //   serealreset     按标签数推进时，每条记录开始是否回到初始值：0/1
       const repeat = Math.max(1, Math.floor(num(v, 'serialrepeat', 1)))
-      if (serial.start > Number.MAX_SAFE_INTEGER) {
-        // 20 位现场序列号（如 40002006117030101022）超出 JS 安全整数，模型无法无损保存；
-        // 按固定文本导入并明确告警，避免整份模板打不开。
+      if (serial.digits > 64) {
         source = { kind: 'constant', value: savedValue }
-        warnings.push('序列号变量 ' + id + ' 的数值 ' + savedValue + ' 超出模型安全整数范围，已按固定文本导入；如需序列打印请在数据源页重新设置')
+        warnings.push('序列号变量 ' + id + ' 的数值 ' + savedValue + ' 超出 64 位，已按固定文本导入；如需序列打印请在数据源页重新设置')
       } else {
         source = {
           kind: 'serial',

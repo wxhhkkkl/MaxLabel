@@ -41,7 +41,12 @@ import { imageObject } from '../../helpers/color'
 import { randomBytes } from 'node:crypto'
 import { encryptHanxin, decryptHanxin } from '../../../src/main/hanxinCrypto'
 import { encryptedScene, previewCiphertexts } from '@/features/printing/hanxin'
-import { resolvePrintScene } from '@shared/print/scene'
+import { resolveObjectText } from '@shared/domain/datasource'
+import { serialWriteback } from '@/features/printing/serialWriteback'
+import { redactTemplateJson } from '@main/ipc/validation'
+import { advanceDocumentSerials } from '@/features/printing/printJob'
+import { snapshotImageDirectories } from '@/features/printing/imageDirectories'
+import { materializeScenePrimitive, resolvePrintScene } from '@shared/print/scene'
 import { dataCtx } from '../../helpers/factories'
 import { createPrintSnapshotPackage, buildPrintSnapshotPage } from '@shared/print/printSnapshot'
 import { fromDocJson, toMsdx } from '@/io/msdx'
@@ -127,6 +132,162 @@ beforeEach(() => {
 const tcpPrinter = printerConfig({ driver: 'tspl', port: { type: 'tcp', encoding: 'utf8', tcpHost: '127.0.0.1', tcpPort: 9100 } })
 
 describe('print pipeline safety', () => {
+  it.each([true, false])('keeps single-label driver media with border %s', async enabled => {
+    const doc = sampleDoc({ widthMm: 60, heightMm: 40, layout: { rows: 3, cols: 2, mediaType: 1, shape: 'rect',
+      rowGapMm: 1, colGapMm: 1, pageWidthMm: 210, pageHeightMm: 297, pageLeftMm: 5, pageTopMm: 10 } })
+    const { printLabel } = installWindow()
+    const d = deps(doc, printerConfig(), { printTab: tab(doc, { startLabel: 1 }) })
+    d.options.advanced.printBorder = enabled
+    await executePrint(false, d, {})
+    expect(printLabel.mock.calls[0]).toMatchObject({ 0: { widthMm: 60, heightMm: 40 } })
+  })
+
+  it('resolves filename suffixes once and advances their serials', () => {
+    const doc = sampleDoc({ objects: [imageObject({ y: 2, imgType: 'datasource', source: { kind: 'constant', value: 'pic' },
+      subSources: [{ kind: 'serial', start: 1, current: 1, step: 1, digits: 3, prefix: '' }, { kind: 'constant', value: '.png' }] })] })
+    const read = (d: LabelDoc) => {
+      const obj = materializeScenePrimitive(resolvePrintScene(d, dataCtx()).primitives[0])
+      if (obj.type !== 'image' || !obj.source) throw new Error()
+      return resolveObjectText({ ...obj, source: obj.source }, dataCtx())
+    }
+    expect(read(doc)).toBe('pic001.png')
+    expect(read(advanceDocumentSerials(doc, 2))).toBe('pic003.png')
+  })
+
+  it('rejects files overwritten after preview before submitting', async () => {
+    const { printLabel } = installWindow()
+    const doc = sampleDoc({ objects: [imageObject({ y: 2, imgType: 'directory', linkPath: 'C:/pics' })] })
+    const list = vi.fn().mockResolvedValueOnce({ ok: true, paths: ['a.png'], versions: ['1'] })
+      .mockResolvedValueOnce({ ok: true, paths: ['a.png'], versions: ['2'] })
+    Object.assign(window.maxlabel, { listDirectoryImages: list })
+    const d = deps(doc)
+    d.options.previewDirectories = await snapshotImageDirectories(doc.objects)
+    await executePrint(false, d, {})
+    expect(printLabel).not.toHaveBeenCalled()
+    expect(d.setStatus).toHaveBeenCalledWith(expect.stringContaining('重新预览'))
+  })
+
+  it('excludes failed driver batches from history', async () => {
+    installWindow(vi.fn(async () => ({ ok: false, status: 'failed' })))
+    const d = deps(sampleDoc(), printerConfig(), { logSnapshot: vi.fn() })
+    await executePrint(false, d, {})
+    expect(d.logPrint).toHaveBeenCalledWith('driver', false, undefined, expect.anything(), expect.objectContaining({ status: 'failed', sentCount: 0 }))
+    expect(d.logSnapshot).not.toHaveBeenCalled()
+  })
+
+  it('shows queue failure separately after successful submission', async () => {
+    installWindow()
+    const d = deps(sampleDoc(), printerConfig(), { logSnapshot: vi.fn().mockRejectedValue(new Error('disk full')) })
+    await executePrint(false, d, {})
+    expect(d.setStatus).toHaveBeenLastCalledWith(expect.stringContaining('disk full'))
+    expect(d.logPrint).toHaveBeenCalledTimes(1)
+  })
+
+  it('prints and reopens exact 18-digit keyboard serials', async () => {
+    installWindow()
+    const doc = sampleDoc()
+    const code = doc.objects.find(o => o.type === 'barcode')!
+    Object.assign(code.source, { initialValueSource: 'keyboard', initialValueField: 'number' })
+    const kv = { number: '123456789012345678' }
+    const d = deps(doc, printerConfig(), { printTab: tab(doc, { count: 3 }) })
+    expect(await executePrint(false, d, kv)).toBe(true)
+    const rows = vi.mocked(d.logPrint).mock.calls[0][2]!
+    expect(rows.map(row => row.split('SN-')[1])).toEqual(['123456789012345678', '123456789012345679', '123456789012345680'])
+    const next = advanceDocumentSerials(doc, 3, '', kv)
+    const saved = serialWriteback(doc, next)!(toMsdx(doc))!
+    const reopened = fromDocJson(redactTemplateJson(saved))
+    expect(reopened.objects.find(o => o.type === 'barcode')?.source).toMatchObject({ current: '123456789012345681' })
+  })
+
+  it('does not advance unprinted serials unless explicitly included', () => {
+    const doc = sampleDoc()
+    const code = doc.objects.find(o => o.type === 'barcode')!
+    code.suppressPrint = true
+    const current = (include: boolean) => advanceDocumentSerials(doc, 3, '', {}, include).objects.find(o => o.type === 'barcode')?.source
+    expect(current(false)).toMatchObject({ current: 1001 })
+    expect(current(true)).toMatchObject({ current: 1004 })
+    code.visible = false
+    expect(current(true)).toMatchObject({ current: 1001 })
+  })
+
+  it('counts distinct serial positions instead of physical copies at a boundary', async () => {
+    installWindow()
+    const doc = sampleDoc()
+    Object.assign(doc.objects.find(o => o.type === 'barcode')!.source, { serialType: 'boundary', end: 1002 })
+    const d = deps(doc, printerConfig(), { printTab: tab(doc, { count: 2, copies: 2 }) })
+    expect(await executePrint(false, d, {})).toBe(true)
+    expect(vi.mocked(d.logPrint).mock.calls[0][2]?.map(row => row.split('SN-')[1])).toEqual(['1001', '1001', '1002', '1002'])
+  })
+
+  it('rejects invalid database initials before submitting any page', async () => {
+    const { printLabel } = installWindow()
+    const doc = sampleDoc({ datasets: { ds: { name: 'ds', columns: ['id'], rows: [['123'], ['ABC']] } } })
+    Object.assign(doc.objects.find(o => o.type === 'barcode')!.source, { initialValueSource: 'database', initialValueField: 'id' })
+    const d = deps(doc, printerConfig(), { printTab: tab(doc, { count: 2, datasetName: 'ds' }) })
+    expect(await executePrint(false, d, {})).toBe(false)
+    expect(printLabel).not.toHaveBeenCalled()
+  })
+
+  it('prints the preview dataset without a second SQL query or unrelated history fields', async () => {
+    installWindow()
+    const doc = sampleDoc()
+    const previewDoc = sampleDoc({ datasets: { ds: { name: 'ds', columns: ['id', 'private'], rows: [['OLD123', 'UNPRINTED_ROW']] } } })
+    previewDoc.objects.find(o => o.type === 'barcode')!.source = { kind: 'database', dataset: 'ds', field: 'id' }
+    const logSnapshot = vi.fn()
+    const d = deps(doc, printerConfig(), { refreshAutoDb: vi.fn(), logSnapshot, printTab: tab(doc, { datasetName: 'ds' }) })
+    d.options.previewDoc = previewDoc
+    expect(await executePrint(false, d, { unused: 'UNPRINTED_KEY' })).toBe(true)
+    expect(d.refreshAutoDb).not.toHaveBeenCalled()
+    const snapshot = JSON.stringify(logSnapshot.mock.calls[0][0].snapshot)
+    expect(snapshot).toContain('OLD123')
+    expect(snapshot).not.toMatch(/UNPRINTED_ROW|UNPRINTED_KEY/)
+  })
+
+  it('requires confirmation for read-only serial jobs and never records a fictitious writeback', async () => {
+    const { printLabel } = installWindow()
+    const confirmPrintRisk = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+    const d = deps(sampleDoc(), printerConfig(), { readOnly: true, confirmPrintRisk })
+    expect(await executePrint(false, d, {})).toBe(false)
+    expect(await executePrint(false, d, {})).toBe(true)
+    expect(printLabel).toHaveBeenCalledOnce()
+    expect(d.bumpSerial).not.toHaveBeenCalled()
+    expect(printJobJournal.serialCommitted).not.toHaveBeenCalled()
+    expect(d.setStatus).toHaveBeenLastCalledWith(expect.stringContaining('重码'))
+  })
+
+  it.each([true, false])('tracks incomplete record copies and retries only the rejected batch (%s)', async retry => {
+    const { printLabel } = installWindow()
+    printLabel.mockResolvedValueOnce({ ok: true, status: 'submitted' }).mockResolvedValueOnce({ ok: false, status: 'failed' })
+    const doc = sampleDoc({ datasets: { ds: { name: 'ds', columns: ['id'], rows: [['A'], ['B'], ['C']] } } })
+    const d = deps(doc, printerConfig(), { printTab: tab(doc, { count: 2, copies: 60, datasetName: 'ds' }), confirmPrintRisk: () => retry })
+    expect(await executePrint(false, d, {})).toBe(retry)
+    expect(d.advanceRecord).toHaveBeenCalledWith('tab-1', retry ? 2 : 1, 1)
+    expect(d.bumpSerial).toHaveBeenCalledWith('tab-1', { labels: retry ? 120 : 100, records: retry ? 2 : 1 }, 1, expect.anything())
+    if (retry) expect(printLabel.mock.calls[2]).toEqual(printLabel.mock.calls[1])
+    else expect(d.setStatus).toHaveBeenLastCalledWith(expect.stringContaining('尚缺 20'))
+  })
+
+  it('does not offer to retry an uncertain batch or tell the user to print missing copies', async () => {
+    const { printLabel } = installWindow()
+    printLabel.mockResolvedValueOnce({ ok: true, status: 'submitted' }).mockResolvedValueOnce({ ok: false, status: 'unknown' })
+    const doc = sampleDoc()
+    const confirmPrintRisk = vi.fn(() => true)
+    const d = deps(doc, printerConfig(), { printTab: tab(doc, { count: 2, copies: 60 }), confirmPrintRisk })
+    expect(await executePrint(false, d, {})).toBe(false)
+    expect(confirmPrintRisk).not.toHaveBeenCalled()
+    expect(printLabel).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(d.setStatus).mock.calls.at(-1)?.[0]).not.toContain('补打')
+  })
+
+  it('tracks acknowledged slots even on partial command printing', async () => {
+    const { printCommand } = installWindow()
+    printCommand.mockResolvedValueOnce({ ok: true, status: 'submitted' }).mockResolvedValueOnce({ ok: false, status: 'failed' })
+    const doc = sampleDoc({ layout: { rows: 2, cols: 1, mediaType: 1, shape: 'rect', rowGapMm: 0, colGapMm: 0 } })
+    const d = deps(doc, tcpPrinter, { printTab: tab(doc, { count: 50, startLabel: 2 }), onPrinted: vi.fn() })
+    expect(await executePrint(false, d, {})).toBe(false)
+    expect(d.onPrinted).toHaveBeenCalledExactlyOnceWith(47)
+  })
+
   const hxId = 'abcdef0123456789'
   const hxDoc = () => normalizeDocument(sampleDoc({ objects: [{
     id: 'hx', type: 'barcode', x: 2, y: 2, w: 18, h: 18, rotation: 0, symbology: 'hanxin', showText: false,
@@ -446,6 +607,30 @@ describe('driver printing', () => {
     expect(d.bumpSerial).toHaveBeenCalledWith('tab-1', { labels: 10, records: 5 }, 1, expect.anything())
   })
 
+  it('keeps only confirmed pages when a later driver batch fails', async () => {
+    const { printLabel } = installWindow()
+    printLabel.mockResolvedValueOnce({ ok: true, status: 'submitted' }).mockResolvedValueOnce({ ok: false, status: 'failed' })
+    const doc = sampleDoc()
+    const logSnapshot = vi.fn()
+    const d = deps(doc, driver, { printTab: tab(doc, { count: 101 }), logSnapshot })
+    await expect(executePrint(false, d, {})).resolves.toBe(false)
+    expect(logSnapshot).toHaveBeenCalledOnce()
+    expect(logSnapshot.mock.calls[0][0]).toMatchObject({ status: 'partial', sentCount: 100 })
+    expect(logSnapshot.mock.calls[0][0].snapshot.data.pages).toHaveLength(100)
+  })
+
+  it('completes printing with a local summary when snapshot data exceeds the budget', async () => {
+    installWindow()
+    const doc = sampleDoc()
+    const text = doc.objects.find(o => o.type === 'text')!
+    text.source = { kind: 'constant', value: 'x'.repeat(128 * 1024) }
+    const d = deps(doc, driver, { printTab: tab(doc, { count: 70 }), logSnapshot: vi.fn() })
+    await expect(executePrint(false, d, {})).resolves.toBe(true)
+    expect(d.logPrint).toHaveBeenCalledOnce()
+    expect(d.logSnapshot).not.toHaveBeenCalled()
+    expect(d.setStatus).toHaveBeenLastCalledWith(expect.stringContaining('超过容量上限'))
+  })
+
   it('replays only the unsubmitted GDI batch and stays on Chromium', async () => {
     const { printLabel, printGdiNative } = installWindow(undefined, undefined, { nativeGdi: true })
     const failure = { ok: false, status: 'failed', retryWithChromium: true }
@@ -477,7 +662,7 @@ describe('driver printing', () => {
     const d = deps(sampleDoc(), printerConfig({ port: { type: 'driver', encoding: 'utf8' } }), { refreshRecovery })
     await expect(executePrint(false, d, {})).resolves.toBe(false)
     expect(d.bumpSerial).not.toHaveBeenCalled()
-    expect(d.logPrint).toHaveBeenCalledWith('driver', false, expect.anything(), expect.anything(), expect.objectContaining({ status: 'unknown', sentCount: 0 }))
+    expect(d.logPrint).toHaveBeenCalledWith('driver', false, undefined, expect.anything(), expect.objectContaining({ status: 'unknown', sentCount: 0 }))
     expect(d.setStatus).toHaveBeenLastCalledWith(expect.stringContaining('实际打印范围和份数待核对'))
     expect(refreshRecovery).toHaveBeenCalledOnce()
   })
@@ -580,7 +765,7 @@ describe('driver printing', () => {
     const d = deps(sampleDoc(), printerConfig({ port: { type: 'driver', encoding: 'utf8' } }))
     await executePrint(false, d, {})
 
-    expect(d.logPrint).toHaveBeenCalledWith('driver', false, expect.anything(), expect.anything(), expect.objectContaining({ status: 'failed', sentCount: 0 }))
+    expect(d.logPrint).toHaveBeenCalledWith('driver', false, undefined, expect.anything(), expect.objectContaining({ status: 'failed', sentCount: 0 }))
     expect(d.bumpSerial).not.toHaveBeenCalled()
     expect((d.setStatus as ReturnType<typeof vi.fn>).mock.calls.flat().join(' ')).toMatch(/未完成/)
   })

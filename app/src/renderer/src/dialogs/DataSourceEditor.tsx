@@ -312,7 +312,7 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
   )?.value
   const serialCustom = !serialBoundary && (customCharset || serialPresetValue === undefined)
   // 初始值的显示文本：与打印输出一致，按位数补零（001）；字符集是字母时不做补零显示。
-  const serialCurrentRaw = (curSource as { current?: number }).current ?? (curSource as { start?: number }).start ?? 1
+  const serialCurrentRaw = (curSource as { current?: number | string }).current ?? (curSource as { start?: number }).start ?? 1
   const serialNumericCharset = !serialCharset || /^\d+$/.test(serialCharset)
   const serialCurrent = serialNumericCharset
     ? wrapSerialValue(curSource as SerialSource, serialCurrentRaw)
@@ -686,7 +686,8 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
                 value={serialInitialText}
                 onChange={(e) => {
                   const raw = e.target.value.replace(/[^\d]/g, '')
-                  const n = raw === '' ? 0 : Number.parseInt(raw, 10)
+                  if (raw.length > 64) return
+                  const n = Number.isSafeInteger(Number(raw)) ? Number(raw) : BigInt(raw).toString()
                   // 输入的前导 0 决定补零位数：001 → current=1 / digits=3 → 输出 001、002、003。
                   const leadingZero = raw.length > 1 && raw.startsWith('0')
                   curOnChange({
@@ -821,7 +822,8 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
                 value={String((curSource as { start?: number }).start ?? 1)}
                 onChange={(e) => {
                   const raw = e.target.value.replace(/[^\d]/g, '')
-                  const n = raw === '' ? 0 : parseInt(raw, 10)
+                  if (raw.length > 64) return
+                  const n = Number.isSafeInteger(Number(raw)) ? Number(raw) : BigInt(raw).toString()
                   curOnChange({ ...(curSource as object), start: n, current: n, digits: Math.max(1, raw.length) } as never)
                 }}
               />
@@ -845,8 +847,8 @@ export default function DataSourceEditor({ source, datasets, connections = {}, a
                       curOnChange(rest as never)
                       return
                     }
-                    const n = Number(raw.replace(/[^\d-]/g, ''))
-                    if (!Number.isFinite(n)) return
+                    if (!/^-?\d{1,64}$/.test(raw)) return
+                    const n = Number.isSafeInteger(Number(raw)) ? Number(raw) : BigInt(raw).toString()
                     curOnChange({ ...rest, end: n } as never)
                   }}
                 />

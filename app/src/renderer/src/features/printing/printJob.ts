@@ -2,7 +2,7 @@ import type { DataCtx, DataSource, LabelDoc, LabelObject, PrinterConfig } from '
 import type { SerialAdvanceCounts } from '../../../../shared/domain/datasource'
 import { advanceSerial, resolveObjectText } from '../../types'
 import { printerNameOf } from '../../../../shared/print/engine'
-import type { ResolvedPrintScene } from '../../../../shared/print/scene'
+import { compilePrintTemplate, type ResolvedPrintScene } from '../../../../shared/print/scene'
 
 export interface DatasetView {
   name?: string
@@ -86,8 +86,9 @@ export function snapshotResolvedScene(scene: ResolvedPrintScene): string[] {
     .map(([, row]) => row.join(' | '))
 }
 
-function advanceObject(object: LabelObject, count: number | SerialAdvanceCounts, ctx: Pick<DataCtx, 'activeDataset' | 'datasets'>): LabelObject {
-  if (object.type === 'group') return { ...object, children: object.children.map((child) => advanceObject(child, count, ctx)) }
+function advanceObject(object: LabelObject, printed: Set<string>, count: number | SerialAdvanceCounts, ctx: Pick<DataCtx, 'activeDataset' | 'datasets'>): LabelObject {
+  if (object.type === 'group') return { ...object, children: object.children.map((child) => advanceObject(child, printed, count, ctx)) }
+  if (!printed.has(object.id)) return object
   if (object.type === 'text' || object.type === 'barcode' || object.type === 'rfid') {
     return {
       ...object,
@@ -95,7 +96,10 @@ function advanceObject(object: LabelObject, count: number | SerialAdvanceCounts,
       ...(object.subSources ? { subSources: object.subSources.map((source: DataSource) => advanceSerial(source, count, ctx)) } : {})
     }
   }
-  if (object.type === 'image' && object.source) return { ...object, source: advanceSerial(object.source, count, ctx) }
+  if (object.type === 'image' && object.source) return {
+    ...object, source: advanceSerial(object.source, count, ctx),
+    ...(object.subSources ? { subSources: object.subSources.map(s => advanceSerial(s, count, ctx)) } : {})
+  }
   return object
 }
 
@@ -127,9 +131,10 @@ export function persistPrintedKeyboardHints(doc: LabelDoc, values: Record<string
   return objects.some((object, index) => object !== doc.objects[index]) ? { ...doc, objects } : doc
 }
 
-export function advanceDocumentSerials(doc: LabelDoc, count: number | SerialAdvanceCounts, datasetName?: string, keyboardValues?: Record<string, string>): LabelDoc {
+export function advanceDocumentSerials(doc: LabelDoc, count: number | SerialAdvanceCounts, datasetName?: string, keyboardValues?: Record<string, string>, includeSuppressed = false): LabelDoc {
+  const printed = new Set(compilePrintTemplate(doc, { includeSuppressed }).map(item => item.id))
   const ctx = { activeDataset: activeDatasetView(doc, datasetName).name, datasets: doc.datasets ?? {}, ...(keyboardValues ? { keyboardValues } : {}) }
-  return { ...doc, objects: doc.objects.map((object) => advanceObject(object, count, ctx)) }
+  return { ...doc, objects: doc.objects.map((object) => advanceObject(object, printed, count, ctx)) }
 }
 
 /** Keep committed print progress when restoring an older design snapshot. */
@@ -152,7 +157,10 @@ export function serialProgressRebaser(committed: LabelDoc): (snapshot: LabelDoc)
       return { ...object, source: source(object.source, latest.source),
         ...(object.subSources ? { subSources: object.subSources.map((item, index) => source(item, 'subSources' in latest ? latest.subSources?.[index] : undefined)) } : {}) }
     }
-    if (object.type === 'image' && object.source) return { ...object, source: source(object.source, latest.source) }
+    if (object.type === 'image' && object.source) return {
+      ...object, source: source(object.source, latest.source),
+      ...(object.subSources ? { subSources: object.subSources.map((s, i) => source(s, 'subSources' in latest ? latest.subSources?.[i] : undefined)) } : {})
+    }
     return object
   }
   return (snapshot) => ({ ...snapshot, objects: snapshot.objects.map(restore) })

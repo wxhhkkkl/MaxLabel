@@ -12,6 +12,7 @@ export interface MallTokens {
 }
 
 interface StoredCredential {
+  tenantId?: number
   tokens?: MallTokens
   member?: MallMember | null
   deviceId?: string
@@ -23,6 +24,7 @@ interface CredentialStore {
 }
 
 export interface MallCredential {
+  tenantId?: number
   tokens: MallTokens
   member: MallMember | null
   deviceId: string
@@ -63,6 +65,7 @@ export async function readMallCredential(baseUrl: string): Promise<MallCredentia
   const stored = decode((await loadStore()).entries[normalizedBase(baseUrl)])
   if (!stored || !validTokens(stored.tokens)) return null
   return {
+    ...(stored.tenantId ? { tenantId: stored.tenantId } : {}),
     tokens: stored.tokens,
     member: stored.member ?? null,
     deviceId: typeof stored.deviceId === 'string' ? stored.deviceId : '',
@@ -74,7 +77,8 @@ export async function saveMallCredential(
   baseUrl: string,
   tokens: MallTokens,
   member: MallMember | null,
-  expected?: MallTokens
+  expected?: MallTokens,
+  tenantId?: number
 ): Promise<void> {
   await updateSecureJson(FILE, { entries: {} }, CORRUPT, (store: CredentialStore) => {
     const key = normalizedBase(baseUrl)
@@ -83,6 +87,7 @@ export async function saveMallCredential(
     const deviceId = existing?.deviceId || randomUUID()
     try {
       store.entries[key] = encryptSecureText(JSON.stringify({
+        tenantId: tenantId ?? existing?.tenantId,
         tokens,
         member,
         deviceId,

@@ -1,5 +1,20 @@
 /** 随模板保存的高级打印选项（原版 print_dlg_dbs 一组）。 */
+export interface BorderSettings {
+  strokeMm?: number
+  insetMm?: number
+  shape?: 'label' | 'rect' | 'ellipse'
+  fitPrintable?: boolean
+}
+export function borderSettings(value?: BorderSettings): Required<BorderSettings> {
+  return {
+    strokeMm: Number.isFinite(value?.strokeMm) ? Math.max(0.05, Math.min(3, value!.strokeMm!)) : 0.25,
+    insetMm: Number.isFinite(value?.insetMm) ? Math.max(0, Math.min(50, value!.insetMm!)) : 0.5,
+    shape: value?.shape === 'rect' || value?.shape === 'ellipse' ? value.shape : 'label',
+    fitPrintable: value?.fitPrintable === true
+  }
+}
 export interface PrintAdvancedSettings {
+  border?: BorderSettings
   autoCount: boolean
   copyField: boolean
   copyFieldName: string
@@ -46,6 +61,7 @@ export function normalizePrintAdvanced(value: unknown): PrintAdvancedSettings | 
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const raw = value as Record<string, unknown>
   const next: PrintAdvancedSettings = { ...DEFAULT_PRINT_ADVANCED }
+  if (raw.border && typeof raw.border === 'object') next.border = borderSettings(raw.border)
   for (const key of BOOLEAN_KEYS) {
     // 「打印标签边框」按产品要求不记忆：旧配置/模板里即使存了 true 也始终从 false 开始，
     // 用户要加边框需在本次打印对话框里重新勾选（勾选仍对当前打印生效）。

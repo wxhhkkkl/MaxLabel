@@ -90,7 +90,7 @@ describe('print snapshot capture', () => {
       { objectId: 'code', kind: 'barcode', value: 'A-1' }
     ])
     expect(labels[1].primitives[1]).toMatchObject({ objectId: 'code', value: 'B-2' })
-    expect(labels[1].context?.recordRow).toEqual(['B-2'])
+    expect(labels[1].context?.recordRow).toBeUndefined()
   })
 
   it('does not capture snapshot for test prints', async () => {

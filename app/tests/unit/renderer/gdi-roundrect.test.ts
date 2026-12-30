@@ -4,7 +4,9 @@ import type { RectObj } from '@shared/domain/objects'
 import type { ResolvedPrintScene } from '@shared/print/scene'
 import { buildGdiPrintJob, rectOp } from '@/print/gdiJob'
 import { prepareDocumentForPrint, printLayoutOf } from '@shared/print/layout'
-import { resolvePrintPageScene } from '@shared/print/scene'
+import { fitBorders } from '@/features/printing/printBorder'
+import { buildPrintPlan } from '@shared/print/plan'
+import { resolvePrintPlanPageScene, resolvePrintPageScene } from '@shared/print/scene'
 import { dataCtx, printerConfig } from '../../helpers/factories'
 
 function rect(overrides: Partial<RectObj> = {}): RectObj {
@@ -108,15 +110,31 @@ describe('GDI 圆角矩形（打印标签边框）', () => {
     const scene = resolvePrintPageScene(prepared, dataCtx(), printLayoutOf(prepared, prepared.layout))
     expect(scene.primitives.map((item) => item.object.id)).toEqual(expect.arrayContaining(['text', '__print-border']))
     const border = scene.primitives.find((item) => item.object.id === '__print-border')!
-    // 边框跟随左空 1 + 微调 Y 2；四边只内缩 0.2。
+    // 边框跟随左空 1 + 微调 Y 2；外沿内缩 0.5。
     const op = rectOp(border.object as RectObj)
     if (!op || op.kind !== 'rect') throw new Error('expected a native rect op')
-    expect(op).toMatchObject({ xMm: 1.2, yMm: 2.2, filled: false, radiusMm: expect.any(Number) })
-    expect(op.wMm).toBeCloseTo(59.6)
-    expect(op.hMm).toBeCloseTo(39.6)
+    expect(op).toMatchObject({ xMm: 1.625, yMm: 2.625, filled: false, radiusMm: expect.any(Number) })
+    expect(op.wMm).toBeCloseTo(58.75)
+    expect(op.hMm).toBeCloseTo(38.75)
   })
 
-  it('GDI 作业把单联打印边框标记为按可打印区域重新定位', async () => {
+  it('keeps a single last-page border inside its cell and fits only clipped edges', async () => {
+    const layout = { shape: 'rect' as const, rows: 3, cols: 2, rowGapMm: 1, colGapMm: 1, mediaType: 1 as const, pageWidthMm: 210, pageHeightMm: 297 }
+    const doc = prepareDocumentForPrint({ version: 3, name: 'A4', widthMm: 60, heightMm: 40, objects: [], layout }, { printBorder: true })
+    const plan = buildPrintPlan({ test: false, requestedCount: 7, recordStart: 0, cellsPerPage: 6, defaultCopies: 1 })
+    const scene = resolvePrintPlanPageScene(doc, dataCtx(), layout, plan.pages[1])
+    const area = { x: 3, y: 2, w: 204, h: 293 }
+    const warnings: string[] = []
+    expect(fitBorders(scene, area, {}, 254, m => warnings.push(m)).primitives[0].object.x).toBeCloseTo(0.625)
+    expect(warnings).toHaveLength(1)
+    const fitted = fitBorders(scene, area, { fitPrintable: true }, 254)
+    const job = await buildGdiPrintJob([{ scene: fitted, copies: 1 }], printerConfig({ printerName: 'A4' }), { widthMm: 210, heightMm: 297 })
+    expect(job.pages[0].ops).toHaveLength(1)
+    expect(job.pages[0].ops[0]).toMatchObject({ kind: 'rect', xMm: 3.625, yMm: 2.625, wMm: 55.75, hMm: 36.75 })
+    expect(job.pages[0].ops[0]).not.toHaveProperty('printBorder')
+  })
+
+  it('GDI 保留单联边框坐标和微调，不重画整页', async () => {
     const doc: LabelDoc = {
       version: 2,
       name: 'BTP',
@@ -135,8 +153,8 @@ describe('GDI 圆角矩形（打印标签边框）', () => {
     const prepared = prepareDocumentForPrint(doc, { printBorder: true })
     const scene = resolvePrintPageScene(prepared, dataCtx(), printLayoutOf(prepared, prepared.layout))
     const job = await buildGdiPrintJob([{ scene, copies: 1 }], printerConfig({ printerName: 'BTP-L630(U)1', dpi: 203 }), { widthMm: 60, heightMm: 40 })
-    expect(job.pages[0].ops.find((item) => item.kind === 'rect' && item.printBorder)).toMatchObject({
-      kind: 'rect', printBorder: true, insetMm: 0.2, radiusMm: expect.any(Number)
+    expect(job.pages[0].ops.find((item) => item.kind === 'rect')).toMatchObject({
+      kind: 'rect', xMm: 1.625, yMm: 2.425, wMm: 58.75, radiusMm: expect.any(Number)
     })
   })
 })

@@ -165,6 +165,8 @@ function openMallStore(options: AppOptions, onError?: (message: string) => void,
 }
 
 interface PrintSelection {
+  previewDoc?: LabelDoc
+  previewDirectories?: import('./features/printing/imageDirectories').DirectoryManifest
   recordIndices?: number[]
   firstCopies?: number
 }
@@ -247,6 +249,21 @@ export default function App() {
   /** 云端登录账号；用于程序标题栏的「登录状态」分段（帮助 interface_interface.html 元素 1）。 */
   const [cloudEmail, setCloudEmail] = useState<string | null>(null)
   const [mallMember, setMallMember] = useState<MallMember | null>(null)
+  const [syncCounts, setSyncCounts] = useState({ pending: 0, failed: 0 })
+  useEffect(() => {
+    setSyncCounts({ pending: 0, failed: 0 })
+    if (!mallMember || !options.mallBaseUrl || !window.maxlabel.printSnapshotStatus) return
+    let active = true
+    const refresh = () => {
+      void window.maxlabel.printSnapshotStatus({ baseUrl: options.mallBaseUrl, tenantId: options.mallTenantId })
+        .then(counts => { if (active) setSyncCounts(counts) }).catch(() => undefined)
+    }
+    refresh()
+    const timer = setInterval(refresh, 15000)
+    return () => { active = false; clearInterval(timer) }
+  }, [mallMember?.userId, options.mallBaseUrl, options.mallTenantId])
+  const syncNotice = syncCounts.pending ? tr(syncCounts.failed ? 'print.status.syncRetry' : 'print.status.syncPending',
+    { count: syncCounts.pending, failed: syncCounts.failed }) : ''
   /** 「购买/续费」先登录时记住意图，登录完成后继续进入购买页。 */
   const [pendingMallPurchase, setPendingMallPurchase] = useState(false)
   // 登录弹窗以外的方式关闭（例如被其它弹窗替换）时，清掉未完成的购买意图。
@@ -1760,7 +1777,8 @@ export default function App() {
       setPreviewUrl,
       setBusy,
       setStatus,
-      onPrintRequested: () => printFromPreviewRef.current(previewTab, { firstCopies, recordIndices }),
+      refreshForPreview: signal => refreshAutoDb(doc, previewTab.key, previewTab.revision, signal, { previewOnly: true }),
+      onPrintRequested: (previewDoc, previewDirectories) => printFromPreviewRef.current(previewTab, { firstCopies, recordIndices, previewDoc, previewDirectories }),
       language: options.language
     })
     activeOperationRef.current = operation
@@ -1780,7 +1798,7 @@ export default function App() {
       if (!target || target.revision !== expectedRevision) {
         return { ok: false, message: tr('status.templateModified') }
       }
-      const next = advanceDocumentSerials(target.doc, cnt, target.datasetName, printKeyboardValuesRef.current)
+      const next = advanceDocumentSerials(target.doc, cnt, target.datasetName, printKeyboardValuesRef.current, options.printNonPrintable)
       const merge = serialWriteback(target.doc, next)
       if (!merge) return { ok: true }
       patchDocument(tabKey, () => next, { bypassElementRestriction: true })
@@ -1805,7 +1823,7 @@ export default function App() {
         return { ok: false, message: localizedError(error) }
       }
     }),
-    [patchDocument, patchTab, rebaseHistory, tabsRef, tr]
+    [patchDocument, patchTab, rebaseHistory, tabsRef, tr, options.printNonPrintable, options.language]
   )
 
   /** 打印成功后推进数据库当前记录：只改标签页光标，画布随 recordIdx 重新渲染。 */
@@ -1831,14 +1849,16 @@ export default function App() {
   )
 
   const logSnapshot = useCallback<NonNullable<PrintExecutionDeps['logSnapshot']>>(async (report) => {
-    if (!options.mallBaseUrl) return
+    if (!options.mallBaseUrl || !mallMember) return
     const { snapshot, ...record } = report
-    await window.maxlabel.enqueuePrintSnapshot({
+    const result = await window.maxlabel.enqueuePrintSnapshot({
+      memberId: mallMember.userId,
       record,
       snapshot,
       mall: { baseUrl: options.mallBaseUrl, tenantId: options.mallTenantId, enabled: true }
     })
-  }, [options.mallBaseUrl, options.mallTenantId])
+    if (!result.ok || !result.queued) throw new Error(result.error || tr('print.status.snapshotNotQueued'))
+  }, [options.mallBaseUrl, options.mallTenantId, tr, mallMember?.userId])
 
   const {
     refreshAutoDb,
@@ -1904,6 +1924,8 @@ export default function App() {
       confirmBarcodePreflight,
       askFirstCopies,
       // 只读状态允许打印，但不得推进序列号或触发自动保存。
+      readOnly: !entitlement.editable,
+      confirmPrintRisk: message => window.confirm(message),
       bumpSerial: serialBumpFor(entitlement, bumpSerial),
       advanceRecord,
       onPrinted: (physicalCount) => {
@@ -1915,7 +1937,7 @@ export default function App() {
         patchTab(printTab.key, (tab) => tab.startLabel === next ? tab : { ...tab, startLabel: next })
       },
       logPrint,
-      logSnapshot,
+      logSnapshot: options.syncPrintHistory !== false && options.mallBaseUrl && mallMember ? logSnapshot : undefined,
       refreshRecovery: refreshPrintRecovery,
       setBusy,
       setStatus,
@@ -2133,7 +2155,7 @@ export default function App() {
       allowScript,
       includeSuppressed: options.printNonPrintable,
       autoRotateOutput: options.autoRotateOutput,
-      printBorder: dbAdv.printBorder === true,
+      printBorder: dbAdv.printBorder === true, border: dbAdv.border,
       tabsRef,
       setBusy,
       setStatus,
@@ -2707,7 +2729,7 @@ export default function App() {
 
       {showStatusBar && (
         <StatusBar
-          status={status}
+          status={syncNotice ? [status, syncNotice].filter(Boolean).join(' · ') : status}
           printerLabel={isStart ? tr('status.printer') : printPrinterInfo.label}
           labelSpec={isStart || !activeDoc ? tr('status.paper') : labelSpecOf(activeDoc, options.language)}
           dbStatus={isStart ? tr('status.database') : dbStatus}

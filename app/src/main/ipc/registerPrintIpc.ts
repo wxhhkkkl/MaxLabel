@@ -1,4 +1,4 @@
-import { currentWindowsQueue } from '../printing/windowsPrintWorker'
+import { currentWindowsQueue, printableArea } from '../printing/windowsPrintWorker'
 import { app, BrowserWindow, dialog, ipcMain as electronIpcMain, type WebContents } from 'electron'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'crypto'
@@ -286,6 +286,7 @@ export function registerPrintIpc(getWindow: () => BrowserWindow | null): void {
     try { return await sendCommand(data, payload.port, controller.signal) }
     finally { if (activePrintJobs.get(jobId) === active) activePrintJobs.delete(jobId) }
   })
+  ipcMain.handle(IPC_CHANNELS.printableArea, (_event, name, width, height) => printableArea(name, width, height))
   ipcMain.handle('printers:list', async (event, mode?: unknown) => {
     // Match the default shown in the list to the queue used for submission. Never
     // substitute an arbitrary queue when Windows cannot identify a default.

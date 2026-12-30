@@ -35,6 +35,7 @@ const api: MaxLabelAPI = {
     }
   },
   printCommand: (payload, jobId, receipt) => ipcRenderer.invoke(IPC_CHANNELS.printCommand, payload, jobId, receipt),
+  printableArea: (name, width, height) => ipcRenderer.invoke(IPC_CHANNELS.printableArea, name, width, height),
   printGdiNative: (payload, jobId, receipt) => ipcRenderer.invoke(IPC_CHANNELS.printGdi, payload, jobId, receipt),
   stagePrintCommand: (jobId, batch) => ipcRenderer.invoke(IPC_CHANNELS.printStage, jobId, batch),
   printRecovery: (reviewedIds) => ipcRenderer.invoke(IPC_CHANNELS.printRecovery, reviewedIds),
@@ -114,10 +115,11 @@ const api: MaxLabelAPI = {
   },
   logPrint: (payload: Parameters<MaxLabelAPI['logPrint']>[0]) =>
     ipcRenderer.invoke(IPC_CHANNELS.logPrint, payload),
+  printSnapshotStatus: (context) => ipcRenderer.invoke(IPC_CHANNELS.printSnapshotStatus, context),
   enqueuePrintSnapshot: (payload: Parameters<MaxLabelAPI['enqueuePrintSnapshot']>[0]) =>
     ipcRenderer.invoke(IPC_CHANNELS.printSnapshotEnqueue, payload),
   listPrintLogs: () => ipcRenderer.invoke(IPC_CHANNELS.logList),
-  listDirectoryImages: (directory: string) => ipcRenderer.invoke(IPC_CHANNELS.imageListDirectory, directory),
+  listDirectoryImages: (directory: string, versioned?: boolean) => ipcRenderer.invoke(IPC_CHANNELS.imageListDirectory, directory, versioned),
   readImage: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.imageRead, filePath),
   readPdfFile: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.pdfRead, filePath),
   readDatasetSource: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.datasetReadSource, filePath),

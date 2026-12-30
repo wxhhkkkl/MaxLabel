@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { gunzipSync } from 'node:zlib'
+import { gunzipSync, gzipSync } from 'node:zlib'
 import { mkdtempSync, readdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -27,6 +27,7 @@ import { readMallCredential, readMallDeviceId } from '@main/mallCredentials'
 import { withMallToken } from '@main/mallAuth'
 import { uploadMallPrintSnapshot } from '@main/mallRepository'
 import {
+  printOutboxStatus,
   collectSnapshotAssets,
   enqueuePrintSnapshot,
   flushPrintOutbox,
@@ -83,6 +84,7 @@ function payload(mall = { baseUrl: 'https://mall.test', tenantId: 162, enabled: 
       printer: 'Zebra',
       labelHeightMm: 40
     },
+    memberId: 7,
     snapshot: snapshot(),
     mall
   }
@@ -122,10 +124,12 @@ describe('print outbox', () => {
     await flushPrintOutbox()
     const items = readdirSync(dir).filter((name) => !name.includes('.tmp-'))
     expect(items).toHaveLength(1)
+    expect(await printOutboxStatus(payload().mall)).toEqual({ pending: 1, failed: 1 })
     resetRetryDelay()
 
     upload.mockResolvedValue(99)
     await flushPrintOutbox()
+    expect(await printOutboxStatus(payload().mall)).toEqual({ pending: 0, failed: 0 })
     expect(upload).toHaveBeenCalledTimes(2)
     const [context, token, args] = upload.mock.calls[1]
     expect(context).toEqual({ baseUrl: 'https://mall.test', tenantId: 162 })
@@ -145,6 +149,34 @@ describe('print outbox', () => {
     expect(template.version).toBe(1)
     expect(data.pages[0].labels[0].primitives[0].value).toBe('实际值')
     expect(readdirSync(dir).filter((name) => !name.includes('.tmp-'))).toHaveLength(0)
+  })
+
+  it('rejects enqueue if the member changed during printing', async () => {
+    expect(await enqueuePrintSnapshot({ ...payload(), memberId: 8 })).toMatchObject({ ok: false })
+    expect(readdirSync(dir)).toHaveLength(0)
+  })
+
+  it('strips raw inputs from an older offline record before retrying it', async () => {
+    upload.mockRejectedValueOnce(new Error('offline'))
+    await enqueuePrintSnapshot(payload())
+    await flushPrintOutbox()
+    const item = join(dir, readdirSync(dir)[0])
+    const path = join(item, 'meta.json')
+    const meta = JSON.parse(readFileSync(path, 'utf8'))
+    delete meta.sanitized
+    meta.nextAttemptAt = 0
+    writeFileSync(path, JSON.stringify(meta))
+    const legacy = snapshot().data
+    legacy.pages[0].labels[0].context = { recordRow: ['PRIVATE_ROW'], keyboardValues: { name: 'PRIVATE_KEY' } }
+    writeFileSync(join(item, 'data.json.gz'), gzipSync(JSON.stringify(legacy)))
+    upload.mockResolvedValue(1)
+    await flushPrintOutbox()
+    const args = upload.mock.calls[1][2]
+    const data = gunzipSync(args.dataGz).toString()
+    expect(data).not.toContain('PRIVATE_')
+    expect(data).toContain('实际值')
+    expect(args.meta.dataUncompressedBytes).toBe(Buffer.byteLength(data))
+    expect(existsSync(item)).toBe(false)
   })
 
   it('only uploads records bound to the currently logged-in member', async () => {
@@ -176,6 +208,37 @@ describe('print outbox', () => {
     expect(await enqueuePrintSnapshot(payload())).toEqual({ ok: true, queued: false })
     expect(readdirSync(dir)).toHaveLength(0)
     expect(await enqueuePrintSnapshot(payload({ baseUrl: 'https://mall.test', tenantId: 162, enabled: false }))).toEqual({ ok: true, queued: false })
+  })
+
+  it('captures a repeated directory image only once', async () => {
+    const path = join(dir, 'image.png')
+    writeFileSync(path, Buffer.alloc(1024 * 96))
+    const s = snapshot()
+    s.template.renderObjects = [{ id: 'p', type: 'image', src: '', x: 0, y: 0, w: 10, h: 10,
+      rotation: 0, imgType: 'directory', linkPath: dir }]
+    s.data.pages[0].labels = Array.from({ length: 100 }, (_, i) => ({ ...s.data.pages[0].labels[0],
+      labelIndex: i + 1, primitives: [{ kind: 'image', objectId: 'p', sourceValue: path }] }))
+    const data = await collectSnapshotAssets(s)
+    expect(data.assets?.['obj:p']).toBeTruthy()
+    expect(JSON.stringify(data.assets).length).toBeLessThan(140000)
+  })
+
+  it('preserves v1 label keys and order for alternating images on upload', async () => {
+    const job = payload()
+    const paths = ['a.png', 'b.png'].map(file => join(dir, file))
+    paths.forEach((file, i) => writeFileSync(file, Buffer.from([i])))
+    job.snapshot.template.renderObjects = [{ id: 'p', type: 'image', src: '', x: 0, y: 0, w: 10, h: 10,
+      rotation: 0, imgType: 'directory', linkPath: dir }]
+    const page = job.snapshot.data.pages[0]
+    page.labels = [0, 1, 0].map((index, i) => ({ ...page.labels[0], labelIndex: i + 1,
+      primitives: [{ kind: 'image', objectId: 'p', sourceValue: paths[index] }] }))
+    upload.mockResolvedValue(99)
+    await enqueuePrintSnapshot(job)
+    await flushPrintOutbox()
+    const template = JSON.parse(gunzipSync(upload.mock.calls[0][2].templateGz).toString('utf8'))
+    expect(template.assets).toEqual({ 'obj:p:1': 'data:image/png;base64,AA==',
+      'obj:p:2': 'data:image/png;base64,AQ==', 'obj:p:3': 'data:image/png;base64,AA==' })
+    expect(template.assetRefs).toBeUndefined()
   })
 
   it('collects linked image assets into the template snapshot', async () => {

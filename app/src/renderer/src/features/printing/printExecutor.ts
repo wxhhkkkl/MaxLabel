@@ -1,3 +1,5 @@
+import { printerCapabilities } from '../../../../shared/print/capabilities'
+import { borderArea, fitBorders } from './printBorder'
 import { encryptedJob, encryptedScene, takeCiphertexts } from './hanxin'
 import { snapshotImageDirectories } from './imageDirectories'
 import { compilePrintTemplate, resolvePrintJob } from '../../../../shared/print/scene'
@@ -49,6 +51,7 @@ export interface PrintAdvancedOptions {
   rotate180?: boolean
   /** 打印对话框「打印标签边框」：按标签形状给每枚标签加一圈线框。 */
   printBorder?: boolean
+  border?: import('../../../../shared/domain/printSettings').BorderSettings
 }
 
 export interface PrintProgress {
@@ -59,6 +62,7 @@ export interface PrintProgress {
 }
 
 export interface PrintExecutionOptions {
+  previewDoc?: LabelDoc
   allowScript: boolean
   printNonPrintable: boolean
   autoRotateOutput: boolean
@@ -67,12 +71,15 @@ export interface PrintExecutionOptions {
   /** 0-based dataset row indexes selected in the print dialog (unknown/undefined = all/current behavior). */
   recordIndices?: number[]
   /** Confirmed for this preview only. */
+  previewDirectories?: import('./imageDirectories').DirectoryManifest
   firstCopies?: number
   /** Electronic-scale auto-print: one stable reading prints exactly one logical label. */
   singleLogicalLabel?: boolean
 }
 
 export interface PrintExecutionDeps {
+  readOnly?: boolean
+  confirmPrintRisk?: (message: string) => boolean
   refreshRecovery?: () => Promise<void>
   resolvePrinter?: (signal?: AbortSignal) => Promise<PrinterConfig>
   sourceDoc: LabelDoc
@@ -181,11 +188,28 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
   let sentLabelCount = 0
   let sentLogicalCount = 0
   // 物理标签数不再等于逻辑记录数（拷贝会铺成多个 cell），用 logicalIndex 去重统计记录数。
-  let printDoc = sourceDoc
+  let printDoc = options.previewDoc ?? sourceDoc
   let shouldUpdateSerial = options.advanced.updateSerial
   let resolvedSnapshots = new PrintLogSnapshot()
   let logWriteFailed = false
-  let snapshotPages: PrintSnapshotPage[] = []
+  const snapshotPages: PrintSnapshotPage[] = []
+  let snapshotBytes = 0
+  let snapshotWarning = ''
+  // Applies to all batches together, including command batches staged before submission.
+  function capturePage(target: PrintSnapshotPage[], scene: import('../../../../shared/print/scene').ResolvedPrintScene, page: PrintPlanPage) {
+    if (!snapshotDoc || snapshotWarning) return
+    try {
+      const entry = buildPrintSnapshotPage(scene, page.pageIndex, snapshotCompiledById, page)
+      snapshotBytes += encodedBytes(JSON.stringify(entry)) + 1
+      if (snapshotBytes > 8 * 1024 * 1024) {
+        snapshotWarning = tr('print.status.snapshotLimit')
+        return
+      }
+      target.push(entry)
+    } catch {
+      snapshotWarning = tr('print.status.snapshotFailed')
+    }
+  }
   let snapshotDoc: LabelDoc | undefined
   let snapshotRenderObjects: LabelObject[] = []
   let snapshotCompiledById = new Map<string, LabelObject>()
@@ -194,7 +218,7 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
   const reportQualityWarning = (message: string) => sceneWarnings.add(localizeErrorText(deps.language ?? 'zh-CN', message))
   let plannedSummary = { logicalLabelCount: printTab.count, physicalLabelCount: 0 }
   const journalId = jobId ?? `local-${jobNow}`
-  const submit = async (send: () => Promise<PrintTransportResult>): Promise<PrintTransportResult> => {
+  const sendOnce = async (send: () => Promise<PrintTransportResult>): Promise<PrintTransportResult> => {
     journaledSubmission = true
     submissionPending = true
     try {
@@ -204,6 +228,18 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
     } catch (error) {
       return { ok: false, status: 'unknown', message: error instanceof Error ? error.message : String(error) }
     }
+  }
+  // Only a definite rejection may be retried. Keep the original batch and receipt.
+  const submit = async (send: () => Promise<PrintTransportResult>) => {
+    let result = await sendOnce(send)
+    while (!test && !signal?.aborted && sentLabelCount > 0 && !result.ok && !result.canceled &&
+      result.status === 'failed' && !('retryWithChromium' in result && result.retryWithChromium) &&
+      deps.confirmPrintRisk?.(tr('print.status.retryBatch', { sent: sentLabelCount,
+        left: plannedSummary.physicalLabelCount - sentLabelCount, message: result.message ?? tr('print.status.unknown') }))) {
+      assertPrintActive(signal)
+      result = await sendOnce(send)
+    }
+    return result
   }
   let journalStarted = false
   const startJournal = (mode: 'driver' | 'command', plan: { logicalLabelCount: number; physicalLabelCount: number; physicalPageCount: number }) => {
@@ -225,7 +261,7 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
     } catch {
       logWriteFailed = true
     }
-    if (!deps.logSnapshot || !snapshotDoc) return
+    if (!deps.logSnapshot || !snapshotDoc || !sentCount || snapshotWarning) return
     try {
       const summary = printSummary(plannedSummary, printTab.copies)
       const snapshot = createPrintSnapshotPackage({
@@ -247,15 +283,16 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
         labelHeightMm: printDoc.heightMm,
         snapshot
       }
-      void Promise.resolve(deps.logSnapshot(report)).catch(() => undefined)
-    } catch {
-      // 快照失败不影响打印结果。
+      await deps.logSnapshot(report)
+    } catch (error) {
+      snapshotWarning = tr('print.status.snapshotFailed') + (error instanceof Error ? ' · ' + error.message : '')
     }
   }
-  const reportTerminal = (message: string) => deps.setStatus(message + (logWriteFailed ? ' · ' + tr('print.status.logWriteFailed') : ''))
+  const reportTerminal = (message: string) => deps.setStatus(message + partialNotice + (snapshotWarning ? ' · ' + snapshotWarning : '') + (logWriteFailed ? ' · ' + tr('print.status.logWriteFailed') : ''))
   let serialResult: { ok: boolean; message?: string } | undefined
   /** 已发送计划里的记录信息，用于打印后推进数据库当前记录。 */
-  let recordCursor: { records: ReadonlyArray<{ recordIndex: number }>; datasetCount: number; recordsPerLabel: number } | undefined
+  let partialNotice = ''
+  let recordCursor: { records: ReadonlyArray<{ recordIndex: number; copies: number }>; datasetCount: number; recordsPerLabel: number } | undefined
   let recordAdvanceCommitted = false
   const commitKnownRecordAdvance = async (): Promise<void> => {
     if (test || recordAdvanceCommitted || sentLogicalCount <= 0 || !recordCursor || recordCursor.datasetCount <= 0) return
@@ -273,6 +310,25 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
     }
   }
   const commitKnownSerials = async (): Promise<{ ok: boolean; message?: string }> => {
+    if (!test && recordCursor && sentLabelCount > 0 && sentLabelCount < plannedSummary.physicalLabelCount) {
+      let left = sentLabelCount
+      let complete = 0
+      for (const record of recordCursor.records) {
+        if (left < record.copies) {
+          if (left > 0) {
+            if (!submissionPending) partialNotice = ' · ' + tr('print.status.partialCopies', { row: record.recordIndex + 1, sent: left, left: record.copies - left })
+            if (!recordAdvanceCommitted && recordCursor.datasetCount > 0) {
+              recordAdvanceCommitted = true
+              await deps.advanceRecord?.(printTabKey, record.recordIndex, printRevision).catch(() => {})
+            }
+          }
+          break
+        }
+        left -= record.copies
+        complete++
+      }
+      sentLogicalCount = complete
+    }
     await commitKnownRecordAdvance()
     if (test || !shouldUpdateSerial || sentLogicalCount <= 0) return { ok: true }
     if (serialResult) return serialResult
@@ -336,7 +392,7 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       template: printPath?.slice(0, 4096),
       printer: [printer.printerName, endpoint ?? (port.type === 'driver' ? '' : port.type)].filter(Boolean).join(' · ').slice(0, 4096) || undefined
     }
-    if (!test) {
+    if (!test && !options.previewDoc) {
       const refreshed = await deps.refreshAutoDb(sourceDoc, printTabKey, printRevision, signal)
       assertPrintActive(signal)
       if (refreshed.error) {
@@ -346,25 +402,39 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       if (refreshed.revision !== undefined) printRevision = refreshed.revision
       printDoc = refreshed.doc ?? sourceDoc
     }
+    const borderDpi = printerCapabilities(printer).coordinateDpi
     printDoc = prepareDocumentForPrint(printDoc, {
       autoRotateOutput: options.autoRotateOutput,
       rotate180: options.advanced.rotate180,
-      printBorder: options.advanced.printBorder === true
+      printBorder: options.advanced.printBorder === true, border: options.advanced.border, dpi: borderDpi
     })
-    const keyboardInputError = findSerialKeyboardInputError(printDoc, keyboardValues)
+    const compiled = compilePrintTemplate(printDoc, { includeSuppressed: options.printNonPrintable })
+    const printableDoc = { ...printDoc, objects: compiled }
+    const keyboardInputError = findSerialKeyboardInputError(printableDoc, keyboardValues)
     if (keyboardInputError) {
       deps.setStatus(keyboardInputError)
       return false
     }
-    // 初始值来源=键盘输入的序列号：打印后始终回写键盘输入值之后的初始值（不依赖「打印后更新变量数据」勾选）。
-    shouldUpdateSerial = options.advanced.updateSerial || hasKeyboardInitialSerial(printDoc)
+    // A read-only job may print after confirmation, but must not acknowledge a serial writeback.
+    const hasSerial = compiled.some(o => 'source' in o &&
+      [o.source, ...(o.subSources ?? [])].some(s => s?.kind === 'serial'))
+    if (deps.readOnly && !test && hasSerial) {
+      const warning = tr('print.status.readOnlySerial')
+      if (options.singleLogicalLabel || !deps.confirmPrintRisk?.(warning)) {
+        deps.setStatus(warning)
+        return false
+      }
+      sceneWarnings.add(warning)
+    }
+    shouldUpdateSerial = !deps.readOnly && (options.advanced.updateSerial || hasKeyboardInitialSerial(printableDoc))
     let layout = printLayoutOf(printDoc, printDoc.layout)
-    const compiled = compilePrintTemplate(printDoc, { includeSuppressed: options.printNonPrintable })
-    snapshotDoc = printDoc
+    if (!test && deps.logSnapshot) snapshotDoc = printDoc
     const previewCache = takeCiphertexts(printTabKey)
-    const imageDirectories = await snapshotImageDirectories(compiled)
-    snapshotRenderObjects = compiled as unknown as LabelObject[]
-    snapshotCompiledById = new Map(compiled.map((object) => [object.id, object as unknown as LabelObject]))
+    const imageDirectories = await snapshotImageDirectories(compiled, options.previewDirectories)
+    if (snapshotDoc) {
+      snapshotRenderObjects = compiled
+      snapshotCompiledById = new Map(compiled.map(object => [object.id, object]))
+    }
     const datasetView = activeDatasetView(printDoc, printTab.datasetName)
     const recordCount = datasetView.rows.length
     const recordsPerLabel = datasetView.recordsPerLabel
@@ -567,13 +637,15 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       const pageSize = driverPageSizeMm(printDoc, layout)
       let gdiFallbackNotice = ''
       let batchIndex = 0
+      const area = options.advanced.printBorder ? await borderArea(printer, pageSize) : null
       async function* sheets(): AsyncGenerator<DriverSheet> {
         for (const [page] of executablePlan.pageBatches(1)) {
           assertPrintActive(signal)
           const context = jobContext(page.cells[0], page.copies)
           const resolved = resolvePrintJob(printDoc, context, layout, { ...executablePlan, pages: [page], physicalPageCount: 1 },
             { compiled, imageDirectories, scriptState, finishScript: page.pageIndex + 1 === pageCount })
-          const scene = await encryptedScene(resolved.pages[0].scene, previewCache)
+          const source = await encryptedScene(resolved.pages[0].scene, previewCache)
+          const scene = options.advanced.printBorder ? fitBorders(source, area, options.advanced.border, borderDpi, reportQualityWarning) : source
           for (const warning of scene.warnings ?? []) sceneWarnings.add(warning)
           deps.setStatus(tr('print.status.preparing', { page: page.pageIndex + 1, total: pageCount }))
           deps.setPrintProgress?.({ done: page.pageIndex + 1, total: pageCount })
@@ -609,10 +681,6 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
             deps.setStatus(gdiFallbackNotice)
             return 'fallback'
           }
-          if (!test) for (const sheet of batch.sheets) {
-            resolvedSnapshots.append(snapshotResolvedScene(sheet.scene))
-            snapshotPages.push(buildPrintSnapshotPage(sheet.scene, sheet.plan.pageIndex, snapshotCompiledById, sheet.plan))
-          }
           if (!result.ok) {
             const status = result.status === 'unknown' ? 'unknown' : result.canceled ? 'canceled' : sentLabelCount ? 'partial' : 'failed'
             const message = localizeIpcMessage(deps.language ?? 'zh-CN', { message: result.message ?? '', messageKey: result.messageKey, messageParams: result.messageParams }) || tr('print.status.unknown')
@@ -624,6 +692,10 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
           }
           sentLabelCount = receipt.last
           sentLogicalCount = last.logicalIndex + 1
+          if (!test) for (const sheet of batch.sheets) {
+            resolvedSnapshots.append(snapshotResolvedScene(sheet.scene))
+            capturePage(snapshotPages, sheet.scene, sheet.plan)
+          }
           batchIndex = receipt.index
           printJobJournal.progress(journalId, { sentLogicalCount, sentPhysicalCount: sentLabelCount, batchIndex, batchCount: batchIndex })
           return 'ok'
@@ -664,10 +736,16 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
       const offset = pages[0].pageIndex
       assertPrintActive(signal)
       const { batchPlan, resolvedJob, finishScript } = resolveBatch(pages, scriptState)
+      if (options.advanced.printBorder) {
+        for (const { scene } of resolvedJob.pages) {
+          fitBorders(scene, { x: 0, y: 0, w: scene.widthMm, h: scene.heightMm }, undefined, borderDpi, reportQualityWarning)
+        }
+      }
       const preparedJob = await prepareBitmapsForPrintJob(await encryptedJob(resolvedJob, previewCache), printer, reportQualityWarning)
-      const batchSnapshotPages: PrintSnapshotPage[] = test
-        ? []
-        : preparedJob.pages.map(({ page, scene }) => buildPrintSnapshotPage(scene, page.pageIndex, snapshotCompiledById, page))
+      const batchSnapshotPages: PrintSnapshotPage[] = []
+      if (snapshotDoc && !snapshotWarning) {
+        for (const { page, scene } of preparedJob.pages) capturePage(batchSnapshotPages, scene, page)
+      }
       const commandResult = buildResolvedCommands(printer, {
         count: executablePlan.logicalLabelCount,
         copy: printTab.copies,
@@ -780,7 +858,6 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
     const warningText = allWarnings.slice(0, 3).join(tr('print.status.warningSeparator')) + (allWarnings.length > 3 ? tr('print.status.moreWarnings', { count: allWarnings.length - 3 }) : '')
     const warning = warnings.length ? tr('print.status.hintPrefix') + warningText + tr('print.status.hintSuffix') : ''
     reportTerminal(tr('print.status.sent', { sent: sentLabelCount }) + warning + (!serial.ok ? ' · ' + tr('print.status.serialNotWritten', { message: serial.message ?? tr('print.status.unknown') }) : '') + (test ? ' · ' + tr('print.status.testNote') : ''))
-    if (!test) deps.onPrinted?.(sentLabelCount)
     return serial.ok && !signal?.aborted
   } catch (err) {
     if (err instanceof ScaleResolutionError) {
@@ -809,6 +886,6 @@ export async function executePrint(test: boolean, deps: PrintExecutionDeps, keyb
     deps.setBusy(false)
     deps.setPrintProgress?.(null)
     // Track only acknowledged labels, including partial submissions.
-    if (!test && printMode === 'driver' && sentLabelCount > 0) deps.onPrinted?.(sentLabelCount)
+    if (!test && sentLabelCount > 0) deps.onPrinted?.(sentLabelCount)
   }
 }

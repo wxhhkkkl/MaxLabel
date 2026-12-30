@@ -1,3 +1,4 @@
+import { MALL_TENANT_ID } from '../shared/config'
 import type { MallContext, MallMember } from '../shared/ipcContract'
 import {
   clearMallCredential,
@@ -141,7 +142,7 @@ async function finishMallLogin(context: MallContext, tokens: MallTokens, assertC
   const { baseUrl } = validateMallContext(context)
   const member = await buildMember(context, tokens)
   assertCurrent()
-  await saveMallCredential(baseUrl, tokens, member)
+  await saveMallCredential(baseUrl, tokens, member, undefined, context.tenantId)
   assertCurrent()
   syncMallSession(context, tokens, { reload: true })
   return member
@@ -299,15 +300,28 @@ export async function logoutMallAccount(context: MallContext, onLocalLogout?: ()
  */
 export async function withMallToken<T>(
   context: MallContext,
-  run: (token: string) => Promise<T>
+  run: (token: string) => Promise<T>,
+  expectedMemberId?: number
 ): Promise<T> {
   const { baseUrl } = validateMallContext(context)
   const assertCurrent = sessionGuard(context)
   const credential = await readMallCredential(baseUrl)
   assertCurrent()
   if (!credential) throw new MallApiError(401, '请先登录商城会员账号')
+  const assertOwner = async (accessToken: string) => {
+    if (expectedMemberId === undefined) return
+    const current = await readMallCredential(baseUrl)
+    assertCurrent()
+    if (!current || current.member?.userId !== expectedMemberId ||
+        (current.tenantId ?? MALL_TENANT_ID) !== context.tenantId ||
+        current.tokens.accessToken !== accessToken) throw new Error('打印记录所属账号已变更，暂停上传')
+  }
+  if (expectedMemberId !== undefined && (credential.member?.userId !== expectedMemberId ||
+      (credential.tenantId ?? MALL_TENANT_ID) !== context.tenantId)) throw new Error('打印记录所属账号已变更，暂停上传')
   let tokens = await freshTokens(context, credential, assertCurrent)
   try {
+    assertCurrent()
+    if (expectedMemberId !== undefined) await assertOwner(tokens.accessToken)
     assertCurrent()
     const result = await run(tokens.accessToken)
     assertCurrent()
@@ -316,6 +330,8 @@ export async function withMallToken<T>(
     assertCurrent()
     if (!(error instanceof MallApiError) || (error.status !== 401 && error.code !== 401)) throw error
     tokens = await refreshAndSave(context, tokens, assertCurrent)
+    assertCurrent()
+    if (expectedMemberId !== undefined) await assertOwner(tokens.accessToken)
     assertCurrent()
     const result = await run(tokens.accessToken)
     assertCurrent()

@@ -3,7 +3,7 @@ import { join } from 'path'
 import { writeFile } from 'fs/promises'
 import { validatePrintLogPayload } from './validation'
 import { assertKnownIpcChannel, secureIpcHandler } from './senderGuard'
-import { enqueuePrintSnapshot, startPrintOutbox } from '../printOutbox'
+import { enqueuePrintSnapshot, printOutboxStatus, startPrintOutbox } from '../printOutbox'
 import { normalizeLanguage, translate } from '../../shared/i18n/translate'
 import {
   MAX_PRINT_LOG_ROWS,
@@ -40,6 +40,7 @@ export function registerLogIpc(getMainWindow: () => BrowserWindow | null): void 
       return { ok: false, message: String((error as { message?: string }).message ?? error), messageKey: 'error.log' }
     }
   })
+  ipcMain.handle('print:snapshotStatus', (_event, context) => printOutboxStatus(context))
   ipcMain.handle('print:snapshotEnqueue', async (_event, payload: unknown) => {
     try {
       return await enqueuePrintSnapshot(payload)

@@ -97,13 +97,11 @@ describe('print snapshot page', () => {
     const label = page.labels[0]
     expect(label.labelIndex).toBe(3)
     expect(label.cell).toEqual({ x: 0, y: 40, widthMm: 60, heightMm: 40 })
+    for (const key of ['recordRow', 'columns', 'keyboardValues', 'sharedVars', 'scriptVars', 'labelSharedVars']) {
+      expect(label.context).not.toHaveProperty(key)
+    }
     expect(label.context).toMatchObject({
       recordIndex: 0,
-      recordRow: ['甲', '1'],
-      columns: ['名称', '编号'],
-      keyboardValues: { 批次: 'B1' },
-      sharedVars: { sn: 'SN-001' },
-      scriptVars: { x: 'Y' },
       activeDataset: 'demo'
     })
     expect(label.primitives).toEqual([

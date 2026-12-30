@@ -19,7 +19,7 @@ static void preview(Reader& in, float width, float height, bool rotate) {
     {
         Graphics g(&bitmap);
         drawing::check(g.Clear(Color::White));
-        drawing::page(g, in, width, height, rotate, width, height, true);
+        drawing::page(g, in, width, height, rotate, true);
     }
     BitmapData pixels = {};
     Rect bounds(0, 0, w, h);
@@ -54,6 +54,12 @@ static void gdi(Reader& in, WCHAR* name, bool dryRun, bool probe) {
     drawing::check(Gdiplus::GdiplusStartup(&token, &startup, nullptr));
     HDC dc = dryRun ? nullptr : printerDC(name, width, height);
     if (probe) {
+        char area[160];
+        wsprintfA(area, "AREA %d %d %d %d %d %d\n",
+            GetDeviceCaps(dc, PHYSICALOFFSETX), GetDeviceCaps(dc, PHYSICALOFFSETY),
+            GetDeviceCaps(dc, HORZRES), GetDeviceCaps(dc, VERTRES),
+            GetDeviceCaps(dc, LOGPIXELSX), GetDeviceCaps(dc, LOGPIXELSY));
+        sendLine(area);
         DeleteDC(dc);
         Gdiplus::GdiplusShutdown(token);
         sendLine("PROBE\n");
@@ -80,8 +86,7 @@ static void gdi(Reader& in, WCHAR* name, bool dryRun, bool probe) {
             Gdiplus::Graphics g(dc);
             drawing::check(g.GetLastStatus());
             drawing::page(g, in, width, height, rotate,
-                GetDeviceCaps(dc, HORZRES) * 25.4f / GetDeviceCaps(dc, LOGPIXELSX),
-                GetDeviceCaps(dc, VERTRES) * 25.4f / GetDeviceCaps(dc, LOGPIXELSY), colorDevice,
+                colorDevice,
                 GetDeviceCaps(dc, PHYSICALOFFSETX) * 25.4f / GetDeviceCaps(dc, LOGPIXELSX),
                 GetDeviceCaps(dc, PHYSICALOFFSETY) * 25.4f / GetDeviceCaps(dc, LOGPIXELSY));
         }

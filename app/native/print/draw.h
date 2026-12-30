@@ -490,7 +490,7 @@ static void bitmap(Graphics& g, Reader& in, const RectF& box, bool colorDevice) 
 }
 
 static void page(Graphics& g, Reader& in, float width, float height, bool rotate,
-                 float printableWidth, float printableHeight, bool colorDevice, float hardX = 0, float hardY = 0) {
+                 bool colorDevice, float hardX = 0, float hardY = 0) {
     check(g.SetPageUnit(UnitMillimeter));
     check(g.SetTextRenderingHint(TextRenderingHintSingleBitPerPixelGridFit));
     check(g.SetSmoothingMode(SmoothingModeNone));
@@ -545,13 +545,8 @@ static void page(Graphics& g, Reader& in, float width, float height, bool rotate
             continue;
         }
         if (kind != 4) fail("op");
-        const float radius = in.real(), inset = in.real();
-        // The printer DC already starts at the printable origin.
-        if (inset >= 0) {
-            box = RectF((rotate ? width - printableWidth - hardX : hardX) + inset,
-                        (rotate ? height - printableHeight - hardY : hardY) + inset, larger(.1f, printableWidth - 2 * inset),
-                        larger(.1f, printableHeight - 2 * inset));
-        }
+        const float radius = in.real();
+        (void)in.real(); // Reserved MLP3 field. Respect the resolved per-label rectangle.
         const float d = smaller(radius * 2, smaller(box.Width, box.Height));
         if (d <= 0) {
             check(filled ? g.FillRectangle(&ink, box) : g.DrawRectangle(&pen, box));

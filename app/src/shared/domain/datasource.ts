@@ -5,13 +5,20 @@ interface SharedSourceFields { sharedName?: string }
 
 export interface ConstantSource extends SharedSourceFields { kind: 'constant'; value: string }
 
+// JSON numbers are kept for legacy templates. Larger integers travel as decimal strings.
+export type SerialInteger = number | string
+export function serialInteger(value: bigint): SerialInteger {
+  const numeric = Number(value)
+  return Number.isSafeInteger(numeric) ? numeric : value.toString()
+}
+
 export interface SerialSource extends SharedSourceFields {
   kind: 'serial'
   prefix: string
-  start: number
+  start: SerialInteger
   step: number
   digits: number
-  current: number
+  current: SerialInteger
   charset?: string
   /** 相同序列值重复输出的次数，原版 默认 1。 */
   repeat?: number
@@ -25,7 +32,7 @@ export interface SerialSource extends SharedSourceFields {
   /** 序列号类型：`boundary` = 边界值模式（按起点→终点输出，越过终点整单中止）。 */
   serialType?: 'boundary'
   /** 边界终点（仅「边界值」类型的条码对象生效）。 */
-  end?: number
+  end?: SerialInteger
   /** 「补0」：按 `digits` 补零；未设置时沿用旧模板的补零行为。 */
   padZero?: boolean
 }
@@ -305,7 +312,7 @@ function dateInRegion(now: number, region?: string): Date {
 
 export interface SerialKeyboardInitialParse {
   ok: boolean
-  value?: number
+  value?: SerialInteger
   width?: number
   error?: string
 }
@@ -325,29 +332,24 @@ export function parseSerialKeyboardInitial(s: Pick<SerialSource, 'charset'>, raw
   const raw = (rawValue ?? '').trim()
   const charset = serialCharsetOf(s)
   if (!raw) return { ok: false, error: '请输入序列号初始值' }
+  if (raw.length > 64) return { ok: false, error: '序列号最多支持 64 位' }
   if (/^\d+$/.test(charset)) {
     if (!/^\d+$/.test(raw)) return { ok: false, error: `输入值“${raw}”不符合数字字符集 ${charset}` }
-    return { ok: true, value: Number.parseInt(raw, 10), width: raw.length }
+    return { ok: true, value: serialInteger(BigInt(raw)), width: raw.length }
   }
   const chars = Array.from(raw)
   const indexes = chars.map((char) => charset.indexOf(char))
   const bad = chars.find((_, i) => indexes[i] < 0)
   if (bad !== undefined) return { ok: false, error: `输入值“${raw}”包含字符“${bad}”，不符合字符集 ${charset}` }
-  if (charset[0] === '0') {
-    let value = 0
-    for (const index of indexes) value = value * charset.length + index
-    return { ok: true, value, width: raw.length }
-  }
-  let value = 0
-  for (const index of indexes) value = value * charset.length + index + 1
-  return { ok: true, value, width: raw.length }
+  let value = BigInt(0)
+  for (const index of indexes) value = value * BigInt(charset.length) + BigInt(index + (charset[0] === '0' ? 0 : 1))
+  return { ok: true, value: serialInteger(value), width: raw.length }
 }
 
-export function serialInitialValue(s: SerialSource, ctx?: DataCtx): number {
-  const initialNumber = (raw: string | undefined): number => {
-    if (raw === undefined || raw.trim() === '') return s.current
-    const value = Number(raw)
-    return Number.isFinite(value) ? value : s.current
+export function serialInitialValue(s: SerialSource, ctx?: DataCtx): SerialInteger {
+  const initialNumber = (raw: string | undefined): SerialInteger => {
+    const text = raw?.trim()
+    return text && /^[-+]?\d{1,64}$/.test(text) ? serialInteger(BigInt(text)) : s.current
   }
   if (s.initialValueSource === 'keyboard' && ctx) {
     const raw = ctx.keyboardValues?.[s.initialValueField ?? '']
@@ -391,12 +393,12 @@ export function serialSequenceIndex(s: SerialSource, labelIndex: number, ctx?: D
  */
 export function serialPadWidth(s: SerialSource): number {
   if (s.padZero === false) return 0
-  if (s.serialType === 'boundary' && s.end !== undefined) return String(Math.trunc(Math.abs(s.end))).length
+  if (s.serialType === 'boundary' && s.end !== undefined) return String(s.end).replace('-', '').length
   return s.digits
 }
 
 /** 数值的显示文本（不含前缀）。 */
-export function serialNumberText(s: SerialSource, value: number): string {
+export function serialNumberText(s: SerialSource, value: SerialInteger): string {
   return String(value).padStart(serialPadWidth(s), '0')
 }
 
@@ -405,27 +407,18 @@ export function serialNumberText(s: SerialSource, value: number): string {
  * 减量越过起点/0 后，当前值不能保存为负数：与 `serialText` 的显示回绕保持同一口径，
  * 这样打印后回写的「初始值」直接就是下一次要显示的值（如 1 减量打印 2 个 → 9）。
  */
-export function wrapSerialValue(s: SerialSource, value: number, widthOverride?: number): number {
-  const width = Math.max(1, Math.floor(s.digits ?? 1))
-  const cs = s.charset && s.charset.length > 1 ? s.charset : ''
-  if (cs && !/^\d+$/.test(cs)) {
-    const len = cs.length
-    if (cs[0] === '0') {
-      const range = len ** (widthOverride ?? width)
-      const n = Math.floor(value)
-      return n < 0 ? ((n % range) + range) % range : n
-    }
-    const letterWidth = Math.max(1, widthOverride ?? (serialPadWidth(s) || 1))
-    let maxValue = 0
-    for (let i = 1; i <= letterWidth; i += 1) maxValue += len ** i
-    const n = Math.floor(value)
-    return n <= 0 ? (((n - 1) % maxValue) + maxValue) % maxValue + 1 : n
-  }
-  if (value < 0) {
-    const range = 10 ** (widthOverride ?? width)
-    return ((value % range) + range) % range
-  }
-  return value
+export function wrapSerialValue(s: SerialSource, value: SerialInteger | bigint, widthOverride?: number): SerialInteger {
+  const n = BigInt(value)
+  const charset = serialCharsetOf(s)
+  const decimal = /^\d+$/.test(charset)
+  const bijective = !decimal && charset[0] !== '0'
+  if (n > 0 || (!bijective && n === BigInt(0))) return serialInteger(n)
+  const width = Math.max(1, widthOverride ?? (bijective ? serialPadWidth(s) : s.digits))
+  const radix = BigInt(decimal ? 10 : charset.length)
+  let range = radix ** BigInt(width)
+  if (bijective) range = (range - BigInt(1)) * radix / (radix - BigInt(1))
+  const offset = BigInt(bijective ? 1 : 0)
+  return serialInteger(((n - offset) % range + range) % range + offset)
 }
 
 export function serialText(s: SerialSource, labelIndex: number, ctx?: DataCtx): string {
@@ -438,39 +431,22 @@ export function serialText(s: SerialSource, labelIndex: number, ctx?: DataCtx): 
   const initial = keyboardParsed?.ok && keyboardParsed.value !== undefined
     ? keyboardParsed.value
     : serialInitialValue(s, ctx)
-  const rawValue = initial + s.step * serialSequenceIndex(s, labelIndex, ctx)
-  const value = Number.isFinite(rawValue) ? rawValue : 0
-  const cs = s.charset && s.charset.length > 1 ? s.charset : ''
-  const keyboardWidth = keyboardParsed?.ok ? keyboardParsed.width : undefined
-  if (cs && !/^\d+$/.test(cs)) {
-    const len = cs.length
-    if (cs[0] === '0') {
-      // 0 开头的进制（16/36 等）：按普通进位制，减量下溢在指定位数内回绕到最大值；
-      // 增量正常进位，例如 F → 10、FF → 100。
-      let n = wrapSerialValue(s, Math.floor(value), keyboardWidth)
-      let out = ''
-      let v = n
-      do {
-        out = cs[v % len] + out
-        v = Math.floor(v / len)
-      } while (v > 0)
-      const pad = keyboardWidth ?? serialPadWidth(s)
-      if (pad > 0) out = out.padStart(pad, '0')
-      return s.prefix + out
-    }
-    // 字母表等不含 0 的双射进制（A=1…Z=26）：0/负数时按当前位数回绕到最大表示（如 A 减量 → Z）。
-    let n = wrapSerialValue(s, Math.floor(value), keyboardWidth)
-    let out = ''
-    while (n > 0) {
-      out = cs[(n - 1) % len] + out
-      n = Math.floor((n - 1) / len)
-    }
-    return s.prefix + out
-  }
-  // 十进制：增量自然进位（999 → 1000）；减量下溢不出现负数，在指定位数内回绕（001 → 000 → 999）。
-  const numericValue = wrapSerialValue(s, value, keyboardWidth)
-  const pad = keyboardWidth ?? serialPadWidth(s)
-  return s.prefix + (pad > 0 ? String(numericValue).padStart(pad, '0') : String(numericValue))
+  const raw = BigInt(initial) + BigInt(s.step) * BigInt(serialSequenceIndex(s, labelIndex, ctx))
+  const width = keyboardParsed?.ok ? keyboardParsed.width : undefined
+  const value = wrapSerialValue(s, raw, width)
+  const charset = serialCharsetOf(s)
+  const pad = width ?? serialPadWidth(s)
+  if (/^\d+$/.test(charset)) return s.prefix + String(value).padStart(pad, '0')
+  const radix = BigInt(charset.length)
+  const offset = BigInt(charset[0] === '0' ? 0 : 1)
+  let n = BigInt(value)
+  let out = ''
+  do {
+    n -= offset
+    out = charset[Number(n % radix)] + out
+    n /= radix
+  } while (n > 0)
+  return s.prefix + (charset[0] === '0' ? out.padStart(pad, '0') : out)
 }
 
 function scriptValues(ctx: DataCtx, state = 0): Record<string, string | number | boolean> {
@@ -785,7 +761,7 @@ export function advanceSerial(source: DataSource, count: number | SerialAdvanceC
   const widthOverride = keyboardParsed?.ok ? keyboardParsed.width : undefined
   return {
     ...source,
-    current: wrapSerialValue(source, base + source.step * advances, widthOverride),
+    current: wrapSerialValue(source, BigInt(base) + BigInt(source.step) * BigInt(advances), widthOverride),
     ...(keyboardParsed?.ok && keyboardParsed.width ? { digits: keyboardParsed.width } : {})
   }
 }
